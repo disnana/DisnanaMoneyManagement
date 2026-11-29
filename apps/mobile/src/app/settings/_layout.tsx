@@ -24,7 +24,7 @@ const settingsIndexOptions: NativeStackNavigationOptions = {
   } : {
     headerLeft: () => {
       const action = <HeaderAction name={{ ios: 'chevron.left', android: 'arrow_back' }} label="戻る"
-        circular={androidBackButton} accent={androidBackButton} compact={androidBackButton} onPress={goBackFromSettings} />;
+        outlined={androidBackButton} compact={androidBackButton} onPress={goBackFromSettings} />;
       return androidBackButton ? <View style={{ paddingEnd: 8 }}>{action}</View> : action;
     },
   }),
