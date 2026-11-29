@@ -18,7 +18,7 @@ import { useFinance } from '@/lib/store';
 import { closeEditor, useFinanceSubmit } from '@/lib/useFinanceSubmit';
 import { usePalette, metrics } from '@/lib/theme';
 import { pickOne } from '@/lib/pick';
-import { receiptExpenseDate, receiptPreviewEnabled } from '@/lib/receiptDraftFiles';
+import { receiptExpenseDate, receiptSupported } from '@/lib/receiptDraftFiles';
 import { clearReceiptImport, getReceiptImport } from '@/lib/receiptImport';
 import { success, tick } from '@/lib/haptics';
 import { KEYBOARD_ACCESSORY_ID } from '@/ui/KeyboardDone';
@@ -75,7 +75,7 @@ export default function AddScreen() {
   const transferAccounts = state.accounts.filter((a) => a.type !== 'debit');
   const defaultAccount = state.accounts.find((a) => a.id === params.accountId) ??
     (paymentMonth ? transferAccounts.find((a) => a.type === 'bank') : visibleState.accounts[0] ?? state.accounts[0]);
-  const receiptImportId = receiptPreviewEnabled && !id && !paymentMonth && typeof params.receiptImportId === 'string'
+  const receiptImportId = receiptSupported && !id && !paymentMonth && typeof params.receiptImportId === 'string'
     ? params.receiptImportId : undefined;
   const [receiptDraft] = useState(() => receiptImportId ? getReceiptImport(receiptImportId) : undefined);
   const receiptEntries = receiptDraft?.mode === 'items' ? receiptDraft.entries : undefined;

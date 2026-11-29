@@ -12,7 +12,7 @@ import { LockGate } from '@/ui/LockGate';
 import { androidSettingsTransition, useAppReducedMotion } from '@/lib/motionPref';
 import { usePalette } from '@/lib/theme';
 import { accountAvailable, refreshAndroidAccount, restoreAndroidAccount, useAndroidAccount } from '@/lib/androidAccount';
-import { receiptPreviewEnabled } from '@/lib/receiptDraftFiles';
+import { receiptSupported } from '@/lib/receiptDraftFiles';
 import { watchPendingReceiptResult } from '@/lib/receiptLocalResults';
 import { useThemeColorScheme } from '@/lib/themePref';
 
@@ -21,7 +21,7 @@ SplashScreen.preventAutoHideAsync();
 function ReceiptResultReceiver() {
   const { accountId } = useAndroidAccount();
   useEffect(() => {
-    if (!receiptPreviewEnabled || !accountAvailable) return;
+    if (!receiptSupported || !accountAvailable) return;
     let active: AbortController | undefined;
     function onAppState(value: typeof AppState.currentState) {
       active?.abort();

@@ -10,7 +10,7 @@ import {
 } from '@/lib/androidReceiptClient';
 import {
   attachReceiptImages, buildReceiptInput, inspectReceiptFile, newReceiptID,
-  receiptPreviewEnabled, removeReceiptFile, type ReceiptGroup, type ReceiptPage,
+  receiptSupported, removeReceiptFile, type ReceiptGroup, type ReceiptPage,
 } from '@/lib/receiptDraftFiles';
 import { metrics, usePalette } from '@/lib/theme';
 import { canImportReceipt, initialReceiptItems, receiptImportDraft } from '@/lib/receiptImport';
@@ -84,12 +84,13 @@ function requestError(error: unknown, polling = false) {
 export function ReceiptFlowProvider({ children }: { children: ReactNode }) {
   const account = useAndroidAccount();
   useEffect(() => {
-    if (receiptPreviewEnabled && accountAvailable && !account.accountId) void refreshAndroidAccount();
+    if (receiptSupported && accountAvailable && !account.accountId) void refreshAndroidAccount();
   }, [account.accountId]);
 
-  if (!receiptPreviewEnabled || !accountAvailable || !account.signedIn || !account.accountId) {
+  if (!receiptSupported || !accountAvailable || !account.signedIn || !account.accountId) {
     const unavailable = <Page><Surface>
-      {!receiptPreviewEnabled || !accountAvailable ? <Copy>このアプリではレシート解析を利用できません。</Copy>
+      {!receiptSupported ? <Copy>この端末ではレシート解析を利用できません。</Copy>
+        : !accountAvailable ? <Copy>このビルドではAndroidのアカウント認証を利用できないため、レシート解析に接続できません。</Copy>
         : account.busy ? <ActivityIndicator accessibilityLabel="アカウントを確認中" /> : <>
           <Copy>レシート解析はログインしたアカウントでご利用いただけます。</Copy>
           <Action label="アカウント設定を開く" onPress={() => router.push('/settings/account')} />

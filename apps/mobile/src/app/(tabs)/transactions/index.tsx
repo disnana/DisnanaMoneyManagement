@@ -5,8 +5,7 @@ import type { TransactionType } from '@dmm/core/types/finance';
 import { getMonthTransactions } from '@dmm/core/utils/metrics';
 import { formatMonthLabel } from '@dmm/core/utils/format';
 import { useFinance } from '@/lib/store';
-import { accountAvailable } from '@/lib/androidAccount';
-import { receiptPreviewEnabled } from '@/lib/receiptDraftFiles';
+import { receiptSupported } from '@/lib/receiptDraftFiles';
 import { Segmented } from '@/ui/kit';
 import { TxGroups } from '@/ui/TxGroups';
 import { LedgerPicker } from '@/ui/LedgerPicker';
@@ -23,7 +22,7 @@ export default function Transactions() {
     <>
       <Stack.Screen options={{ headerRight: () => (
         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-          {receiptPreviewEnabled && accountAvailable ? <HeaderAction
+          {receiptSupported ? <HeaderAction
             name={{ ios: 'doc.text.viewfinder', android: 'document_scanner' }} label="レシートを読み取る"
             onPress={() => router.push('/receipt-review')} /> : null}
           <HeaderAction name={{ ios: 'magnifyingglass', android: 'search' }} label="取引を検索" onPress={() => router.push('/search')} />

@@ -7,7 +7,7 @@ export type ReceiptPage = { id: string; uri: string; name: string; type: Receipt
 export type ReceiptGroup = { id: string; pages: ReceiptPage[] };
 export type PendingReceipt = { id: string; startedAt: number };
 
-export const receiptPreviewEnabled = Platform.OS === 'android' && process.env.EXPO_PUBLIC_ANDROID_RECEIPT_ENABLED === 'true';
+export const receiptSupported = Platform.OS === 'android';
 export const newReceiptID = () => `r-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
 
 export function parsePendingReceipt(value: string | null): PendingReceipt | undefined {
