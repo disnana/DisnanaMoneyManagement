@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { initialReceiptItems, receiptImportDraft, stageReceiptImport, getReceiptImport, clearReceiptImport } from './receiptImport';
+import {
+  initialReceiptItems, receiptATMAccounts, receiptATMImportDraft, receiptImportDraft,
+  stageReceiptImport, getReceiptImport, clearReceiptImport,
+} from './receiptImport';
 
 const receipt = {
   status: 'success', document_type: 'itemized_receipt', merchant: 'みどり文具店', currency: 'JPY', date: '2026-11-24',
@@ -53,5 +56,37 @@ describe('receipt expense import', () => {
     expect(getReceiptImport('first')).toBe(draft);
     clearReceiptImport('first');
     expect(getReceiptImport('first')).toBeUndefined();
+  });
+});
+
+describe('ATM transfer import', () => {
+  const atm = { ...receipt, document_type: 'atm_statement', total_minor: 100_000 };
+
+  it('preserves the detected date and uses the extracted transfer amount, never an ATM balance', () => {
+    const document = { ...atm, atm_transfer: { direction: 'deposit', amount_minor: 10_000, fee_minor: 110 } };
+    expect(receiptATMImportDraft(document)).toEqual({
+      mode: 'atm_transfer', direction: 'deposit', merchant: receipt.merchant, date: '2026-11-24', total: 10_000, fee: 110,
+    });
+    expect(receiptImportDraft(document, 'merchant', initialReceiptItems(document))).toBeUndefined();
+  });
+
+  it('offers manual entry for legacy results and refuses explicit foreign currencies', () => {
+    for (const atm_transfer of [null, undefined]) {
+      expect(receiptATMImportDraft({ ...atm, status: 'out_of_scope', currency: null, atm_transfer })).toMatchObject({
+        mode: 'atm_transfer', direction: null, total: null, fee: null,
+      });
+    }
+    expect(receiptATMImportDraft({ ...atm, currency: 'USD' })).toBeUndefined();
+    expect(receiptATMImportDraft(receipt)).toBeUndefined();
+  });
+
+  it('selects only yen bank and cash accounts on the right side for both directions', () => {
+    const bank = { id: 'bank', type: 'bank' };
+    const cash = { id: 'cash', type: 'cash', currency: 'JPY' };
+    const accounts = [bank, cash, { id: 'debit', type: 'debit' }, { id: 'usd', type: 'bank', currency: 'USD' }];
+    expect(receiptATMAccounts(accounts, 'withdrawal', 'source')).toEqual([bank]);
+    expect(receiptATMAccounts(accounts, 'withdrawal', 'destination')).toEqual([cash]);
+    expect(receiptATMAccounts(accounts, 'deposit', 'source')).toEqual([cash]);
+    expect(receiptATMAccounts(accounts, 'deposit', 'destination')).toEqual([bank]);
   });
 });

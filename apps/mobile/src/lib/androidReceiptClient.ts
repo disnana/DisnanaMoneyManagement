@@ -39,6 +39,8 @@ export type ReceiptJobState =
   | 'QUEUED' | 'CLAIMED' | 'SUBMITTING' | 'SUBMISSION_UNKNOWN' | 'PROCESSING' | 'SETTLING'
   | 'COMPLETED' | 'PARTIAL' | 'FAILED' | 'CANCELLED' | 'EXPIRED';
 
+export type ReceiptATMDirection = 'withdrawal' | 'deposit';
+
 export type ReceiptDocument = {
   source_image_ids: string[];
   document_type: string;
@@ -51,6 +53,7 @@ export type ReceiptDocument = {
   discount_minor: number | null;
   tax_minor: number | null;
   total_minor: number | null;
+  atm_transfer?: { direction: ReceiptATMDirection; amount_minor: number; fee_minor: number | null } | null;
   items: { name: string | null; amount_minor: number | null }[];
   payments: {
     method: string | null;
@@ -177,10 +180,20 @@ function isReceiptDocument(value: unknown): value is ReceiptDocument {
     Array.isArray(value.source_image_ids) && value.source_image_ids.every(id => typeof id === 'string') &&
     optionalStrings(value, ['merchant', 'date', 'currency']) &&
     ['subtotal_minor', 'discount_minor', 'tax_minor', 'total_minor'].every(key => money(value[key])) &&
+    isReceiptATMTransfer(value) &&
     Array.isArray(value.items) && value.items.every(item =>
       object(item) && optionalStrings(item, ['name']) && money(item.amount_minor)) &&
     Array.isArray(value.payments) && value.payments.every(payment =>
       object(payment) && optionalStrings(payment, ['method', 'brand', 'issuer', 'last_four', 'payment_label']) && money(payment.amount_minor));
+}
+
+function isReceiptATMTransfer(document: Record<string, unknown>) {
+  const transfer = document.atm_transfer;
+  if (transfer === undefined || transfer === null) return true;
+  return document.document_type === 'atm_statement' && document.currency === 'JPY' &&
+    document.status === 'success' && object(transfer) &&
+    (transfer.direction === 'withdrawal' || transfer.direction === 'deposit') &&
+    integer(transfer.amount_minor, 1) && (transfer.fee_minor === null || integer(transfer.fee_minor, 0));
 }
 
 export function isReceiptJob(value: unknown, id: string): value is ReceiptJob {

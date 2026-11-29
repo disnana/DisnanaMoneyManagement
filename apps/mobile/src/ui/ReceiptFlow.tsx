@@ -13,7 +13,10 @@ import {
   receiptSupported, removeReceiptFile, type ReceiptGroup, type ReceiptPage,
 } from '@/lib/receiptDraftFiles';
 import { metrics, usePalette } from '@/lib/theme';
-import { canImportReceipt, initialReceiptItems, receiptImportDraft } from '@/lib/receiptImport';
+import {
+  canImportReceipt, initialReceiptItems, receiptATMImportDraft, receiptImportDraft,
+  RECEIPT_ATM_DIRECTION_LABELS, stageReceiptImport,
+} from '@/lib/receiptImport';
 import { ReceiptExpenseReview } from '@/ui/ReceiptExpenseReview';
 import { FormScrollView } from '@/ui/FormScrollView';
 import { ReceiptDiagnosticsPanel } from '@/ui/ReceiptDiagnosticsPanel';
@@ -657,7 +660,10 @@ function ReceiptWorkspace({ accountId, credits, children }: { accountId: string;
             <ReceiptRow key={documentIndex}
               title={document.merchant || DOCUMENT_TYPES[document.document_type] || '読み取り結果'}
               detail={[DOCUMENT_STATUS[document.status], document.date,
-                document.total_minor !== null ? resultAmount(document, document.total_minor) : null].filter(Boolean).join(' · ')}
+                document.document_type === 'atm_statement'
+                  ? document.atm_transfer && resultAmount(document, document.atm_transfer.amount_minor)
+                  : document.total_minor !== null ? resultAmount(document, document.total_minor) : null,
+              ].filter(Boolean).join(' · ')}
               onPress={() => {
                 setSelection({ jobId: viewedJob.id, groupId: group.id, index: documentIndex });
                 router.navigate('/receipt-review/document');
@@ -673,7 +679,9 @@ function ReceiptWorkspace({ accountId, credits, children }: { accountId: string;
 
   const documentDetails = <Page keyboardAware>
     {selectedDocument && viewedJob ? <>
-      <Copy>支出を登録する前に、元の書類と見比べてください。</Copy>
+      <Copy>{selectedDocument.document_type === 'atm_statement'
+        ? '振替を登録する前に、元の明細と見比べてください。'
+        : '支出を登録する前に、元の書類と見比べてください。'}</Copy>
       <DocumentResult key={`${selection?.jobId}-${selection?.groupId}-${selection?.index}`}
         document={selectedDocument} allowImport={viewedJob.settled} />
     </> : <Surface><Copy>確認する書類を解析結果から選んでください。</Copy>
@@ -714,6 +722,9 @@ function ReceiptWorkspace({ accountId, credits, children }: { accountId: string;
 
 function DocumentResult({ document, allowImport }: { document: ReceiptDocument; allowImport: boolean }) {
   const p = usePalette();
+  const isATM = document.document_type === 'atm_statement';
+  const atmDraft = allowImport ? receiptATMImportDraft(document) : undefined;
+  const transfer = document.atm_transfer;
   const editable = allowImport && canImportReceipt(document) && (document.items.length > 0 ||
     receiptImportDraft(document, 'merchant', initialReceiptItems(document)) !== undefined);
   const pageNumbers = document.source_image_ids.map((id) => /^g\d+-p(\d+)$/.exec(id)?.[1])
@@ -728,7 +739,9 @@ function DocumentResult({ document, allowImport }: { document: ReceiptDocument; 
         : '反射のため読み取れませんでした。'}</Copy> : null}
       {document.merchant ? <Heading>{document.merchant}</Heading> : null}
       {document.date ? <Copy>{document.date}</Copy> : null}
-      {document.total_minor !== null ? <Copy>合計 {resultAmount(document, document.total_minor)}</Copy> : null}
+      {!isATM && document.total_minor !== null ? <Copy>合計 {resultAmount(document, document.total_minor)}</Copy> : null}
+      {transfer ? <Copy>{RECEIPT_ATM_DIRECTION_LABELS[transfer.direction]} {resultAmount(document, transfer.amount_minor)}</Copy> : null}
+      {transfer?.fee_minor != null ? <Copy>手数料 {resultAmount(document, transfer.fee_minor)}</Copy> : null}
       {!editable ? document.items.map((item, index) => (
         <Copy key={index}>{item.name ?? '品目不明'} · {resultAmount(document, item.amount_minor)}</Copy>
       )) : null}
@@ -737,6 +750,11 @@ function DocumentResult({ document, allowImport }: { document: ReceiptDocument; 
           {payment.last_four ? `（下4桁 ${payment.last_four}）` : ''} · {resultAmount(document, payment.amount_minor)}</Copy>
       ))}
       {editable ? <ReceiptExpenseReview document={document} /> : null}
+      {atmDraft ? <Action primary label={transfer ? '振替内容を確認' : '振替を入力'} onPress={() => {
+        const id = newReceiptID();
+        stageReceiptImport(id, atmDraft);
+        router.push({ pathname: '/add', params: { receiptImportId: id } });
+      }} /> : null}
     </View>
   );
 }

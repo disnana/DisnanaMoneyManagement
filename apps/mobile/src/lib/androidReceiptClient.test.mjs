@@ -74,6 +74,29 @@ beforeEach(() => {
   mocks.device.saveSession.mockReset().mockResolvedValue(undefined);
 });
 
+it('accepts legacy ATM results and validates the optional structured transfer', async () => {
+  const { isReceiptJob } = await import('./androidReceiptClient');
+  const atm = {
+    document_type: 'atm_statement', status: 'success', quality_reason: null, source_image_ids: ['image-1'],
+    merchant: null, date: null, currency: 'JPY', subtotal_minor: null, discount_minor: null, tax_minor: null,
+    total_minor: null, items: [], payments: [],
+  };
+  const validate = (document) => isReceiptJob({
+    ...job, state: 'COMPLETED', settled: true,
+    groups: [{ id: 'folder-1', state: 'COMPLETED', result: { documents: [document] } }],
+  }, jobID);
+  const transfer = { direction: 'withdrawal', amount_minor: 2_000, fee_minor: null };
+  expect(validate(atm)).toBe(true);
+  expect(validate({ ...atm, atm_transfer: null })).toBe(true);
+  expect(validate({ ...atm, atm_transfer: transfer })).toBe(true);
+  expect(validate({ ...atm, atm_transfer: { ...transfer, fee_minor: 0 } })).toBe(true);
+  expect(validate({ ...atm, atm_transfer: { ...transfer, direction: 'payment' } })).toBe(false);
+  expect(validate({ ...atm, atm_transfer: { ...transfer, amount_minor: 0 } })).toBe(false);
+  expect(validate({ ...atm, atm_transfer: { ...transfer, fee_minor: -1 } })).toBe(false);
+  expect(validate({ ...atm, status: 'partial', atm_transfer: transfer })).toBe(false);
+  expect(validate({ ...atm, document_type: 'itemized_receipt', atm_transfer: transfer })).toBe(false);
+});
+
 describe('authenticated Android receipt jobs', () => {
   it('tests the upload challenge on the assigned node without signing or sending a job', async () => {
     const { checkAndroidReceiptUpload } = await import('./androidAccount');

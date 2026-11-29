@@ -1,10 +1,11 @@
-import type { ReceiptDocument } from './androidReceiptClient';
+import type { Account } from '@dmm/core/types/finance';
+import type { ReceiptATMDirection, ReceiptDocument } from './androidReceiptClient';
 
 export type ReceiptImportMode = 'merchant' | 'items';
 export type ReceiptItemEdit = { name: string; amount: string; included: boolean };
 type ReceiptExpenseItem = { title: string; amount: number };
 
-export type ReceiptImport = {
+type ReceiptExpenseImport = {
   mode: ReceiptImportMode;
   merchant: string;
   date: string | null;
@@ -12,6 +13,42 @@ export type ReceiptImport = {
   entries: ReceiptExpenseItem[];
   memo?: string;
 };
+
+export type ReceiptATMImport = {
+  mode: 'atm_transfer';
+  merchant: string;
+  date: string | null;
+  direction: ReceiptATMDirection | null;
+  total: number | null;
+  fee: number | null;
+};
+
+type ReceiptImport = ReceiptExpenseImport | ReceiptATMImport;
+
+export const RECEIPT_ATM_DIRECTION_LABELS: Record<ReceiptATMDirection, string> = {
+  withdrawal: '引き出し',
+  deposit: '預け入れ',
+};
+
+export function receiptATMImportDraft(document: ReceiptDocument): ReceiptATMImport | undefined {
+  if (document.document_type !== 'atm_statement' || (document.currency != null && document.currency !== 'JPY')) return;
+  const transfer = document.atm_transfer;
+  return {
+    mode: 'atm_transfer',
+    merchant: document.merchant ?? '',
+    date: document.date,
+    direction: transfer?.direction ?? null,
+    total: transfer?.amount_minor ?? null,
+    fee: transfer?.fee_minor ?? null,
+  };
+}
+
+export function receiptATMAccounts(accounts: readonly Account[], direction: ReceiptATMDirection, side: 'source' | 'destination') {
+  const source = direction === 'withdrawal' ? 'bank' : 'cash';
+  const destination = direction === 'withdrawal' ? 'cash' : 'bank';
+  return accounts.filter((account) => account.type === (side === 'source' ? source : destination) &&
+    (account.currency ?? 'JPY') === 'JPY');
+}
 
 export function canImportReceipt(document: ReceiptDocument) {
   return (document.status === 'success' || document.status === 'partial') &&
@@ -26,7 +63,7 @@ export function initialReceiptItems(document: ReceiptDocument): ReceiptItemEdit[
   }));
 }
 
-export function receiptImportDraft(document: ReceiptDocument, mode: ReceiptImportMode, edits: readonly ReceiptItemEdit[]): ReceiptImport | undefined {
+export function receiptImportDraft(document: ReceiptDocument, mode: ReceiptImportMode, edits: readonly ReceiptItemEdit[]): ReceiptExpenseImport | undefined {
   if (!canImportReceipt(document) || edits.length !== document.items.length) return;
   const merchant = document.merchant ?? '';
   const printedTotal = document.total_minor;

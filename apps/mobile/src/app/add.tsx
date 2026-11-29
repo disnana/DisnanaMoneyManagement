@@ -19,7 +19,8 @@ import { closeEditor, useFinanceSubmit } from '@/lib/useFinanceSubmit';
 import { usePalette, metrics } from '@/lib/theme';
 import { pickOne } from '@/lib/pick';
 import { receiptExpenseDate, receiptSupported } from '@/lib/receiptDraftFiles';
-import { clearReceiptImport, getReceiptImport } from '@/lib/receiptImport';
+import type { ReceiptATMDirection } from '@/lib/androidReceiptClient';
+import { clearReceiptImport, getReceiptImport, receiptATMAccounts, RECEIPT_ATM_DIRECTION_LABELS } from '@/lib/receiptImport';
 import { success, tick } from '@/lib/haptics';
 import { KEYBOARD_ACCESSORY_ID } from '@/ui/KeyboardDone';
 import { Group, IconBadge, Segmented } from '@/ui/kit';
@@ -78,27 +79,30 @@ export default function AddScreen() {
   const receiptImportId = receiptSupported && !id && !paymentMonth && typeof params.receiptImportId === 'string'
     ? params.receiptImportId : undefined;
   const [receiptDraft] = useState(() => receiptImportId ? getReceiptImport(receiptImportId) : undefined);
+  const atmDraft = receiptDraft?.mode === 'atm_transfer' ? receiptDraft : undefined;
   const receiptEntries = receiptDraft?.mode === 'items' ? receiptDraft.entries : undefined;
   const [receiptCategories, setReceiptCategories] = useState<Record<number, string>>({});
 
-  const [type, setType] = useState<TransactionType>(editing?.type ?? (paymentMonth ? 'transfer' : 'expense'));
+  const [type, setType] = useState<TransactionType>(editing?.type ?? (paymentMonth || atmDraft ? 'transfer' : 'expense'));
+  const [atmDirection, setATMDirection] = useState<ReceiptATMDirection | ''>('');
   const [amount, setAmount] = useState(editing ? String(editing.amount) : paymentMonth ? params.amount ?? ''
-    : receiptDraft ? String(receiptDraft.total) : '');
+    : receiptDraft?.total != null ? String(receiptDraft.total) : '');
+  const [transferFee, setTransferFee] = useState(editing?.transferFee != null ? String(editing.transferFee) : '');
   const [pointUsed, setPointUsed] = useState(editing?.pointUsed ? String(editing.pointUsed) : '');
   const [date, setDate] = useState(editing?.date ?? receiptExpenseDate(receiptDraft?.date ?? undefined) ?? getTodayString());
   const [dateOpen, setDateOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [categoryId, setCategoryId] = useState(() => editing?.categoryId ??
     getOrderedCategories('expense', state.customCategories, state.categoryOrder?.expense, state.hiddenCategoryIds)[0]?.id ?? '');
-  const [accountId, setAccountId] = useState(editing?.accountId ?? defaultAccount?.id ?? '');
-  const [toAccountId, setToAccountId] = useState(editing?.toAccountId ?? paymentCard?.id ??
+  const [accountId, setAccountId] = useState(atmDraft ? '' : editing?.accountId ?? defaultAccount?.id ?? '');
+  const [toAccountId, setToAccountId] = useState(atmDraft ? '' : editing?.toAccountId ?? paymentCard?.id ??
     transferAccounts.find((a) => a.id !== defaultAccount?.id)?.id ?? '');
   const [title, setTitle] = useState(editing?.title ?? (paymentMonth && paymentCard
     ? `${paymentCard.name} ${formatMonthLabel(paymentMonth)}の支払い`
-    : receiptDraft?.merchant ?? ''));
-  const [memo, setMemo] = useState(editing?.memo ?? receiptDraft?.memo ?? '');
+    : receiptDraft?.merchant || (atmDraft ? 'ATM振替' : '')));
+  const [memo, setMemo] = useState(editing?.memo ?? (receiptDraft?.mode !== 'atm_transfer' ? receiptDraft?.memo : undefined) ?? '');
   const [scope, setScope] = useState<TransactionScope>(editing?.scope ??
-    (!paymentMonth && (activeLedger?.kind === 'business' || defaultAccount?.usageScope === 'business') ? 'business' : 'personal'));
+    (!paymentMonth && (activeLedger?.kind === 'business' || (!atmDraft && defaultAccount?.usageScope === 'business')) ? 'business' : 'personal'));
   const [ledgerId, setLedgerId] = useState(() => editing
     ? getTransactionLedger(editing, accountsById, ledgers).id
     : paymentMonth ? undefined : activeLedger?.id);
@@ -119,6 +123,9 @@ export default function AddScreen() {
   const customCategories = state.customCategories;
   const account = state.accounts.find((a) => a.id === accountId);
   const destination = state.accounts.find((a) => a.id === toAccountId);
+  const atmSourceAccounts = atmDirection ? receiptATMAccounts(state.accounts, atmDirection, 'source') : [];
+  const atmDestinationAccounts = atmDirection ? receiptATMAccounts(state.accounts, atmDirection, 'destination') : [];
+  const showTransferFee = type === 'transfer' && (atmDraft ? atmDirection !== '' : editing?.transferFee != null);
   const isCardPayment = type === 'transfer' && destination?.type === 'credit';
   const allowsPoints = (type === 'expense' && !receiptEntries) || isCardPayment;
   const points = allowsPoints ? Number(pointUsed) : 0;
@@ -155,9 +162,10 @@ export default function AddScreen() {
   };
 
   const pickAccount = async (setter: (v: string) => void, label: string, excludeId?: string) => {
-    const choices = (type === 'transfer' ? transferAccounts : state.accounts).filter((a) => a.id !== excludeId);
+    const choices = atmDraft ? (label === '入金先' ? atmDestinationAccounts : atmSourceAccounts)
+      : (type === 'transfer' ? transferAccounts : state.accounts).filter((a) => a.id !== excludeId);
     if (choices.length === 0) {
-      Alert.alert('選べる口座がありません');
+      Alert.alert('選べる口座がありません', atmDraft ? '口座画面で日本円の銀行口座と現金を登録してください。' : undefined);
       return;
     }
     const currentId = label === '入金先' && type === 'transfer' ? toAccountId : accountId;
@@ -192,6 +200,10 @@ export default function AddScreen() {
       Alert.alert('取引が見つかりません');
       return;
     }
+    if (atmDraft && !atmDirection) {
+      Alert.alert('引き出し・預け入れを選んでください');
+      return;
+    }
     if (type !== 'transfer' && !categoryId) {
       Alert.alert('カテゴリを選んでください');
       return;
@@ -203,6 +215,16 @@ export default function AddScreen() {
     }
     if (!validPoints) {
       Alert.alert('ポイント充当額は合計金額以下で入力してください');
+      return;
+    }
+    const fee = showTransferFee ? Number(transferFee) : 0;
+    if (!Number.isSafeInteger(fee) || fee < 0 || (showTransferFee && !Number.isSafeInteger(value + fee))) {
+      Alert.alert('手数料を確認してください');
+      return;
+    }
+    if (atmDraft && (!atmSourceAccounts.some((choice) => choice.id === accountId) ||
+      !atmDestinationAccounts.some((choice) => choice.id === toAccountId))) {
+      Alert.alert('出金元と入金先を選んでください');
       return;
     }
     if (!account || (type === 'transfer' && (!destination || destination.id === account.id ||
@@ -223,6 +245,7 @@ export default function AddScreen() {
       accountId,
       ledgerId: ledger.id,
       toAccountId: type === 'transfer' ? toAccountId : undefined,
+      transferFee: fee || undefined,
       targetBillingMonth,
       isPrepayment: targetBillingMonth && paymentMonth
         ? targetBillingMonth > date.slice(0, 7)
@@ -330,7 +353,8 @@ export default function AddScreen() {
     <View style={{ flex: 1, backgroundColor: p.bg }}>
       <Stack.Screen
         options={{
-          title: receiptEntries ? '商品ごとの支出を確認' : editing ? `${TYPE_LABELS[type]}を編集` : `${TYPE_LABELS[type]}を記録`,
+          title: atmDraft ? 'ATM振替を確認' : receiptEntries ? '商品ごとの支出を確認'
+            : editing ? `${TYPE_LABELS[type]}を編集` : `${TYPE_LABELS[type]}を記録`,
           ...(Platform.OS === 'ios' ? {
             unstable_headerRightItems: () => [{
               type: 'custom', element: headerActions(), hidesSharedBackground: true,
@@ -356,6 +380,26 @@ export default function AddScreen() {
           ]}
         /> : null}
 
+        {atmDraft ? <Group><View style={{ padding: 14, gap: 8 }}>
+          <Text style={{ color: p.text, fontSize: 16, fontWeight: '700' }}>ATMの取引</Text>
+          <Text style={{ color: p.textSecondary, fontSize: 14 }}>
+            {atmDraft.direction ? `読み取り結果は${RECEIPT_ATM_DIRECTION_LABELS[atmDraft.direction]}です。明細を確認して選んでください。`
+              : '明細を確認して、取引の種類を選んでください。'}
+          </Text>
+          <Segmented<ReceiptATMDirection | ''> value={atmDirection}
+            onChange={(direction) => {
+              if (direction === atmDirection) return;
+              setATMDirection(direction);
+              setAccountId('');
+              setToAccountId('');
+              setTransferFee('');
+            }}
+            options={[
+              { id: 'withdrawal', label: RECEIPT_ATM_DIRECTION_LABELS.withdrawal },
+              { id: 'deposit', label: RECEIPT_ATM_DIRECTION_LABELS.deposit },
+            ]} />
+        </View></Group> : null}
+
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: p.card, borderRadius: metrics.cardRadius }}>
           {dateStep(-1, '前の日', { ios: 'chevron.left', android: 'chevron_left' })}
           <Pressable accessibilityRole="button" accessibilityLabel={`取引日 ${dateLabel(date)}`}
@@ -370,9 +414,9 @@ export default function AddScreen() {
           {type !== 'transfer' ? fieldRow(receiptEntries ? '共通カテゴリ' : 'カテゴリ', categoryId ? category.name : '選択',
             () => pickCategory(type, categoryId, setCategoryId),
             { name: categoryIcon(category.icon ?? category.id), color: category.color }) : null}
-          {accountRow(type === 'transfer' ? '出金元' : type === 'income' ? '入金先' : '支払い方法',
-            account, setAccountId, type === 'transfer' ? toAccountId : undefined)}
-          {type === 'transfer' ? accountRow('入金先', destination, setToAccountId, accountId) : null}
+          {(!atmDraft || atmDirection) ? accountRow(type === 'transfer' ? '出金元' : type === 'income' ? '入金先' : '支払い方法',
+            account, setAccountId, type === 'transfer' ? toAccountId : undefined) : null}
+          {type === 'transfer' && (!atmDraft || atmDirection) ? accountRow('入金先', destination, setToAccountId, accountId) : null}
           {fieldRow('家計グループ', ledger.name, async () => {
             const choice = await pickLedger(ledger.id);
             const group = ledgers.find((item) => item.id === choice);
@@ -411,15 +455,24 @@ export default function AddScreen() {
           })}
         </Group> : null}
         <Group>
-          {!receiptEntries ? <TransactionInput label={isCardPayment ? 'カードへの支払総額' : '金額'} icon={{ ios: 'yensign', android: 'currency_yen' }}
-            accessibilityHint="円単位で入力" value={amount}
+          {!receiptEntries ? <TransactionInput label={atmDraft ? '入金先に入る金額' : isCardPayment ? 'カードへの支払総額' : '金額'}
+            icon={{ ios: 'yensign', android: 'currency_yen' }} accessibilityHint="円単位で入力" value={amount}
             onChangeText={(value) => {
               lastContinuedAmount.current = '';
-              setAmount(value.replace(/[^0-9]/g, ''));
+              setAmount((atmDraft ? value.normalize('NFKC') : value).replace(/[^0-9]/g, ''));
             }}
             keyboardType="number-pad" inputAccessoryViewID={KEYBOARD_ACCESSORY_ID}
             style={{ minHeight: 34, color: type === 'income' ? p.income : p.text,
               fontSize: 28, fontWeight: '700', fontVariant: ['tabular-nums'] }} /> : null}
+          {showTransferFee ? <>
+            <TransactionInput label="出金元が負担した手数料" optional unit="円" value={transferFee} placeholder="0"
+              icon={{ ios: 'yensign', android: 'currency_yen' }} accessibilityHint="出金元から追加で差し引く金額"
+              onChangeText={(value) => setTransferFee(value.normalize('NFKC').replace(/[^0-9]/g, ''))}
+              keyboardType="number-pad" inputAccessoryViewID={KEYBOARD_ACCESSORY_ID} />
+            {atmDraft?.fee != null ? <Text style={{ color: p.textSecondary, fontSize: 13, paddingHorizontal: 16, paddingVertical: 9 }}>
+              明細の手数料は{formatJPY(atmDraft.fee)}です。出金元が負担した場合だけ入力してください。
+            </Text> : null}
+          </> : null}
           {allowsPoints ? (
             <TransactionInput label="うちポイント充当" icon={{ ios: 'star.circle', android: 'stars' }} optional unit="円"
               accessibilityHint="使ったポイントの円換算額" value={pointUsed} placeholder="0"
