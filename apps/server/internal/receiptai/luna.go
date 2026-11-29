@@ -104,11 +104,20 @@ type lunaInput struct {
 func (l *Luna) Analyze(ctx context.Context, group Group) (LunaResponse, error) {
 	body, err := l.responseBody(group, "")
 	if err != nil {
+		log.Print("receipt provider submission failed: reason=invalid_request")
 		return LunaResponse{}, err
 	}
 	startedAt := time.Now()
 	raw, err := l.post(ctx, lunaResponsePath, "application/json", body)
 	if err != nil {
+		reason := "submission_unknown"
+		switch {
+		case errors.Is(err, ErrLunaBeforeSend):
+			reason = "before_send"
+		case errors.Is(err, ErrLunaRejected):
+			reason = "http_rejected"
+		}
+		log.Printf("receipt provider submission failed: reason=%s", reason)
 		return LunaResponse{}, err
 	}
 	return l.decodeResponse(raw, group, time.Since(startedAt))
@@ -231,7 +240,7 @@ func validLunaToken(token string) bool {
 	return true
 }
 
-func (l *Luna) decodeResponse(raw []byte, group Group, elapsed time.Duration) (LunaResponse, error) {
+func (l *Luna) decodeResponse(raw []byte, group Group, elapsed time.Duration) (_ LunaResponse, resultErr error) {
 	var response struct {
 		ID     string          `json:"id"`
 		Status string          `json:"status"`
@@ -239,24 +248,14 @@ func (l *Luna) decodeResponse(raw []byte, group Group, elapsed time.Duration) (L
 		Output json.RawMessage `json:"output"`
 	}
 	if err := json.Unmarshal(raw, &response); err != nil || !providerID.MatchString(response.ID) {
+		log.Print("receipt provider response failed: reason=invalid_response_envelope")
 		return LunaResponse{}, ErrLunaSubmissionUnknown
 	}
-	// Usage is optional telemetry. A reporting error must not change a job result.
-	var usage *struct {
-		InputTokens        int64 `json:"input_tokens"`
-		OutputTokens       int64 `json:"output_tokens"`
-		InputTokensDetails struct {
-			CachedTokens int64 `json:"cached_tokens"`
-		} `json:"input_tokens_details"`
-		OutputTokensDetails struct {
-			ReasoningTokens int64 `json:"reasoning_tokens"`
-		} `json:"output_tokens_details"`
-	}
-	if len(response.Usage) > 0 && json.Unmarshal(response.Usage, &usage) == nil && usage != nil {
-		log.Printf("receipt provider usage: model=%s images=%d elapsed_ms=%d input_tokens=%d cached_tokens=%d output_tokens=%d reasoning_tokens=%d",
-			l.config.Model, len(group.Images), elapsed.Milliseconds(), usage.InputTokens, usage.InputTokensDetails.CachedTokens,
-			usage.OutputTokens, usage.OutputTokensDetails.ReasoningTokens)
-	}
+	defer func() {
+		if resultErr != nil {
+			l.logFailedResponseUsage(response.Usage, len(group.Images), elapsed)
+		}
+	}()
 	result := LunaResponse{ProviderID: response.ID}
 	if response.Status != "completed" {
 		log.Print("receipt provider result unavailable: reason=not_completed")
@@ -303,6 +302,25 @@ func (l *Luna) decodeResponse(raw []byte, group Group, elapsed time.Duration) (L
 	}
 	result.Result = decoded
 	return result, nil
+}
+
+func (l *Luna) logFailedResponseUsage(raw json.RawMessage, images int, elapsed time.Duration) {
+	// Usage is optional telemetry. A reporting error must not change a job result.
+	var usage *struct {
+		InputTokens        int64 `json:"input_tokens"`
+		OutputTokens       int64 `json:"output_tokens"`
+		InputTokensDetails struct {
+			CachedTokens int64 `json:"cached_tokens"`
+		} `json:"input_tokens_details"`
+		OutputTokensDetails struct {
+			ReasoningTokens int64 `json:"reasoning_tokens"`
+		} `json:"output_tokens_details"`
+	}
+	if len(raw) > 0 && json.Unmarshal(raw, &usage) == nil && usage != nil {
+		log.Printf("receipt provider usage: model=%s images=%d elapsed_ms=%d input_tokens=%d cached_tokens=%d output_tokens=%d reasoning_tokens=%d",
+			l.config.Model, images, elapsed.Milliseconds(), usage.InputTokens, usage.InputTokensDetails.CachedTokens,
+			usage.OutputTokens, usage.OutputTokensDetails.ReasoningTokens)
+	}
 }
 
 type lunaSchema map[string]any

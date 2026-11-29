@@ -1,11 +1,13 @@
 package receiptai
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"reflect"
 	"slices"
@@ -279,5 +281,28 @@ func checkLunaSchema(t *testing.T, schema lunaSchema, target reflect.Type) {
 		}
 	default:
 		t.Fatalf("unexpected schema field type %s", target)
+	}
+}
+
+func TestLunaLogsUsageAndValidationOnlyOnFailure(t *testing.T) {
+	var output bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&output)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	luna := Luna{config: lunaTestConfig()}
+	response := func(document string) []byte {
+		raw := lunaOutput(t, document)
+		return []byte(strings.TrimSuffix(raw, "}") + `,"usage":{"input_tokens":20,"output_tokens":10}}`)
+	}
+	valid := response(`{"documents":[{"source_image_ids":["top"],"document_type":"itemized_receipt","status":"success","currency":"JPY","total_minor":42}]}`)
+	if _, err := luna.decodeResponse(valid, resultGroup(), time.Second); err != nil || output.Len() != 0 {
+		t.Fatalf("valid result should be silent, error=%v log=%s", err, &output)
+	}
+	invalid := response(`{"documents":[{"source_image_ids":["top"],"document_type":"itemized_receipt","status":"success","merchant":"sensitive fixture","total_minor":42}]}`)
+	_, err := luna.decodeResponse(invalid, resultGroup(), time.Second)
+	line := output.String()
+	if !errors.Is(err, ErrLunaResultUnavailable) || !strings.Contains(line, "validation=missing_currency") ||
+		!strings.Contains(line, "input_tokens=20") || strings.Contains(line, "sensitive fixture") {
+		t.Fatalf("expected only classified failure metadata, error=%v log=%s", err, line)
 	}
 }

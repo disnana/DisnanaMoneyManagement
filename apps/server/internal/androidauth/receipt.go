@@ -38,7 +38,7 @@ func (t *receiptUploadTrace) WriteHeader(status int) {
 func (t *receiptUploadTrace) record(node, phase string, started time.Time) {
 	// Keep unauthenticated rejections out of the journal. Never record request
 	// identifiers, headers, bodies, or the underlying error text.
-	if t.authenticated || t.status >= 500 {
+	if t.status >= 500 || (t.authenticated && t.status >= 400) {
 		log.Printf("receipt upload: node=%s phase=%s status=%d elapsed_ms=%d reason=%q",
 			node, phase, t.status, time.Since(started).Milliseconds(), t.reason)
 	}
