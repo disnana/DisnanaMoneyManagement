@@ -27,7 +27,7 @@ cqlsh 127.0.0.1 -k mane_receipt_ci -f apps/server/internal/receiptai/schema.cql
   ./internal/credits ./internal/receiptai -run '^TestScylla')
 ```
 
-`TestScyllaWallet` と `TestScyllaReceipt…` が `PASS` で、`SKIP` していないことを確認します。単独ノードの試験後、ステージングでは同じDCの複数レプリカに接続してノード切替を試します。この作業環境にはScyllaと`cqlsh`がなく、Dockerソケットへのアクセスも許可されなかったため、実DBテストは未実施です。
+`TestScyllaWallet` と `TestScyllaReceipt…` が `PASS` で、`SKIP` していないことを確認します。GitHub Actionsの `ScyllaDB · credit ledger integration` でも、隔離Scyllaにスキーマを適用して同じテストを実行します。通常解析の試験では、同じDBに独立して接続した二つのGoランタイムで、受付後の再送と引き継ぎ、単一精算、画像削除を照合します。ステージングでは、複数レプリカを使う構成で実際のGoノード切替を試します。
 
 ## 3. ステージングで接続とデータを確認する
 
@@ -48,6 +48,8 @@ cqlsh 127.0.0.1 -k mane_receipt_ci -f apps/server/internal/receiptai/schema.cql
 
 ## 5. 公開判断と受付停止
 
+- Android v7と受付開始を合わせる場合は、配布用AABを作る前に `RELEASE_AI_RECEIPT_ENABLED=true` のビルド設定を確認します。両Goノードに同じレシート設定を入れ、受付停止中にそれぞれの `--check-config` と疎通を確認します。スキーマは両ノードが使う試験用キースペースに先に適用します。
+- 閉鎖テスト版と試験用バックエンドの接続を確認したら、両ノードの受付を開け、架空のレシートで通常モードの送信から精算までを試します。OpenAIへの接続、クレジット、再送による二重精算の有無、結果取得、画像削除を確認したあとにテスト対象を広げます。
 - 公開前に実機・実DB・提供元との検証結果を確認し、価格、結果保持期間、OpenAIのデータ取扱い、送信前の説明と[利用規約](../public/terms/index.html)・[プライバシーポリシー](../public/privacy/index.html)を揃えます。有償販売は[販売条件](./shop-commerce-disclosure.md)の確認後に判断します。現行のGoエントリーポイントは `MANE_AUTH_STAGING=1` を前提とするため、公開先の構成と運用の切り分けも確認します。
 - 停止時は、両Goノードで `MANE_RECEIPT_INTAKE_PAUSED=1` にして新規の解析受付を閉じ、`MANE_RECEIPT_ENABLED=1` を維持します。新規POSTが `503 receipt_intake_paused`、既存のGETと精算が機能することを確認します。設定がない旧版では、各ノードの入口すべてで解析作成のPOSTのみを一時遮断し、GETとワーカーを維持します。
 - 未精算ジョブ、処理待ち画像、外部ファイルの削除待ちが0件に達するまで、旧価格版、モデル、外部認証、Scyllaの行を保持します。結果の取得期間中は互換性のある読み取りと期限切れ処理も維持します。後から結果が届いた場合も再課金・無条件再送を行いません。全件削除で状態を揃える手順は使いません。

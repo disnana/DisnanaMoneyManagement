@@ -152,10 +152,11 @@ func TestScyllaReceiptPendingQueue(t *testing.T) {
 func TestScyllaReceiptRuntimeStandardAndExpiredIntake(t *testing.T) {
 	wallet, ctx, subject := scyllaRuntimeFixture(t)
 	db := wallet.Session()
-	store, err := NewScyllaJobs(db, 16<<10)
+	peerWallet, err := credits.OpenFromEnv()
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(peerWallet.Close)
 	calls := 0
 	analyzer := analyzerFunc(func(_ context.Context, input Group) (LunaResponse, error) {
 		calls++
@@ -166,20 +167,32 @@ func TestScyllaReceiptRuntimeStandardAndExpiredIntake(t *testing.T) {
 				TotalMinor: &amount, Currency: &currency},
 		}}}, nil
 	})
-	service, err := NewService(store, wallet, analyzer, fixtureLimits())
-	if err != nil {
-		t.Fatal(err)
-	}
 	now := time.Now().UTC()
-	service.now = func() time.Time { return now }
-	runtime, err := NewRuntime(service, db, RuntimeConfig{
+	config := RuntimeConfig{
 		PriceVersion: "scylla-test", CreditPerImage: 1, JobTimeout: time.Minute, ResultRetention: 2 * time.Minute,
 		ClaimDuration: time.Second, AcknowledgeTimeout: 5 * time.Second,
 		PollInterval: time.Second, PollBatchSize: 1,
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
+	newWorker := func(wallet *credits.Wallet) *Runtime {
+		t.Helper()
+		session := wallet.Session()
+		store, err := NewScyllaJobs(session, 16<<10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		service, err := NewService(store, wallet, analyzer, fixtureLimits())
+		if err != nil {
+			t.Fatal(err)
+		}
+		service.now = func() time.Time { return now }
+		worker, err := NewRuntime(service, session, config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return worker
+	}
+	runtime := newWorker(wallet)
+	peer := newWorker(peerWallet)
 	key := JobKey{Subject: subject, RequestID: "standard"}
 	abandoned := JobKey{Subject: subject + "-empty", RequestID: "expired"}
 	for _, target := range []JobKey{key, abandoned} {
@@ -204,7 +217,14 @@ func TestScyllaReceiptRuntimeStandardAndExpiredIntake(t *testing.T) {
 	if view, err := runtime.Submit(ctx, key, 1, "scylla-test", raw); err != nil || !view.Accepted {
 		t.Fatalf("receipt was not accepted through Scylla: %v", err)
 	}
-	if err := runtime.process(ctx, key); err != nil {
+	// Simulate an Android retry and a different Go node taking over after acceptance.
+	if view, err := peer.Submit(ctx, key, 1, "scylla-test", raw); err != nil || !view.Accepted {
+		t.Fatalf("peer did not find the accepted job on retry: %+v %v", view, err)
+	}
+	if balance, err := peerWallet.Balance(ctx, subject); err != nil || balance != 1 {
+		t.Fatalf("peer retry changed the credit hold: %d %v", balance, err)
+	}
+	if err := peer.process(ctx, key); err != nil {
 		t.Fatal(err)
 	}
 	if err := runtime.process(ctx, key); err != nil {
@@ -218,7 +238,7 @@ func TestScyllaReceiptRuntimeStandardAndExpiredIntake(t *testing.T) {
 	if balance, err := wallet.Balance(ctx, subject); err != nil || balance != 1 {
 		t.Fatalf("wallet did not settle exactly once: %d %v", balance, err)
 	}
-	if _, err := runtime.queue.body(ctx, key); !errors.Is(err, ErrReceiptNotFound) {
+	if _, err := peer.queue.body(ctx, key); !errors.Is(err, ErrReceiptNotFound) {
 		t.Fatalf("settled job retained its image: %v", err)
 	}
 	if view.ResultExpiresAt == nil || view.Groups[0].Result == nil {
