@@ -270,7 +270,7 @@ func TestScyllaReceiptRuntimeStandardAndExpiredIntake(t *testing.T) {
 	if err := runtime.pollResultExpiry(ctx, new([receiptQueueShards]resultExpiryCursor)); err != nil {
 		t.Fatal(err)
 	}
-	stored, err := store.load(ctx, key)
+	stored, err := peer.service.store.load(ctx, key)
 	if err != nil || !stored.Settled || !stored.ResultExpired || stored.hasResults() {
 		t.Fatalf("Scylla expiry did not clear only the result: %v", err)
 	}
