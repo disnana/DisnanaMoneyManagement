@@ -37,19 +37,19 @@ const light: Palette = {
 };
 
 const dark: Palette = {
-  bg: '#1E2724',
-  card: '#2D3C38',
-  fill: '#435550',
-  text: '#F0F6F4',
-  textSecondary: '#C6D7D1',
-  separator: '#51645D',
-  outline: '#95ADA5',
-  sectionHeader: '#475953',
+  bg: '#0E1413',
+  card: '#1D2724',
+  fill: '#2A3733',
+  text: '#E6EEEC',
+  textSecondary: '#9DB0AD',
+  separator: '#43534D',
+  outline: '#788A85',
+  sectionHeader: '#303E3B',
   tint: '#5EEAD4',
   onTint: '#00201C',
-  income: '#A3D3FF',
-  expense: '#F0F6F4',
-  danger: '#F9C1BE',
+  income: '#78B9FF',
+  expense: '#E6EEEC',
+  danger: '#F2B8B5',
 };
 
 export function usePalette(): Palette {
