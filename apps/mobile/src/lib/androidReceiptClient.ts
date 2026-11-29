@@ -1,5 +1,6 @@
 import { requestAndroidReceipt } from './androidAccount';
 import { DeviceProofHTTPError, IssuerUnavailable, type ReceiptJobPath, type ReceiptOperation } from './androidProof';
+import { beginReceiptTrace } from './receiptDiagnostics';
 
 export type ReceiptMode = 'standard' | 'background' | 'batch';
 type ReceiptModeTariff = {
@@ -227,15 +228,40 @@ function receiptFailure(error: unknown, signal?: AbortSignal): ReceiptAPIError {
 async function receiptRequest<T>(
   op: ReceiptOperation, valid: (value: unknown) => value is T, signal?: AbortSignal, expectedAccountId?: string,
 ): Promise<T> {
-  let response: Awaited<ReturnType<typeof requestAndroidReceipt>>;
+  const controller = new AbortController();
+  // Include reading the response body as well as acquiring the proof and sending
+  // the request. Receiving the HTTP headers alone does not finish the upload.
+  const timeout = op.method === 'POST' ? 80_000 : 30_000;
+  if (signal?.aborted) throw new ReceiptAPIError(null, 'cancelled');
+  const traceOperation = beginReceiptTrace(op, 'result');
+  let rejectRequest!: (error: ReceiptAPIError) => void;
+  const interrupted = new Promise<never>((_, reject) => { rejectRequest = reject; });
+  const stop = (code: 'cancelled' | 'receipt_timeout') => {
+    // A server may have accepted the upload even if the reply never finished.
+    rejectRequest(new ReceiptAPIError(null, code, op.method === 'POST'));
+    controller.abort();
+  };
+  const cancel = () => stop('cancelled');
+  signal?.addEventListener('abort', cancel, { once: true });
+  const timer = setTimeout(() => stop('receipt_timeout'), timeout);
+  const read = async () => {
+    const response = await requestAndroidReceipt(op, controller.signal, expectedAccountId);
+    const value: unknown = await response.json().catch(() => null);
+    if (!valid(value)) {
+      if (!controller.signal.aborted) traceOperation?.('invalid_response', response);
+      throw new ReceiptAPIError(response.status, 'invalid_receipt_response', op.method === 'POST');
+    }
+    return value;
+  };
   try {
-    response = await requestAndroidReceipt(op, signal, expectedAccountId);
+    return await Promise.race([read(), interrupted]);
   } catch (error) {
+    if (error instanceof ReceiptAPIError && error.code === 'receipt_timeout') traceOperation?.('timeout');
     throw receiptFailure(error, signal);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', cancel);
   }
-  const value: unknown = await response.json().catch(() => null);
-  if (!valid(value)) throw new ReceiptAPIError(response.status, 'invalid_receipt_response', op.method === 'POST');
-  return value;
 }
 
 export function getReceiptConfig(signal?: AbortSignal): Promise<ReceiptConfig> {

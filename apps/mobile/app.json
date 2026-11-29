@@ -17,7 +17,7 @@
     },
     "android": {
       "package": "com.disnana.mane_chan",
-      "versionCode": 7,
+      "versionCode": 8,
       "blockedPermissions": ["android.permission.READ_EXTERNAL_STORAGE"],
       "adaptiveIcon": {
         "backgroundColor": "#0F766E",

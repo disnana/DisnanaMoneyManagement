@@ -1,12 +1,14 @@
 import { useCallback } from 'react';
 import { Image, Text, View } from 'react-native';
 import { Stack, useFocusEffect } from 'expo-router';
-import { accountAvailable, refreshAndroidAccount, signInAndroidAccount, signOutAndroidAccount, useAndroidAccount, type CreditLot } from '@/lib/androidAccount';
+import { accountAvailable, loadMoreAndroidCreditHistory, refreshAndroidAccount, signInAndroidAccount, signOutAndroidAccount, useAndroidAccount, type CreditLot } from '@/lib/androidAccount';
 import { usePalette } from '@/lib/theme';
 import { Group, Row, Screen, SectionTitle } from '@/ui/kit';
+import { receiptPreviewEnabled } from '@/lib/receiptDraftFiles';
+import { ReceiptDiagnosticsPanel } from '@/ui/ReceiptDiagnosticsPanel';
+import { CreditHistoryPanel } from '@/ui/CreditHistoryPanel';
 
 const mascot = require('../../../assets/launcher-icons/smile_mint.png');
-const activityLabels = { grant: '付与', spend: '消費', reverse: '返金に伴う調整', expire: '有効期限切れ' };
 
 const expiryFormatter = new Intl.DateTimeFormat('ja-JP', {
   year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -34,17 +36,20 @@ function SupportIdentifier({ label, value, busy }: { label: string; value: strin
   );
 }
 
-function ExpiryRows({ lots, expired }: { lots: readonly CreditLot[]; expired?: boolean }) {
+function ExpiryRows({ lots }: { lots: readonly CreditLot[] }) {
   return groupByExpiry(lots).map(([expires, amount]) => (
     <Row key={expires} compact title={expires === 0 ? '有効期限なし' : expiryFormatter.format(expires)}
-      subtitle={expires === 0 ? undefined : expired ? '期限切れ · 日本時間' : '有効期限 · 日本時間'}
+      subtitle={expires === 0 ? undefined : '有効期限 · 日本時間'}
       right={`${amount.toLocaleString('ja-JP')} CR`} />
   ));
 }
 
 export default function AccountSettings() {
   const p = usePalette();
-  const { signedIn, accountId, issuerNodeID, credits, lots, expiredLots, history, busy, message } = useAndroidAccount();
+  const {
+    signedIn, accountId, issuerNodeID, credits, lots, expiredLots, history, historyCursor, historyThroughAt,
+    historyLoadingMore, historyError, busy, message,
+  } = useAndroidAccount();
   useFocusEffect(useCallback(() => {
     void refreshAndroidAccount();
   }, []));
@@ -73,37 +78,17 @@ export default function AccountSettings() {
               <Row title="クレジット残高" icon={{ ios: 'wallet.pass', android: 'account_balance_wallet' }}
                 right={credits === null ? (busy ? '取得中…' : '取得できません') : `${credits.toLocaleString('ja-JP')} CR`} />
             </Group>
+            {receiptPreviewEnabled ? <ReceiptDiagnosticsPanel /> : null}
             {credits !== null && credits > 0 ? <>
               <SectionTitle>利用可能なCRの有効期限</SectionTitle>
               <Group>{lots?.length ? <ExpiryRows lots={lots} /> : <Row compact title="有効期限を表示できません" />}</Group>
             </> : null}
-            {expiredLots?.length ? <>
-              <SectionTitle>有効期限が切れたCR</SectionTitle>
-              <Group><ExpiryRows lots={expiredLots} expired /></Group>
-            </> : null}
             <Text style={{ color: p.textSecondary }}>
               販売時は、公式サイトで購入したクレジットが同じGoogleアカウントの残高に反映されます。
             </Text>
-            <SectionTitle>クレジット履歴</SectionTitle>
-            <Group>
-              {history?.length ? history.map(item => {
-                const { kind, amount, expired_lots } = item.operation;
-                const deadlines = kind === 'expire' && expired_lots ? groupByExpiry(expired_lots) : [];
-                return (
-                  <View key={item.id}>
-                    <Row title={activityLabels[kind]} subtitle={new Date(item.at_ms).toLocaleString('ja-JP')}
-                      right={`${kind === 'grant' ? '+' : '−'}${amount.toLocaleString('ja-JP')}`} />
-                    {deadlines.length ? <View style={{ paddingHorizontal: 16, paddingBottom: 12, gap: 4 }}>
-                      <Text style={{ color: p.textSecondary, fontSize: 13 }}>有効期限の内訳（日本時間）</Text>
-                      {deadlines.map(([expires, expired]) => <Text key={expires}
-                        style={{ color: p.textSecondary, fontSize: 13 }}>
-                        {expiryFormatter.format(expires)} · {expired.toLocaleString('ja-JP')} CR
-                      </Text>)}
-                    </View> : null}
-                  </View>
-                );
-              }) : <Row title={busy ? '取得中…' : history === null ? '履歴を表示できません' : '利用履歴はありません'} />}
-            </Group>
+            <CreditHistoryPanel history={history} expiredLots={expiredLots} throughAt={historyThroughAt}
+              hasMore={historyCursor !== null} loading={busy} loadingMore={historyLoadingMore} error={historyError}
+              onLoadMore={() => void loadMoreAndroidCreditHistory()} />
             <Group>
               <Row title="ログアウト" onPress={busy ? undefined : signOutAndroidAccount} />
             </Group>

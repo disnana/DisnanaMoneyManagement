@@ -21,6 +21,7 @@ vi.mock('expo-constants', () => ({
 }));
 vi.mock('react', () => ({ useSyncExternalStore: (_subscribe, snapshot) => snapshot() }));
 vi.mock('react-native', () => ({ Platform: { OS: 'android' } }));
+vi.mock('./preferences', () => ({ readPreference: () => null, savePreference: () => true }));
 vi.mock('@noble/hashes/sha2.js', async () => {
   const { createHash } = await import('node:crypto');
   return { sha256: (bytes) => createHash('sha256').update(bytes).digest() };
@@ -74,6 +75,26 @@ beforeEach(() => {
 });
 
 describe('authenticated Android receipt jobs', () => {
+  it('tests the upload challenge on the assigned node without signing or sending a job', async () => {
+    const { checkAndroidReceiptUpload } = await import('./androidAccount');
+    const { getReceiptDiagnostics, receiptProbePath, setReceiptDiagnosticsEnabled } = await import('./receiptDiagnostics');
+    setReceiptDiagnosticsEnabled(true);
+    mocks.fetch.mockImplementation(async (url, init) => {
+      expect(url).toBe(origin + '/auth/challenge');
+      expect(init.headers.Authorization).toBe('Bearer access-a');
+      expect(JSON.parse(init.body).operation).toEqual({
+        method: 'POST', path: receiptProbePath, body_sha256: createHash('sha256').update('').digest('hex'),
+      });
+      return Response.json({
+        challenge: 'probe-proof', request_id: 'probe-request', issuer_node_id: 'a', expires_in_ms: 60_000,
+      });
+    });
+    await checkAndroidReceiptUpload();
+    expect(mocks.fetch).toHaveBeenCalledTimes(1);
+    expect(mocks.device.signChallenge).not.toHaveBeenCalled();
+    expect(getReceiptDiagnostics()).toEqual([expect.stringMatching(/probe\/challenge node=a \d+ms ok HTTP=200/)]);
+  });
+
   it('uses the assigned node, 60-second upload proof and a stable job path', async () => {
     mocks.fetch.mockImplementation(async (url, init) => {
       expect(String(url)).toMatch(/^https:\/\/node-a\.test\//);
@@ -107,6 +128,136 @@ describe('authenticated Android receipt jobs', () => {
     await expect(api.submitReceiptJob(jobID, input)).rejects.toMatchObject({ mayHaveCommitted: true });
     await expect(api.getReceiptJob(jobID)).resolves.toEqual(job);
     expect(mocks.fetch.mock.calls.filter(([url, init]) => url === origin + jobPath && init.method === 'POST')).toHaveLength(1);
+  });
+
+  it('can sign an upload when its challenge takes more than four seconds', async () => {
+    const api = await import('./androidReceiptClient');
+    const { getReceiptDiagnostics, setReceiptDiagnosticsEnabled } = await import('./receiptDiagnostics');
+    setReceiptDiagnosticsEnabled(true);
+    let challengeStarted;
+    const started = new Promise(resolve => { challengeStarted = resolve; });
+    mocks.fetch.mockImplementation(async (url, init) => {
+      if (url.endsWith('/auth/challenge')) {
+        const response = new Promise((resolve, reject) => {
+          const timer = setTimeout(() => resolve(challenge(init, 'a')), 4_500);
+          init.signal.addEventListener('abort', () => {
+            clearTimeout(timer);
+            reject(new Error('challenge aborted'));
+          }, { once: true });
+        });
+        challengeStarted();
+        return response;
+      }
+      expect(url).toBe(origin + jobPath);
+      return Response.json(job, { status: 202 });
+    });
+
+    vi.useFakeTimers();
+    try {
+      const outcome = expect(api.submitReceiptJob(jobID, input)).resolves.toEqual(job);
+      await started;
+      await vi.advanceTimersByTimeAsync(4_500);
+      await outcome;
+      expect(mocks.fetch.mock.calls.map(([url]) => url)).toEqual([origin + '/auth/challenge', origin + jobPath]);
+      const report = getReceiptDiagnostics().join('\n');
+      expect(report).toMatch(/upload\/challenge node=a \d+ms ok HTTP=200/);
+      expect(report).toMatch(/upload\/request node=a \d+ms ok HTTP=202/);
+      for (const secret of [jobID, session.session_id, session.access_token, 'device-signature', origin]) {
+        expect(report).not.toContain(secret);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('obtains a fresh challenge after a dropped connection and submits the image once', async () => {
+    const api = await import('./androidReceiptClient');
+    const { getReceiptDiagnostics, setReceiptDiagnosticsEnabled } = await import('./receiptDiagnostics');
+    setReceiptDiagnosticsEnabled(true);
+    const challengeUrl = origin + '/auth/challenge';
+    let challenges = 0;
+    mocks.fetch.mockImplementation(async (url, init) => {
+      if (url === challengeUrl) {
+        challenges++;
+        if (challenges === 1) throw new TypeError('connection closed');
+        return challenge(init, 'a');
+      }
+      expect(url).toBe(origin + jobPath);
+      expect(init.method).toBe('POST');
+      expect(init.body).toBe(JSON.stringify(input));
+      return Response.json(job, { status: 202 });
+    });
+
+    await expect(api.submitReceiptJob(jobID, input)).resolves.toEqual(job);
+    expect(mocks.fetch.mock.calls.map(([url]) => url)).toEqual([challengeUrl, challengeUrl, origin + jobPath]);
+    expect(mocks.device.signChallenge).toHaveBeenCalledTimes(1);
+    expect(getReceiptDiagnostics().join('\n')).toMatch(/upload\/challenge node=a \d+ms network_error/);
+  });
+
+  it('records a challenge timeout before the image request and clears completed or outstanding traces', async () => {
+    const api = await import('./androidReceiptClient');
+    const { beginReceiptTrace, clearReceiptDiagnostics, getReceiptDiagnostics, setReceiptDiagnosticsEnabled } =
+      await import('./receiptDiagnostics');
+    setReceiptDiagnosticsEnabled(true);
+    let challengeStarted;
+    const started = new Promise(resolve => { challengeStarted = resolve; });
+    mocks.fetch.mockImplementation(async (url, init) => {
+      if (url === 'https://auth.test/auth/node') return new Response(null, { status: 503 });
+      expect(url).toBe(origin + '/auth/challenge');
+      return new Promise((_, reject) => {
+        init.signal.addEventListener('abort', () => reject(new Error('challenge aborted')), { once: true });
+        challengeStarted();
+      });
+    });
+
+    vi.useFakeTimers();
+    try {
+      const outcome = expect(api.submitReceiptJob(jobID, input)).rejects.toMatchObject({ mayHaveCommitted: false });
+      await started;
+      await vi.advanceTimersByTimeAsync(12_000);
+      await outcome;
+      expect(getReceiptDiagnostics()).toEqual([
+        expect.stringMatching(/upload\/challenge node=a \d+ms timeout$/),
+        expect.stringMatching(/upload\/challenge node=a \d+ms timeout$/),
+      ]);
+      const outstanding = beginReceiptTrace({ method: 'POST', path: jobPath }, 'request', 'a');
+      clearReceiptDiagnostics();
+      outstanding('ok', new Response(null, { status: 202 }));
+      expect(getReceiptDiagnostics()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('bounds a stalled upload response body and checks the same job without posting again', async () => {
+    const api = await import('./androidReceiptClient');
+    let headersReceived;
+    const started = new Promise(resolve => { headersReceived = resolve; });
+    mocks.fetch.mockImplementation(async (url, init) => {
+      if (url.endsWith('/auth/challenge')) return challenge(init, 'a');
+      expect(url).toBe(origin + jobPath);
+      if (init.method === 'POST') {
+        return { ok: true, status: 202, json: () => {
+          headersReceived();
+          return new Promise(() => {});
+        } };
+      }
+      return Response.json(job);
+    });
+
+    vi.useFakeTimers();
+    try {
+      const outcome = expect(api.submitReceiptJob(jobID, input)).rejects.toMatchObject({
+        code: 'receipt_timeout', mayHaveCommitted: true,
+      });
+      await started;
+      await vi.advanceTimersByTimeAsync(80_000);
+      await outcome;
+      await expect(api.getReceiptJob(jobID)).resolves.toEqual(job);
+      expect(mocks.fetch.mock.calls.filter(([url, init]) => url === origin + jobPath && init.method === 'POST')).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('checks a saved session with the gateway before sending receipt data to a direct node', async () => {
@@ -165,6 +316,58 @@ describe('authenticated Android receipt jobs', () => {
     const account = await import('./androidAccount');
     await account.refreshAndroidAccount();
     expect(account.useAndroidAccount()).toMatchObject({ accountId: 'account-a', credits: 3, lots, expiredLots, history });
+  });
+
+  it('loads older credit history in date order without duplicating expiry archived during paging', async () => {
+    const at = n => 1_790_000_000_000 + n * 1_000;
+    const firstCursor = Buffer.from(`history:${String(at(3)).padStart(19, '0')}:recent`).toString('base64url');
+    const secondCursor = Buffer.from(`history:${String(at(2)).padStart(19, '0')}:older`).toString('base64url');
+    const grant = { id: 'recent', at_ms: at(3), operation: { kind: 'grant', amount: 10 } };
+    const originalExpiry = { amount: 4, expires_at_ms: at(2) };
+    const secondExpiry = { amount: 3, expires_at_ms: at(1) };
+    const legacyArchive = { id: 'legacy-archive', at_ms: at(4), wallet_revision: 6, operation: {
+      kind: 'expire', amount: 3, expired_lots: [secondExpiry],
+    } };
+    const newerArchive = { id: 'newer-archive', at_ms: at(3), wallet_revision: 8, operation: {
+      kind: 'expire', amount: 4, expired_lots: [originalExpiry],
+    } };
+    const oldSpend = { id: 'older', at_ms: at(2), operation: { kind: 'spend', amount: 1 } };
+    const oldestGrant = { id: 'oldest', at_ms: at(0), operation: { kind: 'grant', amount: 20 } };
+    const historyPath = '/v1/credits/history';
+    const cursors = [];
+    mocks.fetch.mockImplementation(async (url, init) => {
+      if (url.endsWith('/auth/challenge')) return challenge(init, 'a');
+      if (url.endsWith('/v1/credits')) {
+        return Response.json({ available_credits: 10, history: [legacyArchive, grant], expired_lots: [originalExpiry],
+          history_revision: 7, history_next_cursor: firstCursor, history_through_at_ms: at(3) });
+      }
+      if (url.endsWith(historyPath)) {
+        expect(init.method).toBe('POST');
+        expect(init.headers.Authorization).toBe('Bearer access-a');
+        const { cursor } = JSON.parse(init.body);
+        cursors.push(cursor);
+        if (cursor === firstCursor) {
+          return Response.json({ items: [newerArchive, grant, oldSpend], next_cursor: secondCursor, through_at_ms: at(2) });
+        }
+        return Response.json({ items: [oldestGrant] });
+      }
+      return Response.json({ subject: 'account-a' });
+    });
+
+    const account = await import('./androidAccount');
+    const { creditHistoryRows } = await import('./creditHistory');
+    const rows = () => {
+      const current = account.getAndroidAccountSnapshot();
+      return creditHistoryRows(current.history, current.expiredLots, current.historyThroughAt).map(({ kind, amount }) => [kind, amount]);
+    };
+    await account.refreshAndroidAccount();
+    expect(rows()).toEqual([['grant', 10]]);
+    await account.loadMoreAndroidCreditHistory();
+    expect(rows()).toEqual([['grant', 10], ['spend', 1], ['expire', 4]]);
+    await account.loadMoreAndroidCreditHistory();
+    expect(rows()).toEqual([['grant', 10], ['spend', 1], ['expire', 4], ['expire', 3], ['grant', 20]]);
+    expect(account.getAndroidAccountSnapshot().historyCursor).toBeNull();
+    expect(cursors).toEqual([firstCursor, secondCursor]);
   });
 
   it('restores the verified account ID offline and carries it through node reassignment', async () => {

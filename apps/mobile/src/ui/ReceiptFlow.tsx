@@ -15,6 +15,7 @@ import {
 import { metrics, usePalette } from '@/lib/theme';
 import { canImportReceipt, initialReceiptItems, receiptImportDraft } from '@/lib/receiptImport';
 import { ReceiptExpenseReview } from '@/ui/ReceiptExpenseReview';
+import { ReceiptDiagnosticsPanel } from '@/ui/ReceiptDiagnosticsPanel';
 import { openReceiptCamera, openReceiptGallery, ReceiptImageEditor, type ReceiptImageSource } from '@/ui/ReceiptImageEditor';
 import {
   deleteLocalReceiptResult, listLocalReceiptResults, readLocalReceiptResult, readPendingReceipt,
@@ -479,10 +480,13 @@ function ReceiptWorkspace({ accountId, credits, children }: { accountId: string;
   }
 
   const configNotice = configLoading ? <ActivityIndicator color={p.tint} accessibilityLabel="受付設定を確認中" />
-    : configError || config?.intake_paused ? <Surface>
-      <Notice text={configError || '新しい画像の受付を一時停止しています。'} />
-      <Action label="受付設定を再確認" onPress={() => setConfigRefresh((previous) => previous + 1)} />
-    </Surface> : null;
+    : configError || config?.intake_paused ? <>
+      <Surface>
+        <Notice text={configError || '新しい画像の受付を一時停止しています。'} />
+        <Action label="受付設定を再確認" onPress={() => setConfigRefresh((previous) => previous + 1)} />
+      </Surface>
+      {configError ? <ReceiptDiagnosticsPanel /> : null}
+    </> : null;
 
   const draft = <Page footer={groups.length > 0 && !jobId ? <Action primary label="送信内容を確認"
     onPress={() => router.navigate('/receipt-review/confirm')} disabled={!canPick} /> : undefined}>
@@ -534,7 +538,7 @@ function ReceiptWorkspace({ accountId, credits, children }: { accountId: string;
           <Action label="ファイルから選ぶ" onPress={() => void selectPages('file')} disabled={!canPick} />
         </Surface>}
     </>}
-    {message && !jobId ? <Notice text={message} /> : null}
+    {message && !jobId ? <><Notice text={message} /><ReceiptDiagnosticsPanel /></> : null}
     <Surface>
       <Action label={savedResults.length ? `端末に保存した結果（${savedResults.length}件）` : '端末に保存した結果'}
         onPress={() => router.navigate('/receipt-review/history')} />
@@ -612,7 +616,7 @@ function ReceiptWorkspace({ accountId, credits, children }: { accountId: string;
           ))}
         </View>
       </Surface> : null}
-      {message ? <Notice text={message} /> : null}
+      {message ? <><Notice text={message} /><ReceiptDiagnosticsPanel /></> : null}
     </>}
   </Page>;
 
@@ -644,6 +648,7 @@ function ReceiptWorkspace({ accountId, credits, children }: { accountId: string;
         {!selectedLocalId && (!viewedJob || !isReceiptJobTerminal(viewedJob.state))
           ? <Action label="状況を更新" onPress={() => setPollRefresh((previous) => previous + 1)} /> : null}
       </Surface>
+      {!selectedLocalId && message ? <ReceiptDiagnosticsPanel /> : null}
       {viewedJob?.groups.map((group, index) => (
         <Surface key={`${viewedId}-${group.id}`}>
           <Heading>書類 {index + 1}</Heading>

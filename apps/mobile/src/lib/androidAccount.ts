@@ -2,18 +2,28 @@ import { useSyncExternalStore } from 'react';
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import { fetch } from 'expo/fetch';
-import { admissionHash, deviceProofHTTPError, deviceProofWindow, DeviceProofHTTPError, IssuerUnavailable, getAndroidDeviceProof, submitDeviceProof, type AuthenticatedOperation, type ReceiptOperation } from './androidProof';
+import { admissionHash, deviceProofHTTPError, deviceProofWindow, DeviceProofHTTPError, IssuerUnavailable, getAndroidDeviceProof, probeReceiptUploadChallenge, submitDeviceProof, type AuthenticatedOperation, type ReceiptOperation } from './androidProof';
+import { clearReceiptDiagnostics } from './receiptDiagnostics';
+import { creditTimestamp, readCreditHistory, readCreditHistoryCursor, readCreditLots, type CreditActivity, type CreditLot } from './creditHistory';
 
 type Settings = { entry: string; googleClientID: string; projectNumber: string };
 type Session = { issuer_node_id: string; origin?: string; session_id: string; access_token: string; refresh_token: string; expires_at: number; account_id?: string };
-export type CreditLot = { amount: number; expires_at_ms?: number };
-type CreditActivity = { id: string; at_ms: number; operation: { kind: 'grant' | 'spend' | 'reverse' | 'expire'; amount: number; expired_lots?: CreditLot[] } };
-type State = { signedIn: boolean; accountId: string | null; issuerNodeID: string | null; credits: number | null; history: CreditActivity[] | null; lots: CreditLot[] | null; expiredLots: CreditLot[] | null; busy: boolean; message: string };
+export type { CreditLot } from './creditHistory';
+type State = {
+  signedIn: boolean; accountId: string | null; issuerNodeID: string | null; credits: number | null;
+  history: CreditActivity[] | null; historyCursor: string | null; historyThroughAt: number | null;
+  historyRevision: number | null; historyLoadingMore: boolean; historyError: boolean;
+  lots: CreditLot[] | null; expiredLots: CreditLot[] | null; busy: boolean; message: string;
+};
 const settings = Constants.expoConfig?.extra?.maneAuth as Settings | undefined;
 const device = Platform.OS === 'android' && settings ? getAndroidDeviceProof() : null;
 let session: Session | null = null;
 let restored: Promise<void> | null = null;
-const emptyCredits = { credits: null, history: null, lots: null, expiredLots: null };
+const emptyCredits = {
+  credits: null, history: null, historyCursor: null, historyThroughAt: null, historyRevision: null,
+  historyLoadingMore: false, historyError: false, lots: null, expiredLots: null,
+};
+let creditsGeneration = 0;
 let state: State = { signedIn: false, accountId: null, issuerNodeID: null, ...emptyCredits, busy: false, message: '' };
 const listeners = new Set<() => void>();
 
@@ -71,9 +81,13 @@ async function setSession(next: Session | null) {
   const saved = next && { ...next, account_id: next.account_id ?? (sameSession ? session?.account_id : undefined) };
   await device!.saveSession(saved ? JSON.stringify(saved) : null);
   session = saved;
+  if (!sameSession) clearReceiptDiagnostics();
   const accountId = saved?.account_id ?? null;
   const issuerNodeID = saved?.issuer_node_id ?? null;
-  if (!sameSession) publish({ signedIn: Boolean(saved), accountId, issuerNodeID, ...emptyCredits });
+  if (!sameSession) {
+    creditsGeneration++;
+    publish({ signedIn: Boolean(saved), accountId, issuerNodeID, ...emptyCredits });
+  }
   else if (state.issuerNodeID !== issuerNodeID || state.accountId !== accountId) publish({ accountId, issuerNodeID });
 }
 
@@ -142,7 +156,8 @@ async function request(
   try {
     let current = op.path === '/auth/google' ? null : session;
     let authorization = credentials;
-    if (op.path.startsWith('/v1/ai/') && current && !current.origin) {
+    const requiresDirectNode = op.path.startsWith('/v1/ai/') || op.path === '/v1/credits/history';
+    if (requiresDirectNode && current && !current.origin) {
       const previous = current;
       try {
         current = await renewOnNode(previous, await assignedNode(previous, controller.signal), controller.signal);
@@ -171,7 +186,7 @@ async function request(
         try {
           assigned = await renewOnNode(current, next, controller.signal);
         } catch (error) {
-          if (op.path.startsWith('/v1/ai/')) throw new IssuerUnavailable(false, error);
+          if (requiresDirectNode) throw new IssuerUnavailable(false, error);
           throw error;
         }
         response = await send(assigned, { ...credentials, accessToken: assigned.access_token });
@@ -251,33 +266,79 @@ export async function requestAndroidReceipt(op: ReceiptOperation, signal?: Abort
   });
 }
 
-function readCreditLots(value: unknown): CreditLot[] | null {
-  if (!Array.isArray(value)) return null;
-  return value.filter((lot): lot is CreditLot => lot && Number.isSafeInteger(lot.amount) && lot.amount >= 0 &&
-    (lot.expires_at_ms === undefined || Number.isSafeInteger(lot.expires_at_ms) &&
-      lot.expires_at_ms >= 0 && lot.expires_at_ms <= 8.64e15));
+export async function checkAndroidReceiptUpload() {
+  if (!accountAvailable) throw new DeviceProofHTTPError(503, 'receipt_unavailable');
+  await restore();
+  return forCurrentSession(async () => {
+    if (session!.expires_at * 1000 < Date.now() + 10_000) await refresh();
+    const target = session;
+    if (!target?.origin) throw new DeviceProofHTTPError(503, 'receipt_node_unassigned');
+    await probeReceiptUploadChallenge(target.origin, target.issuer_node_id, target.access_token);
+  });
 }
 
 async function loadCredits() {
   if (!session) return;
   const sessionId = session.session_id;
+  const generation = ++creditsGeneration;
   publish(emptyCredits);
   try {
     const response = await authenticated({ method: 'GET', path: '/v1/credits' });
-    const result = await response.json() as { available_credits?: unknown; history?: unknown; lots?: unknown; expired_lots?: unknown };
+    const result = await response.json() as {
+      available_credits?: unknown; history?: unknown; lots?: unknown; expired_lots?: unknown;
+      history_next_cursor?: unknown; history_through_at_ms?: unknown; history_revision?: unknown;
+    };
     const amount = result.available_credits;
     if (typeof amount !== 'number' || !Number.isSafeInteger(amount) || amount < 0) throw new Error('Invalid balance');
-    const history = Array.isArray(result.history) ? result.history.slice(0, 20).filter((item): item is CreditActivity =>
-      item && typeof item.id === 'string' && Number.isSafeInteger(item.at_ms) && item.at_ms >= 0 && item.at_ms <= 8.64e15 &&
-      ['grant', 'spend', 'reverse', 'expire'].includes(item.operation?.kind) &&
-      Number.isSafeInteger(item.operation?.amount) && item.operation.amount >= 0).map(item => ({
-      ...item, operation: { ...item.operation, expired_lots: readCreditLots(item.operation.expired_lots) ?? undefined },
-    })) : null;
-    if (session?.session_id === sessionId) {
-      publish({ credits: amount, history, lots: readCreditLots(result.lots), expiredLots: readCreditLots(result.expired_lots) });
+    const historyRevision = typeof result.history_revision === 'number' &&
+      Number.isSafeInteger(result.history_revision) && result.history_revision >= 0 ? result.history_revision : null;
+    const historyThroughAt = creditTimestamp(result.history_through_at_ms) ? result.history_through_at_ms : null;
+    const historyCursor = historyThroughAt !== null && historyRevision !== null ? readCreditHistoryCursor(result.history_next_cursor) : null;
+    if (session?.session_id === sessionId && creditsGeneration === generation) {
+      publish({
+        credits: amount, history: readCreditHistory(result.history), historyCursor, historyRevision,
+        historyThroughAt: historyCursor ? historyThroughAt : null,
+        lots: readCreditLots(result.lots), expiredLots: readCreditLots(result.expired_lots),
+      });
     }
   } catch {
+    if (session && (session.session_id !== sessionId || creditsGeneration !== generation)) return;
     publish({ message: session ? '残高を取得できませんでした。再読み込みできます。' : 'セッションが切れました。もう一度ログインしてください。' });
+  }
+}
+
+export async function loadMoreAndroidCreditHistory() {
+  const sessionId = session?.session_id;
+  const { historyCursor: cursor, historyRevision: revision, history, historyLoadingMore, busy } = state;
+  if (!sessionId || !cursor || revision === null || !history || historyLoadingMore || busy) return;
+  const generation = creditsGeneration;
+  const isCurrent = () => session?.session_id === sessionId && creditsGeneration === generation;
+  publish({ historyLoadingMore: true, historyError: false });
+  try {
+    const response = await authenticated({
+      method: 'POST', path: '/v1/credits/history', body: JSON.stringify({ cursor }),
+    });
+    const value = await response.json() as { items?: unknown; next_cursor?: unknown; through_at_ms?: unknown };
+    const items = readCreditHistory(value.items);
+    const next = readCreditHistoryCursor(value.next_cursor);
+    if (!items || (value.next_cursor !== undefined && !next) ||
+      (next && (next === cursor || !creditTimestamp(value.through_at_ms)))) throw new Error('Invalid credit history page');
+    if (!isCurrent()) return;
+    const seen = new Set(history.map(item => `${item.operation.kind}:${item.id}`));
+    const additions = items.filter(item => {
+      const key = `${item.operation.kind}:${item.id}`;
+      if ((item.wallet_revision ?? 0) > revision || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    publish({
+      history: [...history, ...additions], historyCursor: next,
+      historyThroughAt: next && creditTimestamp(value.through_at_ms) ? value.through_at_ms : null,
+    });
+  } catch {
+    if (isCurrent()) publish({ historyError: true });
+  } finally {
+    if (isCurrent()) publish({ historyLoadingMore: false });
   }
 }
 
