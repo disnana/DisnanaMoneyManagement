@@ -5,17 +5,25 @@ const device = vi.hoisted(() => ({
   setItem: vi.fn(),
   alert: vi.fn(),
   setColorScheme: vi.fn(),
+  getColorScheme: vi.fn(),
+  addChangeListener: vi.fn(),
+  removeAppearanceListener: vi.fn(),
+  useSyncExternalStore: vi.fn((_, snapshot) => snapshot()),
   vibrate: vi.fn(() => Promise.resolve()),
   authenticate: vi.fn(async () => ({ success: true })),
 }));
 vi.mock('./kv', () => ({ kv: device }));
 vi.mock('react', () => ({
-  useSyncExternalStore: (_subscribe, snapshot) => snapshot(),
+  useSyncExternalStore: device.useSyncExternalStore,
 }));
 vi.mock('react-native', () => ({
   Platform: { OS: 'android', Version: 31 },
   Alert: { alert: device.alert },
-  Appearance: { setColorScheme: device.setColorScheme },
+  Appearance: {
+    setColorScheme: device.setColorScheme,
+    getColorScheme: device.getColorScheme,
+    addChangeListener: device.addChangeListener,
+  },
 }));
 vi.mock('react-native-reanimated', () => ({ useReducedMotion: () => false }));
 vi.mock('expo-haptics', () => ({
@@ -42,7 +50,75 @@ beforeEach(() => {
   vi.clearAllMocks();
   device.getItem.mockReset().mockReturnValue(null);
   device.setItem.mockReset();
+  device.getColorScheme.mockReset().mockReturnValue('light');
+  device.addChangeListener.mockReturnValue({ remove: device.removeAppearanceListener });
   device.authenticate.mockReset().mockResolvedValue({ success: true });
+});
+
+describe('mobile appearance', () => {
+  it.each([
+    ['dark', 'light', '#0E1413', '#000000'],
+    ['light', 'dark', '#F3F7F6', '#F2F2F7'],
+  ])('keeps the selected %s palette when native reports %s', async (pref, nativeScheme, android, ios) => {
+    const theme = await import('./themePref');
+    const androidPalette = await import('./theme');
+    const iosPalette = await import('./theme.ios');
+    theme.useThemeColorScheme();
+    const [subscribe] = device.useSyncExternalStore.mock.lastCall;
+    const changed = vi.fn();
+    const unsubscribe = subscribe(changed);
+    try {
+      theme.setThemePref(pref);
+      device.getColorScheme.mockReturnValue(nativeScheme);
+      device.addChangeListener.mock.lastCall[0]({ colorScheme: nativeScheme });
+
+      expect(theme.useThemePref()[0]).toBe(pref);
+      expect(androidPalette.usePalette().bg).toBe(android);
+      expect(iosPalette.usePalette().bg).toBe(ios);
+      expect(changed).toHaveBeenCalledTimes(1);
+      expect(device.getItem).toHaveBeenCalledTimes(1);
+      expect(device.setItem).toHaveBeenCalledExactlyOnceWith('dmm_theme', pref);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('uses one appearance subscription and follows the device in automatic mode', async () => {
+    device.getItem.mockReturnValue('dark');
+    const theme = await import('./themePref');
+    expect(theme.useThemeColorScheme()).toBe('dark');
+    const [subscribe] = device.useSyncExternalStore.mock.lastCall;
+    const first = vi.fn();
+    const second = vi.fn();
+    const unsubscribeFirst = subscribe(first);
+    const unsubscribeSecond = subscribe(second);
+
+    expect(device.addChangeListener).toHaveBeenCalledTimes(1);
+    theme.setThemePref('system');
+    expect(device.setColorScheme).toHaveBeenLastCalledWith('auto');
+    expect(theme.useThemeColorScheme()).toBe('light');
+    device.getColorScheme.mockReturnValue('dark');
+    device.addChangeListener.mock.lastCall[0]({ colorScheme: 'dark' });
+    expect(theme.useThemeColorScheme()).toBe('dark');
+    expect(first).toHaveBeenCalledTimes(2);
+    expect(second).toHaveBeenCalledTimes(2);
+
+    unsubscribeFirst();
+    expect(device.removeAppearanceListener).not.toHaveBeenCalled();
+    unsubscribeSecond();
+    expect(device.removeAppearanceListener).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the saved palette when a new preference cannot be written', async () => {
+    device.getItem.mockReturnValue('dark');
+    device.setItem.mockImplementation(() => { throw new Error('disk full'); });
+    const theme = await import('./themePref');
+    theme.setThemePref('light');
+    expect(theme.getThemePref()).toBe('dark');
+    expect(theme.useThemeColorScheme()).toBe('dark');
+    expect(device.setColorScheme).toHaveBeenCalledExactlyOnceWith('dark');
+    expect(device.alert).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('mobile preferences at startup', () => {

@@ -7,10 +7,33 @@ export type ThemePref = 'system' | 'light' | 'dark';
 
 const KEY = 'dmm_theme';
 const listeners = new Set<() => void>();
+const storedMode = readPreference(KEY);
+let mode: ThemePref = storedMode === 'light' || storedMode === 'dark' ? storedMode : 'system';
+let appearanceSubscription: ReturnType<typeof Appearance.addChangeListener> | undefined;
+
+function notify() {
+  listeners.forEach((listener) => listener());
+}
+
+function subscribe(listener: () => void) {
+  const first = listeners.size === 0;
+  listeners.add(listener);
+  if (first) {
+    appearanceSubscription = Appearance.addChangeListener(() => {
+      if (mode === 'system') notify();
+    });
+  }
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) {
+      appearanceSubscription?.remove();
+      appearanceSubscription = undefined;
+    }
+  };
+}
 
 export function getThemePref(): ThemePref {
-  const v = readPreference(KEY);
-  return v === 'light' || v === 'dark' ? v : 'system';
+  return mode;
 }
 
 /** 'auto' removes the app-level override so the OS decides again (RN 0.88 Appearance API). */
@@ -22,21 +45,28 @@ export function applyThemePref(pref: ThemePref = getThemePref()): void {
 }
 
 export function setThemePref(pref: ThemePref): void {
+  if (pref === mode) {
+    applyThemePref(pref);
+    return;
+  }
   if (!savePreference(KEY, pref)) return;
+  mode = pref;
   applyThemePref(pref);
-  listeners.forEach((l) => l());
+  notify();
 }
 
 export function useThemePref(): [ThemePref, (p: ThemePref) => void] {
-  const pref = useSyncExternalStore(
-    (cb) => {
-      listeners.add(cb);
-      return () => listeners.delete(cb);
-    },
-    getThemePref,
-    getThemePref
-  );
+  const pref = useSyncExternalStore(subscribe, getThemePref, getThemePref);
   return [pref, setThemePref];
+}
+
+function getThemeColorScheme(): 'light' | 'dark' {
+  if (mode !== 'system') return mode;
+  return Appearance.getColorScheme() === 'dark' ? 'dark' : 'light';
+}
+
+export function useThemeColorScheme(): 'light' | 'dark' {
+  return useSyncExternalStore(subscribe, getThemeColorScheme, getThemeColorScheme);
 }
 
 // Apply the saved choice before the first render so there is no flash of the wrong theme

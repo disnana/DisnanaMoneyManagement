@@ -2,7 +2,7 @@
  * Android / default theme: Material 3 inspired (tonal surfaces, rounded cards, no hairlines).
  * iOS overrides this file in theme.ios.ts (system grouped backgrounds, hairline separators).
  */
-import { useColorScheme } from 'react-native';
+import { useThemeColorScheme } from './themePref';
 
 export interface Palette {
   bg: string;
@@ -53,7 +53,7 @@ const dark: Palette = {
 };
 
 export function usePalette(): Palette {
-  return useColorScheme() === 'dark' ? dark : light;
+  return useThemeColorScheme() === 'dark' ? dark : light;
 }
 
 export const metrics = {

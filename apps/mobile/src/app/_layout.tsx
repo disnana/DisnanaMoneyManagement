@@ -2,7 +2,7 @@ import { useEffect, useMemo } from 'react';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider, useRootNavigationState, useSegments, type NativeStackNavigationOptions } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import * as SystemUI from 'expo-system-ui';
-import { AppState, Platform, useColorScheme } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { FinanceProvider } from '@/lib/store';
 import { AndroidKeyboardProvider } from '@/ui/AndroidKeyboardProvider';
@@ -14,7 +14,7 @@ import { usePalette } from '@/lib/theme';
 import { accountAvailable, refreshAndroidAccount, restoreAndroidAccount, useAndroidAccount } from '@/lib/androidAccount';
 import { receiptPreviewEnabled } from '@/lib/receiptDraftFiles';
 import { watchPendingReceiptResult } from '@/lib/receiptLocalResults';
-import '@/lib/themePref';
+import { useThemeColorScheme } from '@/lib/themePref';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -48,7 +48,7 @@ function ReceiptResultReceiver() {
 }
 
 export default function RootLayout() {
-  const scheme = useColorScheme();
+  const scheme = useThemeColorScheme();
   const p = usePalette();
   const reduceMotion = useAppReducedMotion();
   const root = useRootNavigationState();

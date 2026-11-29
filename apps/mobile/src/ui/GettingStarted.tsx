@@ -2,7 +2,8 @@ import { Image } from 'expo-image';
 import { router, Stack } from 'expo-router';
 import type { SymbolViewProps } from 'expo-symbols';
 import { useState } from 'react';
-import { Platform, Pressable, ScrollView, Text, View, useColorScheme, useWindowDimensions } from 'react-native';
+import { Platform, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { useThemeColorScheme } from '@/lib/themePref';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { tick } from '@/lib/haptics';
 import { metrics, usePalette } from '@/lib/theme';
@@ -131,7 +132,7 @@ export function GettingStarted({ onClose, review = false, reviewRoute }: {
   reviewRoute?: { topic?: GuideTopic; step?: number };
 }) {
   const p = usePalette();
-  const isDark = useColorScheme() === 'dark';
+  const isDark = useThemeColorScheme() === 'dark';
   const { width, fontScale } = useWindowDimensions();
   const [index, setIndex] = useState<number | null>(review ? null : 0);
   const [previewImage, setPreviewImage] = useState<GuideStep>();

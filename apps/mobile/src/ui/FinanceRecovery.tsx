@@ -1,5 +1,6 @@
 import { Image } from 'expo-image';
-import { ActivityIndicator, Platform, Text, useColorScheme, View } from 'react-native';
+import { ActivityIndicator, Platform, Text, View } from 'react-native';
+import { useThemeColorScheme } from '@/lib/themePref';
 import type { FinanceState } from '@dmm/core/types/finance';
 import { getStartupIcon } from '@/lib/launcherIcons';
 import { usePalette } from '@/lib/theme';
@@ -10,7 +11,7 @@ export function FinanceRecovery({ loading, retry, restore }: {
   loading: boolean; retry: () => void; restore: (state: FinanceState) => Promise<void>;
 }) {
   const p = usePalette();
-  const dark = useColorScheme() === 'dark';
+  const dark = useThemeColorScheme() === 'dark';
   if (loading && Platform.OS === 'android') {
     return (
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 16, padding: 24, backgroundColor: p.bg }}>

@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { Alert, Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { SymbolView, type SymbolViewProps } from 'expo-symbols';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Account, IncomeTaxCategory, Transaction, TransactionScope, TransactionType } from '@dmm/core/types/finance';
 import { ACCOUNTING_SUBJECTS, ACCOUNT_TYPE_LABELS, INCOME_TAX_CATEGORY_LABELS, getCategoryById, getOrderedCategories } from '@dmm/core/data/categories';
 import { formatJPY, formatMonthLabel, getTodayString } from '@dmm/core/utils/format';
@@ -51,6 +52,7 @@ function dateLabel(date: string): string {
 
 export default function AddScreen() {
   const p = usePalette();
+  const insets = useSafeAreaInsets();
   const reduceMotion = useAppReducedMotion();
   const pickLedger = useLedgerPicker();
   const pickCategory = useCategoryPicker();
@@ -65,6 +67,8 @@ export default function AddScreen() {
     deleteTransaction, reorderAccounts, showSavedTransaction } = useFinance();
   const accountsById = useMemo(() => new Map(state.accounts.map((a) => [a.id, a])), [state.accounts]);
   const editing = useMemo(() => (id ? state.transactions.find((t) => t.id === id) : undefined), [id, state.transactions]);
+  // The Android keyboard provider allows the screen to extend behind the navigation bar.
+  const bottomPadding = Platform.OS === 'android' && !editing ? Math.max(28, insets.bottom + 12) : 28;
   const paymentCard = state.accounts.find((a) => a.id === params.toAccountId && a.type === 'credit');
   const paymentMonth = paymentCard && params.billingMonth && /^\d{4}-(0[1-9]|1[0-2])$/.test(params.billingMonth)
     ? params.billingMonth : undefined;
@@ -341,7 +345,7 @@ export default function AddScreen() {
         keyboardDismissMode="on-drag"
         automaticallyAdjustKeyboardInsets
         contentInsetAdjustmentBehavior="automatic"
-        contentContainerStyle={{ flexGrow: 1, padding: 16, gap: 16, paddingBottom: 28 }}>
+        contentContainerStyle={{ flexGrow: 1, padding: 16, gap: 16, paddingBottom: bottomPadding }}>
         {!paymentMonth && !receiptDraft ? <Segmented<TransactionType>
           value={type}
           onChange={changeType}
