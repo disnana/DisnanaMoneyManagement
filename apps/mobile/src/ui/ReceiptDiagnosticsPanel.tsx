@@ -9,20 +9,13 @@ import { Group, Row } from '@/ui/kit';
 import { SettingsSwitchRow } from '@/ui/SettingsSwitchRow';
 
 export function ReceiptDiagnosticsPanel() {
-  const [open, setOpen] = useState(false);
-  return <Group>
-    <Row title={open ? '通信診断を閉じる' : '通信診断'} icon={{ ios: 'waveform.path.ecg', android: 'network_check' }} chevron={!open} onPress={() => setOpen(!open)} />
-    {open ? <ReceiptDiagnosticSettings /> : null}
-  </Group>;
-}
-
-function ReceiptDiagnosticSettings() {
   const enabled = useSyncExternalStore(subscribeReceiptDiagnostics, getReceiptDiagnosticsEnabled, getReceiptDiagnosticsEnabled);
-  return <>
-    <SettingsSwitchRow title="通信ログを記録する" subtitle="設定は保存されます。ログは端末内に残り、アプリの再起動で消えます。"
+  return <Group>
+    <SettingsSwitchRow title="通信診断" subtitle="通信ログを端末に記録します。アプリを再起動すると消えます。"
+      icon={{ ios: 'waveform.path.ecg', android: 'network_check' }}
       checked={enabled} onChange={setReceiptDiagnosticsEnabled} />
     {enabled ? <><ReceiptChallengeCheck /><ReceiptDiagnosticLog /></> : null}
-  </>;
+  </Group>;
 }
 
 function ReceiptChallengeCheck() {
