@@ -1,9 +1,11 @@
-import { useCallback } from 'react';
-import { Image, Text, View } from 'react-native';
+import { useCallback, useState, type ComponentProps } from 'react';
+import { AccessibilityInfo, Alert, Image, Pressable, Text, View } from 'react-native';
+import { setStringAsync } from 'expo-clipboard';
+import { SymbolView } from 'expo-symbols';
 import { Stack, useFocusEffect } from 'expo-router';
 import { accountAvailable, loadMoreAndroidCreditHistory, refreshAndroidAccount, signInAndroidAccount, signOutAndroidAccount, useAndroidAccount, type CreditLot } from '@/lib/androidAccount';
 import { usePalette } from '@/lib/theme';
-import { Group, Row, Screen, SectionTitle } from '@/ui/kit';
+import { Group, IconBadge, Row, Screen, SectionTitle } from '@/ui/kit';
 import { receiptSupported } from '@/lib/receiptDraftFiles';
 import { ReceiptDiagnosticsPanel } from '@/ui/ReceiptDiagnosticsPanel';
 import { CreditHistoryPanel } from '@/ui/CreditHistoryPanel';
@@ -24,14 +26,43 @@ function groupByExpiry(lots: readonly CreditLot[]) {
   return [...groups].sort(([left], [right]) => (left || Infinity) - (right || Infinity));
 }
 
-function SupportIdentifier({ label, value, busy }: { label: string; value: string | null; busy: boolean }) {
+function SupportIdentifier({ label, value, busy, icon }: {
+  label: string; value: string | null; busy: boolean; icon: ComponentProps<typeof IconBadge>['name'];
+}) {
   const p = usePalette();
+  const [copiedValue, setCopiedValue] = useState<string | null>(null);
+  const copied = value !== null && copiedValue === value;
+
+  async function copy() {
+    if (!value) return;
+    try {
+      if (!await setStringAsync(value, { isSensitive: true })) throw new Error('Clipboard unavailable');
+      setCopiedValue(value);
+      AccessibilityInfo.announceForAccessibility(`${label}をコピーしました`);
+    } catch {
+      Alert.alert('コピーできませんでした');
+    }
+  }
+
   return (
-    <View style={{ paddingHorizontal: 16, paddingVertical: 10, gap: 3 }}>
-      <Text style={{ color: p.text, fontSize: 16, fontWeight: '600' }}>{label}</Text>
-      <Text selectable={value !== null} style={{ color: p.textSecondary, fontSize: 14, fontVariant: ['tabular-nums'] }}>
-        {value ?? (busy ? '取得中…' : '取得できません')}
-      </Text>
+    <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 6, gap: 12 }}>
+      <IconBadge name={icon} color={p.tint} />
+      <View style={{ flex: 1, minWidth: 0, gap: 3, paddingVertical: 4 }}>
+        <Text style={{ color: p.text, fontSize: 16, fontWeight: '600' }}>{label}</Text>
+        <Text style={{ color: p.textSecondary, fontSize: 14, fontVariant: ['tabular-nums'] }}>
+          {value ?? (busy ? '取得中…' : '取得できません')}
+        </Text>
+      </View>
+      {value ? (
+        <Pressable accessibilityRole="button" accessibilityLabel={`${label}をコピー`} onPress={() => void copy()}
+          style={({ pressed }) => ({
+            minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center',
+            borderRadius: 24, backgroundColor: pressed ? p.fill : 'transparent',
+          })}>
+          <SymbolView name={copied ? { ios: 'checkmark', android: 'check' } : { ios: 'doc.on.doc', android: 'content_copy' }}
+            size={19} tintColor={copied ? p.tint : p.textSecondary} />
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -66,12 +97,12 @@ export default function AccountSettings() {
           <>
             <Group>
               <Row title="Googleアカウント" right="ログイン済み" icon={{ ios: 'person.crop.circle', android: 'account_circle' }} />
-              <SupportIdentifier label="アカウントID" value={accountId} busy={busy} />
-              <SupportIdentifier label="担当ノード" value={issuerNodeID} busy={busy} />
-              {accountId || issuerNodeID ? <Text style={{ paddingHorizontal: 16, paddingBottom: 10, color: p.textSecondary, fontSize: 13 }}>
-                お問い合わせ用。IDと担当ノードは長押しでコピーできます。
-              </Text> : null}
-              <Row title="アカウント情報を再読み込み" onPress={busy ? undefined : refreshAndroidAccount} />
+              <SupportIdentifier label="アカウントID" value={accountId} busy={busy}
+                icon={{ ios: 'person.text.rectangle', android: 'badge' }} />
+              <SupportIdentifier label="担当ノード" value={issuerNodeID} busy={busy}
+                icon={{ ios: 'server.rack', android: 'dns' }} />
+              <Row title="再読み込み" icon={{ ios: 'arrow.clockwise', android: 'refresh' }}
+                onPress={busy ? undefined : refreshAndroidAccount} />
             </Group>
             <SectionTitle>AIレシート</SectionTitle>
             <Group>

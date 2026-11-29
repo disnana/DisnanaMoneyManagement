@@ -11,7 +11,7 @@ import { SettingsSwitchRow } from '@/ui/SettingsSwitchRow';
 export function ReceiptDiagnosticsPanel() {
   const [open, setOpen] = useState(false);
   return <Group>
-    <Row title={open ? '通信診断を閉じる' : '通信診断'} chevron={!open} onPress={() => setOpen(!open)} />
+    <Row title={open ? '通信診断を閉じる' : '通信診断'} icon={{ ios: 'waveform.path.ecg', android: 'network_check' }} chevron={!open} onPress={() => setOpen(!open)} />
     {open ? <ReceiptDiagnosticSettings /> : null}
   </Group>;
 }
