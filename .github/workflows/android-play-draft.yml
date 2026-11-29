@@ -83,6 +83,8 @@ jobs:
 
   verify:
     needs: build
+    # Manual builds skip the push-only version check upstream.
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
