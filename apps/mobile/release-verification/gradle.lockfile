@@ -236,6 +236,7 @@ expo.modules.asset:expo.modules.asset:58.0.21=releaseCompileClasspath,releaseRun
 expo.modules.image:expo.modules.image:58.0.18=releaseCompileClasspath,releaseRuntimeClasspath
 expo.modules.router:expo.modules.router:58.0.32=releaseCompileClasspath,releaseRuntimeClasspath
 expo.modules.ui:expo.modules.ui:58.0.29=releaseCompileClasspath,releaseRuntimeClasspath
+host.exp.exponent:expo.modules.clipboard:58.0.4=releaseCompileClasspath,releaseRuntimeClasspath
 host.exp.exponent:expo.modules.device:58.0.5=releaseCompileClasspath,releaseRuntimeClasspath
 host.exp.exponent:expo.modules.documentpicker:58.0.5=releaseCompileClasspath,releaseRuntimeClasspath
 host.exp.exponent:expo.modules.filesystem:58.0.14=releaseCompileClasspath,releaseRuntimeClasspath
