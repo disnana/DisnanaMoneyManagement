@@ -45,18 +45,21 @@ if [[ $(running_binary) == "$candidate" ]] && history_ready; then
   printf '%s already active at %s\n' "$node" "$revision"
   exit 0
 fi
-if [[ -e "$dropin" || -L "$dropin" ]]; then
-  echo 'The v8 backend override already exists. Inspect the running version before proceeding.' >&2
-  exit 1
-fi
-
 work=$(mktemp -d "$install_dir/.build.XXXXXXXX")
 rollback=0
+restore_override() {
+  if [[ -f "$work/previous.conf" ]]; then
+    mv -T -- "$work/previous.conf" "$dropin"
+  else
+    rm -f -- "$dropin"
+  fi
+}
+
 cleanup() {
   local exit_status=$?
   trap - EXIT HUP INT TERM
   if (( rollback )); then
-    if rm -f -- "$dropin" && systemctl --user daemon-reload && systemctl --user restart "$unit"; then
+    if restore_override && systemctl --user daemon-reload && systemctl --user restart "$unit"; then
       restored=0
       for attempt in {1..12}; do
         if [[ $(running_binary) == "$previous" ]] && [[ $(status "$origin/v1/me") == 401 ]]; then
@@ -90,6 +93,18 @@ git -C "$source_repo" archive "$revision" apps/server | tar -xf - -C "$work"
 pid=$(systemctl --user show -p MainPID --value "$unit")
 previous=$(running_binary)
 [[ -x "$previous" && $(status "$origin/v1/me") == 401 ]]
+write_override() {
+  printf '[Service]\nExecStart=\nExecStart=%%h/.local/share/mane-android-auth/%s\n' "$1"
+}
+if [[ -e "$dropin" || -L "$dropin" ]]; then
+  if [[ ! -f "$dropin" || -L "$dropin" || "${previous%/*}" != "$install_dir" ||
+    ! "${previous##*/}" =~ ^mane-android-auth-[0-9a-f]{12}$ ]] ||
+    ! cmp -s -- "$dropin" <(write_override "${previous##*/}"); then
+    echo 'Existing Android backend override does not match the running managed binary.' >&2
+    exit 1
+  fi
+  ln -- "$dropin" "$work/previous.conf"
+fi
 receipt_status=$(status "$origin/v1/ai/receipt-config")
 [[ "$receipt_status" == 401 || "$receipt_status" == 404 ]]
 timeout 60s python3 - "$pid" "$node" "$work/auth" "$receipt_status" <<'PY'
@@ -117,8 +132,13 @@ PY
 install -m 700 -- "$work/auth" "$work/install-ready"
 mv -T -- "$work/install-ready" "$candidate"
 mkdir -p -- "$dropin_dir"
-printf '[Service]\nExecStart=\nExecStart=%%h/.local/share/mane-android-auth/%s\n' "${candidate##*/}" > "$work/override.conf"
-ln -- "$work/override.conf" "$dropin"
+write_override "${candidate##*/}" > "$work/override.conf"
+if [[ -f "$work/previous.conf" ]]; then
+  [[ "$dropin" -ef "$work/previous.conf" ]]
+  mv -T -- "$work/override.conf" "$dropin"
+else
+  ln -- "$work/override.conf" "$dropin"
+fi
 rollback=1
 systemctl --user daemon-reload
 systemctl --user restart "$unit"

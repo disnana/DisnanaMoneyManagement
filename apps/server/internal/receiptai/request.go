@@ -112,10 +112,10 @@ func validateImage(entry Image, maxPixels int64) error {
 
 func decodeStrict(raw []byte, maxBytes int, output any) error {
 	if len(raw) == 0 || len(raw) > maxBytes {
-		return errors.New("JSON byte size is outside the configured limit")
+		return validationError{"json_byte_size", "JSON byte size is outside the configured limit"}
 	}
 	if !utf8.Valid(raw) {
-		return errors.New("invalid UTF-8 in JSON")
+		return validationError{"json_encoding", "invalid UTF-8 in JSON"}
 	}
 	tokens := json.NewDecoder(bytes.NewReader(raw))
 	tokens.UseNumber()
@@ -123,13 +123,13 @@ func decodeStrict(raw []byte, maxBytes int, output any) error {
 		return err
 	}
 	if _, err := tokens.Token(); err != io.EOF {
-		return errors.New("expected exactly one JSON value")
+		return validationError{"json_trailing_content", "expected exactly one JSON value"}
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	// Provider and customer text can appear in a decoder error. Return a generic message.
 	if err := decoder.Decode(output); err != nil {
-		return errors.New("JSON does not match the receipt schema")
+		return validationError{"json_schema_mismatch", "JSON does not match the receipt schema"}
 	}
 	return nil
 }
@@ -137,11 +137,11 @@ func decodeStrict(raw []byte, maxBytes int, output any) error {
 func checkJSONValue(decoder *json.Decoder, depth int) error {
 	// Both receipt schemas have a fixed structure with fewer than ten nested containers.
 	if depth > 10 {
-		return errors.New("receipt JSON is nested too deeply")
+		return validationError{"json_depth", "receipt JSON is nested too deeply"}
 	}
 	value, err := decoder.Token()
 	if err != nil {
-		return errors.New("invalid receipt JSON")
+		return validationError{"json_syntax", "invalid receipt JSON"}
 	}
 	switch value {
 	case json.Delim('{'):
@@ -150,10 +150,10 @@ func checkJSONValue(decoder *json.Decoder, depth int) error {
 			key, err := decoder.Token()
 			name, ok := key.(string)
 			if err != nil || !ok || !jsonField.MatchString(name) {
-				return errors.New("invalid receipt JSON field")
+				return validationError{"json_field", "invalid receipt JSON field"}
 			}
 			if seen[name] {
-				return errors.New("duplicate receipt JSON field")
+				return validationError{"json_duplicate_field", "duplicate receipt JSON field"}
 			}
 			seen[name] = true
 			if err := checkJSONValue(decoder, depth+1); err != nil {
@@ -170,7 +170,7 @@ func checkJSONValue(decoder *json.Decoder, depth int) error {
 		return nil
 	}
 	if _, err := decoder.Token(); err != nil {
-		return errors.New("invalid receipt JSON container")
+		return validationError{"json_container", "invalid receipt JSON container"}
 	}
 	return nil
 }

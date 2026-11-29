@@ -153,3 +153,24 @@ func TestDecodeResultAcceptsOnlyKnownUnreadableQualityReasons(t *testing.T) {
 		}
 	}
 }
+
+func TestResultValidationDiagnosticCodes(t *testing.T) {
+	tests := []struct {
+		json string
+		code string
+	}{
+		{`{"documents":[{"source_image_ids":["different"],"document_type":"unknown","status":"unreadable"}]}`, "source_image_id"},
+		{`{"documents":[{"source_image_ids":["top"],"document_type":"itemized_receipt","status":"partial","total_minor":42}]}`, "missing_currency"},
+		{`{"documents":[{"source_image_ids":["top"],"document_type":"card_sales_slip","status":"partial","payments":[{"method":"credit_card","last_four":"123456789"}]}]}`, "card_last_four"},
+		{`{"documents":[{"sensitive_field":"sensitive value"}]}`, "json_schema_mismatch"},
+		{`{"documents":[{"merchant":"first","merchant":"second"}]}`, "json_duplicate_field"},
+	}
+	for _, test := range tests {
+		t.Run(test.code, func(t *testing.T) {
+			_, err := DecodeResult([]byte(test.json), resultGroup(), resultLimits())
+			if code := validationCode(err); code != test.code {
+				t.Fatalf("validation code = %q, want %q", code, test.code)
+			}
+		})
+	}
+}

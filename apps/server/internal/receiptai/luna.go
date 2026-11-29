@@ -298,7 +298,7 @@ func (l *Luna) decodeResponse(raw []byte, group Group, elapsed time.Duration) (L
 	decoded, err := DecodeResult([]byte(text.String()), group, l.config.ResultLimits)
 	if err != nil {
 		// Decoder details can contain field names or content from the image.
-		log.Print("receipt provider result unavailable: reason=invalid_receipt_result")
+		log.Printf("receipt provider result unavailable: reason=invalid_receipt_result validation=%s", validationCode(err))
 		return result, ErrLunaResultUnavailable
 	}
 	result.Result = decoded

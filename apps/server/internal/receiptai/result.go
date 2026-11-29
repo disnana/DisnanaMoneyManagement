@@ -83,6 +83,23 @@ type ResultLimits struct {
 	MaxAmountMinor int64
 }
 
+// Only static codes belong in provider logs. The wrapped validator error may
+// include context that is useful internally but is unnecessary for diagnosis.
+type validationError struct {
+	code    string
+	message string
+}
+
+func (e validationError) Error() string { return e.message }
+
+func validationCode(err error) string {
+	var validation validationError
+	if errors.As(err, &validation) {
+		return validation.code
+	}
+	return "unknown"
+}
+
 var lastFour = regexp.MustCompile(`^[0-9]{4}$`)
 
 // DecodeResult checks one analyzer response against its original ordered image group.
@@ -90,17 +107,17 @@ var lastFour = regexp.MustCompile(`^[0-9]{4}$`)
 func DecodeResult(raw []byte, group Group, limits ResultLimits) (Result, error) {
 	if limits.MaxJSONBytes <= 0 || limits.MaxDocuments <= 0 || limits.MaxItems <= 0 ||
 		limits.MaxPayments <= 0 || limits.MaxTextRunes <= 0 || limits.MaxAmountMinor <= 0 {
-		return Result{}, errors.New("receipt result limits must be positive")
+		return Result{}, validationError{"invalid_result_limits", "receipt result limits must be positive"}
 	}
 	imageIDs := make(map[string]bool, len(group.Images))
 	for _, image := range group.Images {
 		if !identifier.MatchString(image.ID) || imageIDs[image.ID] {
-			return Result{}, errors.New("invalid or duplicate analyzer group image ID")
+			return Result{}, validationError{"invalid_group_image_id", "invalid or duplicate analyzer group image ID"}
 		}
 		imageIDs[image.ID] = true
 	}
 	if len(imageIDs) == 0 {
-		return Result{}, errors.New("analyzer group must contain an image")
+		return Result{}, validationError{"empty_image_group", "analyzer group must contain an image"}
 	}
 
 	var result Result
@@ -108,7 +125,7 @@ func DecodeResult(raw []byte, group Group, limits ResultLimits) (Result, error) 
 		return Result{}, fmt.Errorf("receipt result: %w", err)
 	}
 	if len(result.Documents) == 0 || len(result.Documents) > limits.MaxDocuments {
-		return Result{}, errors.New("receipt document count is outside the configured limit")
+		return Result{}, validationError{"document_count", "receipt document count is outside the configured limit"}
 	}
 	for i := range result.Documents {
 		document := &result.Documents[i]
@@ -127,12 +144,12 @@ func DecodeResult(raw []byte, group Group, limits ResultLimits) (Result, error) 
 
 func validateDocument(document Document, imageIDs map[string]bool, limits ResultLimits) error {
 	if len(document.SourceImageIDs) == 0 || len(document.SourceImageIDs) > len(imageIDs) {
-		return errors.New("each document must reference at least one image from the group")
+		return validationError{"source_image_count", "each document must reference at least one image from the group"}
 	}
 	seen := make(map[string]bool, len(document.SourceImageIDs))
 	for _, id := range document.SourceImageIDs {
 		if !imageIDs[id] || seen[id] {
-			return errors.New("document refers to an unknown or repeated source image")
+			return validationError{"source_image_id", "document refers to an unknown or repeated source image"}
 		}
 		seen[id] = true
 	}
@@ -140,44 +157,44 @@ func validateDocument(document Document, imageIDs map[string]bool, limits Result
 	switch document.Type {
 	case ItemizedReceipt, PaymentReceipt, Invoice, CardSalesSlip, ATMStatement, OtherDocument, UnknownDocument:
 	default:
-		return errors.New("unknown document type")
+		return validationError{"document_type", "unknown document type"}
 	}
 	switch document.Status {
 	case Success, Partial, OutOfScope, Unreadable:
 	default:
-		return errors.New("unknown document extraction status")
+		return validationError{"document_status", "unknown document extraction status"}
 	}
 	if document.QualityReason != nil && (document.Status != Unreadable ||
 		(*document.QualityReason != QualityBlur && *document.QualityReason != QualityGlare)) {
-		return errors.New("quality reason must be known blur or glare on an unreadable document")
+		return validationError{"quality_reason", "quality reason must be known blur or glare on an unreadable document"}
 	}
 	if (document.Type == ATMStatement || document.Type == OtherDocument) &&
 		(document.Status == Success || document.Status == Partial) {
-		return errors.New("out-of-scope document type cannot contain a receipt extraction")
+		return validationError{"out_of_scope_status", "out-of-scope document type cannot contain a receipt extraction"}
 	}
 	if document.Status == Success && (document.Type == UnknownDocument || document.TotalMinor == nil) {
-		return errors.New("successful extraction requires a known document type and total")
+		return validationError{"success_fields", "successful extraction requires a known document type and total"}
 	}
 	if document.Status == OutOfScope || document.Status == Unreadable {
 		if document.Merchant != nil || document.Date != nil || document.Currency != nil ||
 			document.SubtotalMinor != nil || document.DiscountMinor != nil || document.TaxMinor != nil ||
 			document.TotalMinor != nil || len(document.Items) != 0 || len(document.Payments) != 0 {
-			return errors.New("out-of-scope or unreadable documents cannot contain extracted details")
+			return validationError{"nonextractable_details", "out-of-scope or unreadable documents cannot contain extracted details"}
 		}
 		return nil
 	}
 
 	if !validText(document.Merchant, limits.MaxTextRunes) {
-		return errors.New("invalid merchant text")
+		return validationError{"merchant_text", "invalid merchant text"}
 	}
 	if document.Date != nil {
 		date, err := time.Parse(time.DateOnly, *document.Date)
 		if err != nil || date.Year() == 0 {
-			return errors.New("invalid purchase date")
+			return validationError{"purchase_date", "invalid purchase date"}
 		}
 	}
 	if document.Currency != nil && *document.Currency != "JPY" {
-		return errors.New("unsupported currency in receipt result")
+		return validationError{"unsupported_currency", "unsupported currency in receipt result"}
 	}
 	for _, amount := range []*int64{document.SubtotalMinor, document.DiscountMinor, document.TaxMinor, document.TotalMinor} {
 		if err := validateAmount(amount, document.Currency, limits.MaxAmountMinor); err != nil {
@@ -185,17 +202,17 @@ func validateDocument(document Document, imageIDs map[string]bool, limits Result
 		}
 	}
 	if document.DiscountMinor != nil && *document.DiscountMinor < 0 {
-		return errors.New("discount must be expressed as a non-negative amount")
+		return validationError{"negative_discount", "discount must be expressed as a non-negative amount"}
 	}
 	// Printed tax, discounts and subtotal can use different bases. Reconciliation
 	// needs explicit evidence about those bases, beyond this extraction contract.
 
 	if len(document.Items) > limits.MaxItems || len(document.Payments) > limits.MaxPayments {
-		return errors.New("item or payment count exceeds the configured limit")
+		return validationError{"item_or_payment_count", "item or payment count exceeds the configured limit"}
 	}
 	for _, item := range document.Items {
 		if !validText(item.Name, limits.MaxTextRunes) {
-			return errors.New("invalid item name")
+			return validationError{"item_name", "invalid item name"}
 		}
 		if err := validateAmount(item.AmountMinor, document.Currency, limits.MaxAmountMinor); err != nil {
 			return err
@@ -217,15 +234,15 @@ func validatePayment(payment Payment, currency *string, limits ResultLimits) err
 			card = true
 		case "cash", "e_money", "qr", "points", "other":
 		default:
-			return errors.New("unknown payment method")
+			return validationError{"payment_method", "unknown payment method"}
 		}
 	}
 	if payment.LastFour != nil && (!card || !lastFour.MatchString(*payment.LastFour)) {
-		return errors.New("last_four must be four ASCII digits from a card payment")
+		return validationError{"card_last_four", "last_four must be four ASCII digits from a card payment"}
 	}
 	for _, text := range []*string{payment.Brand, payment.Issuer, payment.Label} {
 		if !validText(text, limits.MaxTextRunes) {
-			return errors.New("invalid payment text")
+			return validationError{"payment_text", "invalid payment text"}
 		}
 	}
 	return validateAmount(payment.AmountMinor, currency, limits.MaxAmountMinor)
@@ -236,10 +253,10 @@ func validateAmount(amount *int64, currency *string, max int64) error {
 		return nil
 	}
 	if currency == nil {
-		return errors.New("extracted amounts require a currency")
+		return validationError{"missing_currency", "extracted amounts require a currency"}
 	}
 	if *amount < -max || *amount > max {
-		return errors.New("amount exceeds the configured minor-unit range")
+		return validationError{"amount_range", "amount exceeds the configured minor-unit range"}
 	}
 	return nil
 }
