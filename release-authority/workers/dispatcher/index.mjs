@@ -14,7 +14,8 @@ export function makeDispatcher(env, request = fetch) {
     throw new Error('Missing GitHub App configuration');
   }
   const call = (path, token, body) => request(api + path, {
-    redirect: 'error', signal: AbortSignal.timeout(8000),
+    // Workers rejects the error redirect mode. The caller validates the response status.
+    redirect: 'manual', signal: AbortSignal.timeout(8000),
     method: body ? 'POST' : 'GET',
     headers: {
       Authorization: `Bearer ${token}`, 'User-Agent': 'disnana-release-authority',

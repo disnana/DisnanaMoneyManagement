@@ -20,7 +20,7 @@ function fakeGitHub(selectedRun = run, send = () => new Response(null, { status:
     const target = new URL(url);
     paths.push(target.pathname);
     assert.equal(target.origin, 'https://api.github.com');
-    assert.equal(init.redirect, 'error');
+    assert.equal(init.redirect, 'manual');
     if (target.pathname === '/app/installations/456/access_tokens') {
       await jwtVerify(init.headers.Authorization.slice(7), pair.publicKey, { issuer: '123', algorithms: ['RS256'] });
       assert.deepEqual(JSON.parse(init.body), { repository_ids: [1462301394], permissions: { actions: 'write' } });
