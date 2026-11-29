@@ -3,7 +3,11 @@ name: Android Play closed-test draft
 on:
   push:
     branches: [main]
-    paths: ['apps/mobile/app.json']
+    paths:
+      - apps/mobile/app.json
+      - apps/mobile/release-verification/gradle.lockfile
+      - apps/mobile/release-verification/verification-metadata.xml
+      - .github/workflows/android-play-draft.yml
   workflow_dispatch:
     inputs:
       upload_to_play:
@@ -43,18 +47,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      actions: read
       contents: read
     outputs:
-      increased: ${{ steps.version.outputs.increased }}
+      eligible: ${{ steps.version.outputs.eligible }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Require a higher Android version code
+      - name: Check Android version or failed build recovery
         id: version
         env:
           BEFORE_SHA: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           [[ "$BEFORE_SHA" =~ ^[a-f0-9]{40}$ && "$BEFORE_SHA" != "$GITHUB_SHA" ]]
@@ -64,16 +70,48 @@ jobs:
           previous=$(git show "$BEFORE_SHA:$app_config" | jq -er "$version_code")
           current=$(jq -er "$version_code" "$app_config")
           if (( current > previous )); then
-            printf 'increased=true\n' >> "$GITHUB_OUTPUT"
-          else
-            printf 'increased=false\n' >> "$GITHUB_OUTPUT"
+            printf 'eligible=true\n' >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          if (( current < previous )); then
+            exit 0
+          fi
+
+          # Retry the current version after dependency lock corrections, only before an AAB exists.
+          release_sha=$(git log -1 --format=%H "$GITHUB_SHA" -- "$app_config")
+          [[ "$release_sha" =~ ^[a-f0-9]{40}$ && "$release_sha" != "$GITHUB_SHA" ]] || exit 0
+          lock_dir=apps/mobile/release-verification
+          mobile_changes=$(git diff --name-only "$release_sha" "$GITHUB_SHA" -- apps/mobile)
+          [[ -n "$mobile_changes" ]] || exit 0
+          while IFS= read -r file; do
+            case "$file" in
+              "$lock_dir/gradle.lockfile"|"$lock_dir/verification-metadata.xml") ;;
+              *) exit 0 ;;
+            esac
+          done <<< "$mobile_changes"
+
+          started=$(git show -s --format=%cI "$release_sha")
+          runs=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/android-play-draft.yml/runs" \
+            -f branch=main -f created=">=$started" -f per_page=100)
+          [[ $(jq -er .total_count <<< "$runs") -le 100 ]] || exit 0
+          failed_run=
+          while IFS=$'\t' read -r id sha status conclusion; do
+            [[ "$id" =~ ^[0-9]+$ && "$sha" =~ ^[a-f0-9]{40}$ && "$id" != "$GITHUB_RUN_ID" ]] || continue
+            git merge-base --is-ancestor "$release_sha" "$sha" 2>/dev/null || continue
+            # An active or successful build should not be duplicated.
+            [[ "$status" == completed && "$conclusion" != success ]] || exit 0
+            [[ -n "$failed_run" || "$conclusion" != failure ]] || failed_run=$id
+            artifacts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts?name=Mane-chan-unsigned-app-bundle")
+            [[ $(jq -er .total_count <<< "$artifacts") == 0 ]] || exit 0
+          done < <(jq -r '.workflow_runs[] | [.id, .head_sha, .status, (.conclusion // "-")] | @tsv' <<< "$runs")
+          [[ -n "$failed_run" ]] || exit 0
+          printf 'eligible=true\n' >> "$GITHUB_OUTPUT"
 
   build:
     needs: check-release-version
     if: >-
       !cancelled() && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' || needs.check-release-version.outputs.increased == 'true')
+      (github.event_name == 'workflow_dispatch' || needs.check-release-version.outputs.eligible == 'true')
     permissions:
       contents: read
     uses: ./.github/workflows/android-play-bundle.yml
