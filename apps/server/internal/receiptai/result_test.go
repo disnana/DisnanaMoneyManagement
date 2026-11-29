@@ -48,8 +48,70 @@ func TestDecodeResultMultipleDocumentsAndMissingValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(encoded), `"date":null`) ||
-		!strings.Contains(string(encoded), `"items":[]`) {
+		!strings.Contains(string(encoded), `"items":[]`) || strings.Contains(string(encoded), `"atm_transfer"`) {
 		t.Fatal("unknown values and empty item arrays were not serialized distinctly")
+	}
+}
+
+func TestDecodeATMTransfersAlongsideReceipt(t *testing.T) {
+	raw := []byte(`{"documents":[
+		{"source_image_ids":["top"],"document_type":"itemized_receipt","status":"success",
+		 "currency":"JPY","total_minor":790,"atm_transfer":null},
+		{"source_image_ids":["top"],"document_type":"atm_statement","status":"success",
+		 "merchant":"7 Bank","date":"2026-11-29","currency":"JPY",
+		 "atm_transfer":{"direction":"withdrawal","amount_minor":100000,"fee_minor":220}},
+		{"source_image_ids":["bottom"],"document_type":"atm_statement","status":"success",
+		 "merchant":"000-１２３４","currency":"JPY",
+		 "atm_transfer":{"direction":"deposit","amount_minor":5000,"fee_minor":null}},
+		{"source_image_ids":["bottom"],"document_type":"atm_statement","status":"out_of_scope","atm_transfer":null}
+	]}`)
+	result, err := DecodeResult(raw, resultGroup(), resultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, withdrawal, deposit, inquiry := result.Documents[0], result.Documents[1], result.Documents[2], result.Documents[3]
+	if receipt.ATMTransfer != nil || receipt.TotalMinor == nil || *receipt.TotalMinor != 790 || inquiry.ATMTransfer != nil {
+		t.Fatal("receipt or ATM classification changed")
+	}
+	if withdrawal.ATMTransfer == nil || withdrawal.ATMTransfer.Direction != ATMWithdrawal || withdrawal.ATMTransfer.AmountMinor != 100000 ||
+		withdrawal.ATMTransfer.FeeMinor == nil || *withdrawal.ATMTransfer.FeeMinor != 220 ||
+		withdrawal.TotalMinor == nil || *withdrawal.TotalMinor != withdrawal.ATMTransfer.AmountMinor ||
+		withdrawal.Merchant == nil || *withdrawal.Merchant != "7 Bank" {
+		t.Fatal("printed ATM principal, fee or operator changed")
+	}
+	if deposit.ATMTransfer == nil || deposit.ATMTransfer.Direction != ATMDeposit || deposit.ATMTransfer.FeeMinor != nil || deposit.Merchant != nil {
+		t.Fatal("deposit direction, unknown fee or sensitive label handling changed")
+	}
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecodeResult(encoded, resultGroup(), resultLimits()); err != nil {
+		t.Fatalf("stored result must still be a valid extraction: %v", err)
+	}
+}
+
+func TestDecodeResultRejectsInvalidATMTransfers(t *testing.T) {
+	const document = `{"source_image_ids":["top"],"document_type":"atm_statement","status":"success","currency":"JPY",`
+	tests := []struct{ name, fields, code string }{
+		{"direction missing", `"atm_transfer":{"amount_minor":500}`, "atm_transfer_direction"},
+		{"account to account transfer", `"atm_transfer":{"direction":"transfer","amount_minor":500}`, "atm_transfer_direction"},
+		{"zero principal", `"atm_transfer":{"direction":"withdrawal","amount_minor":0}`, "atm_transfer_amount"},
+		{"negative fee", `"atm_transfer":{"direction":"deposit","amount_minor":500,"fee_minor":-1}`, "atm_transfer_amount"},
+		{"large principal", `"atm_transfer":{"direction":"withdrawal","amount_minor":100001}`, "amount_range"},
+		{"large fee", `"atm_transfer":{"direction":"withdrawal","amount_minor":500,"fee_minor":100001}`, "amount_range"},
+		{"receipt fields", `"tax_minor":500,"atm_transfer":{"direction":"withdrawal","amount_minor":500}`, "atm_receipt_fields"},
+		{"mismatched total", `"total_minor":1000,"atm_transfer":{"direction":"withdrawal","amount_minor":500}`, "atm_transfer_total"},
+		{"unexpected balance", `"atm_transfer":{"direction":"withdrawal","amount_minor":500,"balance":2000}`, "json_schema_mismatch"},
+		{"unrecognized account number field", `"atm_transfer":{"direction":"withdrawal","amount_minor":500,"account_number":"1234"}`, "json_schema_mismatch"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := DecodeResult([]byte(`{"documents":[`+document+test.fields+`}]}`), resultGroup(), resultLimits())
+			if validationCode(err) != test.code {
+				t.Fatalf("expected %s, got %v", test.code, err)
+			}
+		})
 	}
 }
 
@@ -75,7 +137,10 @@ func TestDecodeResultRejectsBadDocuments(t *testing.T) {
 		{"missing source", `{"document_type":"unknown","status":"unreadable"}`, "reference"},
 		{"undefined type", `{"source_image_ids":["top"],"document_type":"transcript","status":"unreadable"}`, "document type"},
 		{"job state", `{"source_image_ids":["top"],"document_type":"unknown","status":"timeout"}`, "extraction status"},
-		{"classified nonexpense", `{"source_image_ids":["top"],"document_type":"atm_statement","status":"success"}`, "out-of-scope"},
+		{"classified nonexpense", `{"source_image_ids":["top"],"document_type":"other","status":"success"}`, "out-of-scope"},
+		{"successful ATM lacking transfer", `{"source_image_ids":["top"],"document_type":"atm_statement","status":"success"}`, "requires transfer details"},
+		{"partial ATM transfer", `{"source_image_ids":["top"],"document_type":"atm_statement","status":"partial","currency":"JPY","atm_transfer":{"direction":"deposit","amount_minor":500}}`, "require a successful extraction"},
+		{"non-ATM transfer", `{"source_image_ids":["top"],"document_type":"other","status":"out_of_scope","atm_transfer":{"direction":"deposit","amount_minor":500}}`, "require an ATM statement"},
 		{"nonexpense amounts", `{"source_image_ids":["top"],"document_type":"atm_statement","status":"out_of_scope","currency":"JPY","total_minor":1000}`, "extracted details"},
 		{"unreadable payment", `{"source_image_ids":["top"],"document_type":"unknown","status":"unreadable","payments":[{"method":"cash"}]}`, "extracted details"},
 		{"successful no total", `{"source_image_ids":["top"],"document_type":"itemized_receipt","status":"success"}`, "known document type and total"},

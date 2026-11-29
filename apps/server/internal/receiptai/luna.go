@@ -29,7 +29,10 @@ Keep different documents separate even if they appear in the same image. Join pa
 Never invent missing items, amounts, dates, merchant names, or payment details. Use null for unknown scalar values and empty arrays when there are no items or payments.
 Report dates as YYYY-MM-DD when known. Report only printed JPY amounts as integers and express discounts as non-negative when known.
 Preserve totals without inventing a tax or payment equation.
-Classify ATM statements and other out-of-scope documents without extracting their contents. Mark unreadable documents without extracted details.
+Use printed ATM and transaction labels to recognize an ATM statement, even when it shows a store name. In an ATM context, お引出し or 払戻し can identify a withdrawal, and お預入れ or 入金 can identify a cash deposit.
+Use status success and set atm_transfer only when the printed cash direction and positive JPY principal are both clear. Report direction as withdrawal or deposit and amount_minor as the printed principal, excluding fees. Set fee_minor to the separately printed non-negative fee, or null when unknown. Use date and merchant only for the printed transaction date and ATM operator or institution name. An unknown fee, date or operator does not change status success. Leave all receipt amounts, items and payments empty. Do not copy account or card details, balances, branch codes or transaction identifiers.
+A balance inquiry, a third-party bank transfer, or unclear direction or principal on a readable ATM statement is out_of_scope with no extracted details. A printed available balance is never a principal or a fee.
+Set atm_transfer to null on all other documents. Classify other out-of-scope and unreadable documents without extracting their contents.
 Set quality_reason to blur or glare only when that cause of unreadability is visibly clear. Otherwise set quality_reason to null.
 Use the allowed payment method codes. Put the printed description in payment_label. Use other for a known method outside those codes and null if the method is unclear.
 For a card payment, report last_four only if the final four digits are visibly identified as the end of the card number, retaining any leading zero.
@@ -333,6 +336,12 @@ func lunaResultSchema() lunaSchema {
 	for _, method := range paymentMethods {
 		methods = append(methods, method)
 	}
+	atmTransfer := strictLunaObject(lunaSchema{
+		"direction":    lunaSchema{"type": "string", "enum": []ATMTransferDirection{ATMWithdrawal, ATMDeposit}},
+		"amount_minor": lunaSchema{"type": "integer"},
+		"fee_minor":    amount,
+	})
+	atmTransfer["type"] = []string{"object", "null"}
 	document := strictLunaObject(lunaSchema{
 		"source_image_ids": lunaSchema{"type": "array", "items": lunaSchema{"type": "string"}},
 		"document_type": lunaSchema{"type": "string", "enum": []DocumentType{
@@ -347,6 +356,7 @@ func lunaResultSchema() lunaSchema {
 			"method": lunaSchema{"type": []string{"string", "null"}, "enum": methods},
 			"brand":  text, "issuer": text, "last_four": text, "payment_label": text, "amount_minor": amount,
 		})},
+		"atm_transfer": atmTransfer,
 	})
 	return strictLunaObject(lunaSchema{"documents": lunaSchema{"type": "array", "items": document}})
 }

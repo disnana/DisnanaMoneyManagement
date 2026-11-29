@@ -149,9 +149,12 @@ func TestRuntimeConcurrentWorkersDeduplicateEligibleImagesAndCleanUp(t *testing.
 		calls.Add(1)
 		imageID := input.Images[0].ID
 		total := int64(790)
+		principal := int64(5000)
+		currency := "JPY"
 		return LunaResponse{ProviderID: "resp_shared", Result: Result{Documents: []Document{
 			{SourceImageIDs: []string{imageID}, Type: ItemizedReceipt, Status: Success, TotalMinor: &total},
-			{SourceImageIDs: []string{imageID}, Type: PaymentReceipt, Status: Success, TotalMinor: &total},
+			{SourceImageIDs: []string{imageID}, Type: ATMStatement, Status: Success, Currency: &currency, TotalMinor: &principal,
+				ATMTransfer: &ATMTransfer{Direction: ATMWithdrawal, AmountMinor: principal}},
 			{SourceImageIDs: []string{input.Images[1].ID}, Type: UnknownDocument, Status: Unreadable},
 		}}}, nil
 	})
@@ -263,6 +266,7 @@ func TestRuntimeSettlesExpiredAcceptedJobWithoutReadingImages(t *testing.T) {
 
 func TestReceiptJobChargesOnlyKnownAnalysisOutcomes(t *testing.T) {
 	total := int64(0)
+	principal := int64(5000)
 	blur := QualityBlur
 	tests := []struct {
 		document Document
@@ -273,6 +277,8 @@ func TestReceiptJobChargesOnlyKnownAnalysisOutcomes(t *testing.T) {
 		{Document{Type: ItemizedReceipt, Status: Partial}, false},
 		{Document{Type: Invoice, Status: Partial, TotalMinor: &total}, false},
 		{Document{Type: ATMStatement, Status: OutOfScope}, true},
+		{Document{Type: ATMStatement, Status: Success, TotalMinor: &principal, ATMTransfer: &ATMTransfer{Direction: ATMWithdrawal, AmountMinor: principal}}, true},
+		{Document{Type: ATMStatement, Status: Success}, false},
 		{Document{Type: UnknownDocument, Status: OutOfScope}, false},
 		{Document{Type: UnknownDocument, Status: Unreadable, QualityReason: &blur}, true},
 		{Document{Type: UnknownDocument, Status: Unreadable}, false},

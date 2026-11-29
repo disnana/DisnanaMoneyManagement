@@ -270,13 +270,17 @@ func checkLunaSchema(t *testing.T, schema lunaSchema, target reflect.Type) {
 	case reflect.Struct:
 		fields := schema["properties"].(lunaSchema)
 		required := schema["required"].([]string)
-		if schemaType != "object" || schema["additionalProperties"] != false ||
+		object := schemaType == "object"
+		if types, ok := schemaType.([]string); ok {
+			object = slices.Equal(types, []string{"object", "null"})
+		}
+		if !object || schema["additionalProperties"] != false ||
 			len(fields) != target.NumField() || len(required) != target.NumField() {
 			t.Fatalf("object contract differs for %s", target)
 		}
 		for i := range target.NumField() {
 			field := target.Field(i)
-			name := field.Tag.Get("json")
+			name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
 			if !slices.Contains(required, name) {
 				t.Fatalf("missing required field %s.%s", target, name)
 			}
@@ -288,6 +292,13 @@ func checkLunaSchema(t *testing.T, schema lunaSchema, target reflect.Type) {
 		}
 		checkLunaSchema(t, schema["items"].(lunaSchema), target.Elem())
 	case reflect.Pointer:
+		if target.Elem().Kind() == reflect.Struct {
+			if types, ok := schemaType.([]string); !ok || !slices.Equal(types, []string{"object", "null"}) {
+				t.Fatalf("%s is not nullable in the schema", target)
+			}
+			checkLunaSchema(t, schema, target.Elem())
+			return
+		}
 		kind := "string"
 		if target.Elem().Kind() == reflect.Int64 {
 			kind = "integer"
@@ -298,6 +309,10 @@ func checkLunaSchema(t *testing.T, schema lunaSchema, target reflect.Type) {
 	case reflect.String:
 		if schemaType != "string" {
 			t.Fatalf("%s is not a string in the schema", target)
+		}
+	case reflect.Int64:
+		if schemaType != "integer" {
+			t.Fatalf("%s is not an integer in the schema", target)
 		}
 	default:
 		t.Fatalf("unexpected schema field type %s", target)

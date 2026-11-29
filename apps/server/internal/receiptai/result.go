@@ -59,6 +59,20 @@ type Document struct {
 	TotalMinor     *int64              `json:"total_minor"`
 	Items          []LineItem          `json:"items"`
 	Payments       []Payment           `json:"payments"`
+	ATMTransfer    *ATMTransfer        `json:"atm_transfer,omitempty"`
+}
+
+type ATMTransferDirection string
+
+const (
+	ATMWithdrawal ATMTransferDirection = "withdrawal"
+	ATMDeposit    ATMTransferDirection = "deposit"
+)
+
+type ATMTransfer struct {
+	Direction   ATMTransferDirection `json:"direction"`
+	AmountMinor int64                `json:"amount_minor"`
+	FeeMinor    *int64               `json:"fee_minor"`
 }
 
 type LineItem struct {
@@ -146,6 +160,15 @@ func DecodeResult(raw []byte, group Group, limits ResultLimits) (Result, error) 
 		if document.Payments == nil {
 			document.Payments = []Payment{}
 		}
+		if document.ATMTransfer != nil {
+			// Workers already running during a rollout use total_minor to identify
+			// successful, billable extractions. Publish only the validated principal.
+			principal := document.ATMTransfer.AmountMinor
+			document.TotalMinor = &principal
+			if !safeATMMerchant(document.Merchant) {
+				document.Merchant = nil
+			}
+		}
 	}
 	return result, nil
 }
@@ -176,17 +199,19 @@ func validateDocument(document Document, imageIDs map[string]bool, limits Result
 		(*document.QualityReason != QualityBlur && *document.QualityReason != QualityGlare)) {
 		return validationError{"quality_reason", "quality reason must be known blur or glare on an unreadable document"}
 	}
-	if (document.Type == ATMStatement || document.Type == OtherDocument) &&
-		(document.Status == Success || document.Status == Partial) {
+	if document.ATMTransfer != nil && document.Type != ATMStatement {
+		return validationError{"atm_transfer_type", "ATM transfer details require an ATM statement"}
+	}
+	if document.Type == OtherDocument && (document.Status == Success || document.Status == Partial) {
 		return validationError{"out_of_scope_status", "out-of-scope document type cannot contain a receipt extraction"}
 	}
-	if document.Status == Success && (document.Type == UnknownDocument || document.TotalMinor == nil) {
+	if document.Status == Success && document.Type != ATMStatement && (document.Type == UnknownDocument || document.TotalMinor == nil) {
 		return validationError{"success_fields", "successful extraction requires a known document type and total"}
 	}
 	if document.Status == OutOfScope || document.Status == Unreadable {
 		if document.Merchant != nil || document.Date != nil || document.Currency != nil ||
 			document.SubtotalMinor != nil || document.DiscountMinor != nil || document.TaxMinor != nil ||
-			document.TotalMinor != nil || len(document.Items) != 0 || len(document.Payments) != 0 {
+			document.TotalMinor != nil || len(document.Items) != 0 || len(document.Payments) != 0 || document.ATMTransfer != nil {
 			return validationError{"nonextractable_details", "out-of-scope or unreadable documents cannot contain extracted details"}
 		}
 		return nil
@@ -203,6 +228,9 @@ func validateDocument(document Document, imageIDs map[string]bool, limits Result
 	}
 	if document.Currency != nil && *document.Currency != "JPY" {
 		return validationError{"unsupported_currency", "unsupported currency in receipt result"}
+	}
+	if document.Type == ATMStatement {
+		return validateATMTransfer(document, limits.MaxAmountMinor)
 	}
 	for _, amount := range []*int64{document.SubtotalMinor, document.DiscountMinor, document.TaxMinor, document.TotalMinor} {
 		if err := validateAmount(amount, document.Currency, limits.MaxAmountMinor); err != nil {
@@ -232,6 +260,53 @@ func validateDocument(document Document, imageIDs map[string]bool, limits Result
 		}
 	}
 	return nil
+}
+
+func validateATMTransfer(document Document, maxAmount int64) error {
+	transfer := document.ATMTransfer
+	if transfer == nil {
+		return validationError{"atm_transfer_missing", "ATM extraction requires transfer details"}
+	}
+	if document.Status != Success {
+		return validationError{"atm_transfer_status", "ATM transfer details require a successful extraction"}
+	}
+	if transfer.Direction != ATMWithdrawal && transfer.Direction != ATMDeposit {
+		return validationError{"atm_transfer_direction", "unknown ATM transfer direction"}
+	}
+	if document.SubtotalMinor != nil || document.DiscountMinor != nil || document.TaxMinor != nil ||
+		len(document.Items) != 0 || len(document.Payments) != 0 {
+		return validationError{"atm_receipt_fields", "ATM transfer must not contain receipt amounts, items or payments"}
+	}
+	if document.TotalMinor != nil && *document.TotalMinor != transfer.AmountMinor {
+		return validationError{"atm_transfer_total", "ATM total can only repeat the transfer principal"}
+	}
+	if transfer.AmountMinor <= 0 || transfer.FeeMinor != nil && *transfer.FeeMinor < 0 {
+		return validationError{"atm_transfer_amount", "ATM transfer amount must be positive and any fee non-negative"}
+	}
+	if err := validateAmount(&transfer.AmountMinor, document.Currency, maxAmount); err != nil {
+		return err
+	}
+	return validateAmount(transfer.FeeMinor, document.Currency, maxAmount)
+}
+
+func safeATMMerchant(name *string) bool {
+	if name == nil {
+		return true
+	}
+	// Operator names can include digits (e.g. 7 Bank). Omit labels that resemble
+	// account/card numbers or balance lines even though the schema has no such fields.
+	digits := 0
+	for _, char := range *name {
+		if unicode.Is(unicode.Sc, char) || char == '*' || char == '＊' {
+			return false
+		}
+		if unicode.IsDigit(char) {
+			digits++
+		}
+	}
+	label := strings.ToLower(*name)
+	return digits < 4 && !strings.Contains(label, "残高") && !strings.Contains(label, "balance") &&
+		!strings.Contains(label, "口座番号") && !strings.Contains(label, "account number")
 }
 
 func validatePayment(payment Payment, currency *string, limits ResultLimits) error {
