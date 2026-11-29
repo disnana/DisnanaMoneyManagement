@@ -37,7 +37,7 @@ const light: Palette = {
 };
 
 const dark: Palette = {
-  bg: '#151D1B',
+  bg: '#1E2724',
   card: '#2D3C38',
   fill: '#435550',
   text: '#F0F6F4',
