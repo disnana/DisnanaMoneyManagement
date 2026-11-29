@@ -1,5 +1,5 @@
 /** iOS theme: system grouped backgrounds, hairline separators, continuous corners. */
-import { useColorScheme } from 'react-native';
+import { useThemeColorScheme } from './themePref';
 import type { Palette } from './theme';
 
 export type { Palette } from './theme';
@@ -37,7 +37,7 @@ const dark: Palette = {
 };
 
 export function usePalette(): Palette {
-  return useColorScheme() === 'dark' ? dark : light;
+  return useThemeColorScheme() === 'dark' ? dark : light;
 }
 
 export const metrics = {

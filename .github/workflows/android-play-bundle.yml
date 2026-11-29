@@ -35,9 +35,10 @@ jobs:
     timeout-minutes: 45
     env:
       MANE_ANDROID_BUILD_COMMIT: ${{ github.sha }}
-      MANE_AUTH_ENTRY: ${{ inputs.staging_auth && 'https://mane-auth-stg.disnana.com' || vars.MANE_AUTH_ENTRY }}
-      MANE_GOOGLE_WEB_CLIENT_ID: ${{ inputs.staging_auth && '433981502913-fuq95bpmu1tf6sfir5ui28b0vrnk7npb.apps.googleusercontent.com' || vars.MANE_GOOGLE_WEB_CLIENT_ID }}
-      MANE_GOOGLE_PROJECT_NUMBER: ${{ inputs.staging_auth && '433981502913' || vars.MANE_GOOGLE_PROJECT_NUMBER }}
+      MANE_USE_STAGING_AUTH: ${{ inputs.staging_auth }}
+      MANE_AUTH_ENTRY: ${{ vars.MANE_AUTH_ENTRY }}
+      MANE_GOOGLE_WEB_CLIENT_ID: ${{ vars.MANE_GOOGLE_WEB_CLIENT_ID }}
+      MANE_GOOGLE_PROJECT_NUMBER: ${{ vars.MANE_GOOGLE_PROJECT_NUMBER }}
     defaults:
       run:
         working-directory: apps/mobile
@@ -45,6 +46,21 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - name: Select the Android authentication configuration
+        shell: bash
+        run: |
+          if [[ "$MANE_USE_STAGING_AUTH" == 'true' ||
+                ( -z "$MANE_AUTH_ENTRY" && -z "$MANE_GOOGLE_WEB_CLIENT_ID" && -z "$MANE_GOOGLE_PROJECT_NUMBER" ) ]]; then
+            # Use the existing closed-test setup when the repository has no override.
+            {
+              printf '%s\n' 'MANE_AUTH_ENTRY=https://mane-auth-stg.disnana.com'
+              printf '%s\n' 'MANE_GOOGLE_WEB_CLIENT_ID=433981502913-fuq95bpmu1tf6sfir5ui28b0vrnk7npb.apps.googleusercontent.com'
+              printf '%s\n' 'MANE_GOOGLE_PROJECT_NUMBER=433981502913'
+            } >> "$GITHUB_ENV"
+          elif [[ -z "$MANE_AUTH_ENTRY" || -z "$MANE_GOOGLE_WEB_CLIENT_ID" || -z "$MANE_GOOGLE_PROJECT_NUMBER" ]]; then
+            echo "::error::Configure all three Android authentication variables together."
+            exit 1
+          fi
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version-file: .bun-version

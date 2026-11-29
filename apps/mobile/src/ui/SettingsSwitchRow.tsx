@@ -1,4 +1,5 @@
-import { Pressable, Text, useColorScheme, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
+import { useThemeColorScheme } from '@/lib/themePref';
 import { usePalette } from '@/lib/theme';
 
 export function SettingsSwitchRow({ title, subtitle, checked, onChange }: {
@@ -8,7 +9,7 @@ export function SettingsSwitchRow({ title, subtitle, checked, onChange }: {
   onChange: (value: boolean) => void | Promise<void>;
 }) {
   const p = usePalette();
-  const isDark = useColorScheme() === 'dark';
+  const isDark = useThemeColorScheme() === 'dark';
   const showOffOutline = isDark && !checked;
 
   return (

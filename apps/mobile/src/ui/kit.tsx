@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import Animated from 'react-native-reanimated';
-import { Platform, Pressable, type PressableProps, useColorScheme, ScrollViewProps, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, type PressableProps, ScrollViewProps, StyleSheet, Text, View } from 'react-native';
+import { useThemeColorScheme } from '@/lib/themePref';
 import { SymbolView, type SymbolViewProps } from 'expo-symbols';
 import { fontFamily, metrics, usePalette } from '@/lib/theme';
 import { useAppReducedMotion } from '@/lib/motionPref';
@@ -66,7 +67,7 @@ function iconOnColor(hex: string) {
 export function IconBadge({ name, color, size = 40, filledInDark = false }: {
   name: SymbolViewProps['name']; color: string; size?: number; filledInDark?: boolean;
 }) {
-  const scheme = useColorScheme();
+  const scheme = useThemeColorScheme();
   const filled = filledInDark && scheme === 'dark';
   return (
     <View
@@ -162,7 +163,7 @@ export function Segmented<T extends string>({
   prominent?: boolean;
 }) {
   const p = usePalette();
-  const dark = useColorScheme() === 'dark';
+  const dark = useThemeColorScheme() === 'dark';
   const activeIndex = options.findIndex((o) => o.id === value);
   return (
     <View style={{ flexDirection: 'row', backgroundColor: p.fill, borderRadius: metrics.controlRadius + 2, padding: 3 }}>
