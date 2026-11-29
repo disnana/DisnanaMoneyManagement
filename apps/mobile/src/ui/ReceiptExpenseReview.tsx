@@ -66,7 +66,8 @@ export function ReceiptExpenseReview({ document }: { document: ReceiptDocument }
                 {open ? <View style={styles.fields}>
                   <TextInput accessibilityLabel="商品名" placeholder="商品名" placeholderTextColor={p.textSecondary}
                     value={item.name} onChangeText={(name) => updateItem(index, { name })}
-                    maxLength={256} style={[styles.input, { color: p.text, backgroundColor: p.fill }]} />
+                    multiline submitBehavior="blurAndSubmit" returnKeyType="done" maxLength={256}
+                    style={[styles.input, styles.nameInput, { color: p.text, backgroundColor: p.fill }]} />
                   <TextInput accessibilityLabel="商品金額（円）" placeholder="金額（円）" placeholderTextColor={p.textSecondary}
                     value={item.amount} onChangeText={(amount) => updateItem(index, { amount: amount.normalize('NFKC').replace(/[^0-9]/g, '') })}
                     keyboardType="number-pad" maxLength={15} style={[styles.input, { color: p.text, backgroundColor: p.fill }]} />
@@ -109,6 +110,7 @@ const styles = StyleSheet.create({
   itemAction: { minHeight: 48, minWidth: 48, alignItems: 'center', justifyContent: 'center' },
   fields: { gap: 6, padding: 4 },
   input: { minHeight: 46, paddingHorizontal: 10, borderRadius: 10, fontSize: 16 },
+  nameInput: { minHeight: 60, paddingVertical: 10, textAlignVertical: 'top' },
   total: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', gap: 6 },
   continue: { minHeight: 48, borderRadius: metrics.controlRadius, alignItems: 'center', justifyContent: 'center' },
 });
