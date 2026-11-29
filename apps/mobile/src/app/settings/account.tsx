@@ -4,7 +4,7 @@ import { Stack, useFocusEffect } from 'expo-router';
 import { accountAvailable, loadMoreAndroidCreditHistory, refreshAndroidAccount, signInAndroidAccount, signOutAndroidAccount, useAndroidAccount, type CreditLot } from '@/lib/androidAccount';
 import { usePalette } from '@/lib/theme';
 import { Group, Row, Screen, SectionTitle } from '@/ui/kit';
-import { receiptPreviewEnabled } from '@/lib/receiptDraftFiles';
+import { receiptSupported } from '@/lib/receiptDraftFiles';
 import { ReceiptDiagnosticsPanel } from '@/ui/ReceiptDiagnosticsPanel';
 import { CreditHistoryPanel } from '@/ui/CreditHistoryPanel';
 
@@ -78,7 +78,7 @@ export default function AccountSettings() {
               <Row title="クレジット残高" icon={{ ios: 'wallet.pass', android: 'account_balance_wallet' }}
                 right={credits === null ? (busy ? '取得中…' : '取得できません') : `${credits.toLocaleString('ja-JP')} CR`} />
             </Group>
-            {receiptPreviewEnabled ? <ReceiptDiagnosticsPanel /> : null}
+            {receiptSupported ? <ReceiptDiagnosticsPanel /> : null}
             {credits !== null && credits > 0 ? <>
               <SectionTitle>利用可能なCRの有効期限</SectionTitle>
               <Group>{lots?.length ? <ExpiryRows lots={lots} /> : <Row compact title="有効期限を表示できません" />}</Group>
