@@ -62,7 +62,7 @@ func (s *Service) AcceptDurableInput(ctx context.Context, key JobKey, intake Rec
 		}
 		inserted, insertErr := s.store.putIfAbsent(ctx, key, candidate)
 		if insertErr != nil {
-			return ReceiptJob{}, insertErr
+			return ReceiptJob{}, receiptFailure("job_insert", insertErr)
 		}
 		if inserted {
 			current, err = candidate, nil
@@ -72,7 +72,7 @@ func (s *Service) AcceptDurableInput(ctx context.Context, key JobKey, intake Rec
 	}
 	for i := 0; i < 4; i++ {
 		if err != nil {
-			return ReceiptJob{}, err
+			return ReceiptJob{}, receiptFailure("job_read", err)
 		}
 		if current.Intake.BodySHA256 != intake.BodySHA256 || receiptMode(current.Intake.Mode) != receiptMode(intake.Mode) ||
 			!sameGroupInputs(current.Groups, candidate.Groups) {
@@ -87,7 +87,7 @@ func (s *Service) AcceptDurableInput(ctx context.Context, key JobKey, intake Rec
 		// Both a crash and an uncertain reserve response are recovered under the
 		// same wallet ID. Work is eligible only after the accepted row is written.
 		if err := s.credits.Reserve(ctx, key.Subject, key.RequestID, current.Intake.MaximumCredit); err != nil {
-			return ReceiptJob{}, err
+			return ReceiptJob{}, receiptFailure("credit_reserve", err)
 		}
 		// Reserving credits can itself take us past the deadline. Leave the
 		// intake unaccepted so the recovery worker can release the recorded hold.
@@ -97,7 +97,7 @@ func (s *Service) AcceptDurableInput(ctx context.Context, key JobKey, intake Rec
 		next := current.accept()
 		changed, err := s.store.replace(ctx, key, current.Revision, next)
 		if err != nil {
-			return ReceiptJob{}, err
+			return ReceiptJob{}, receiptFailure("job_accept", err)
 		}
 		if changed {
 			return next, nil

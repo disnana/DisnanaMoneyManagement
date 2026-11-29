@@ -139,10 +139,12 @@ func (n *Node) receiptJob(w http.ResponseWriter, r *http.Request) {
 	control := http.NewResponseController(w)
 	deadline := time.Now().Add(remaining)
 	if err := control.SetReadDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		trace.reason = "upload_read_deadline"
 		receiptError(w, 503, "receipt_unavailable")
 		return
 	}
 	if err := control.SetWriteDeadline(deadline.Add(5 * time.Second)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		trace.reason = "upload_write_deadline"
 		receiptError(w, 503, "receipt_unavailable")
 		return
 	}
@@ -164,6 +166,7 @@ func (n *Node) receiptJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if n.cfg.ReceiptIntakePaused {
+		trace.reason = "intake_paused"
 		w.Header().Set("Retry-After", "60")
 		receiptError(w, http.StatusServiceUnavailable, "receipt_intake_paused")
 		return
@@ -200,6 +203,9 @@ func replyReceipt(w http.ResponseWriter, status int, view receiptai.JobView, err
 	case errors.Is(err, receiptai.ErrReceiptNotFound):
 		receiptError(w, 404, "receipt_not_found")
 	default:
+		if trace, ok := w.(*receiptUploadTrace); ok {
+			trace.reason = receiptai.FailureReason(err)
+		}
 		receiptError(w, 503, "receipt_unavailable")
 	}
 }

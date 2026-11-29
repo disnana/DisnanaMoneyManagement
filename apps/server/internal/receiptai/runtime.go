@@ -175,7 +175,7 @@ func (r *Runtime) SubmitMode(ctx context.Context, key JobKey, expectedMax int64,
 	digest := digestString(raw)
 	job, jobErr := r.service.store.load(ctx, key)
 	if jobErr != nil && !errors.Is(jobErr, ErrReceiptNotFound) {
-		return JobView{}, jobErr
+		return JobView{}, receiptFailure("job_read", jobErr)
 	}
 	if jobErr == nil {
 		if !matchIntake(job.Intake, digest, expectedMax, priceVersion, modeID) {
@@ -196,7 +196,7 @@ func (r *Runtime) SubmitMode(ctx context.Context, key JobKey, expectedMax int64,
 	staged, err := r.queue.load(ctx, key)
 	if errors.Is(err, ErrReceiptNotFound) {
 		if jobErr == nil {
-			return JobView{}, errors.New("receipt input missing for existing intake")
+			return JobView{}, receiptFailure("pending_missing", errors.New("receipt input missing for existing intake"))
 		}
 		if priceVersion != mode.PriceVersion {
 			return JobView{}, ErrReceiptQuote
@@ -233,7 +233,7 @@ func (r *Runtime) SubmitMode(ctx context.Context, key JobKey, expectedMax int64,
 		}
 		inserted, insertErr := r.queue.insert(ctx, key, staged, raw)
 		if insertErr != nil {
-			return JobView{}, insertErr
+			return JobView{}, receiptFailure("pending_insert", insertErr)
 		}
 		err = nil
 		if !inserted {
@@ -241,7 +241,7 @@ func (r *Runtime) SubmitMode(ctx context.Context, key JobKey, expectedMax int64,
 		}
 	}
 	if err != nil {
-		return JobView{}, err
+		return JobView{}, receiptFailure("pending_read", err)
 	}
 	if !matchIntake(staged.Intake, digest, expectedMax, priceVersion, modeID) {
 		return JobView{}, ErrJobConflict
@@ -377,7 +377,7 @@ func (r *Runtime) Run(ctx context.Context) {
 	}
 	for ctx.Err() == nil {
 		if err := r.poll(ctx, &cursors, visit); err != nil && ctx.Err() == nil {
-			log.Print("receipt runtime: a pending work operation failed")
+			log.Printf("receipt runtime: a pending work operation failed reason=%q", FailureReason(err))
 		}
 		if err := r.pollResultExpiry(ctx, &expiryCursors); err != nil && ctx.Err() == nil {
 			log.Print("receipt runtime: a result expiry operation failed")
@@ -399,7 +399,7 @@ func (r *Runtime) poll(ctx context.Context, cursors *[receiptQueueShards]JobKey,
 		}
 		keys, err := r.queue.page(ctx, shard, after, r.config.PollBatchSize)
 		if err != nil {
-			operationErr = err
+			operationErr = receiptFailure("pending_list", err)
 			continue
 		}
 		if len(keys) == r.config.PollBatchSize {
@@ -428,19 +428,22 @@ func (r *Runtime) process(ctx context.Context, key JobKey) error {
 func (r *Runtime) processPending(ctx context.Context, key JobKey, allowSend bool) error {
 	job, err := r.service.store.load(ctx, key)
 	if err != nil && !errors.Is(err, ErrReceiptNotFound) {
-		return err
+		return receiptFailure("job_read", err)
 	}
 	if job.Settled {
 		return r.cleanSettledInput(ctx, key, job, allowSend)
 	}
 	pending, err := r.queue.load(ctx, key)
 	if err != nil {
-		return err
+		return receiptFailure("pending_read", err)
 	}
 	request := sync.OnceValues(func() (*Request, error) {
 		raw, err := r.queue.body(ctx, key)
 		if err != nil {
-			return nil, errors.New("stored receipt input is unavailable")
+			if errors.Is(err, ErrReceiptNotFound) {
+				return nil, receiptFailure("pending_body_missing", errors.New("stored receipt input is unavailable"))
+			}
+			return nil, receiptFailure("pending_body_read", err)
 		}
 		if digestString(raw) != pending.Intake.BodySHA256 {
 			return nil, errors.New("stored receipt input digest mismatch")
