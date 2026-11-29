@@ -15,6 +15,7 @@ import {
 import { metrics, usePalette } from '@/lib/theme';
 import { canImportReceipt, initialReceiptItems, receiptImportDraft } from '@/lib/receiptImport';
 import { ReceiptExpenseReview } from '@/ui/ReceiptExpenseReview';
+import { FormScrollView } from '@/ui/FormScrollView';
 import { ReceiptDiagnosticsPanel } from '@/ui/ReceiptDiagnosticsPanel';
 import { openReceiptCamera, openReceiptGallery, ReceiptImageEditor, type ReceiptImageSource } from '@/ui/ReceiptImageEditor';
 import {
@@ -670,7 +671,7 @@ function ReceiptWorkspace({ accountId, credits, children }: { accountId: string;
     </>}
   </Page>;
 
-  const documentDetails = <Page>
+  const documentDetails = <Page keyboardAware>
     {selectedDocument && viewedJob ? <>
       <Copy>支出を登録する前に、元の書類と見比べてください。</Copy>
       <DocumentResult key={`${selection?.jobId}-${selection?.groupId}-${selection?.index}`}
@@ -740,12 +741,14 @@ function DocumentResult({ document, allowImport }: { document: ReceiptDocument; 
   );
 }
 
-function Page({ children, footer }: { children: ReactNode; footer?: ReactNode }) {
+function Page({ children, footer, keyboardAware = false }: { children: ReactNode; footer?: ReactNode; keyboardAware?: boolean }) {
   const p = usePalette();
   const insets = useSafeAreaInsets();
+  const Container = keyboardAware ? FormScrollView : ScrollView;
   return <View style={{ flex: 1, backgroundColor: p.bg }}>
-    <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.content}
-      keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">{children}</ScrollView>
+    <Container style={{ flex: 1 }} contentContainerStyle={styles.content}
+      automaticallyAdjustKeyboardInsets={keyboardAware}
+      keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">{children}</Container>
     {footer ? <View style={[styles.footer, { backgroundColor: p.card, paddingBottom: Math.max(10, insets.bottom) }]}>
       {footer}
     </View> : null}

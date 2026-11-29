@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { router } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
 import { formatJPY } from '@dmm/core/utils/format';
 import type { ReceiptDocument } from '@/lib/androidReceiptClient';
 import { newReceiptID } from '@/lib/receiptDraftFiles';
@@ -56,21 +57,33 @@ export function ReceiptExpenseReview({ document }: { document: ReceiptDocument }
                       if (open) Keyboard.dismiss();
                       setEditing(open ? undefined : index);
                     }} style={styles.itemAction}>
+                    <SymbolView name={open ? { ios: 'checkmark', android: 'check' } : { ios: 'pencil', android: 'edit' }}
+                      size={16} tintColor={p.tint} />
                     <Text style={{ color: p.tint, fontWeight: '600' }}>{open ? '完了' : '修正'}</Text>
                   </Pressable> : null}
                   <Pressable accessibilityRole="button" accessibilityLabel={`${title}を${item.included ? '除外' : '戻す'}`}
                     onPress={() => updateItem(index, { included: !item.included })} style={styles.itemAction}>
+                    <SymbolView name={item.included ? { ios: 'minus.circle', android: 'remove_circle_outline' } : { ios: 'arrow.uturn.backward', android: 'undo' }}
+                      size={16} tintColor={p.tint} />
                     <Text style={{ color: p.tint, fontWeight: '600' }}>{item.included ? '除外' : '戻す'}</Text>
                   </Pressable>
                 </View>
                 {open ? <View style={styles.fields}>
-                  <TextInput accessibilityLabel="商品名" placeholder="商品名" placeholderTextColor={p.textSecondary}
-                    value={item.name} onChangeText={(name) => updateItem(index, { name })}
-                    multiline submitBehavior="blurAndSubmit" returnKeyType="done" maxLength={256}
-                    style={[styles.input, styles.nameInput, { color: p.text, backgroundColor: p.fill }]} />
-                  <TextInput accessibilityLabel="商品金額（円）" placeholder="金額（円）" placeholderTextColor={p.textSecondary}
-                    value={item.amount} onChangeText={(amount) => updateItem(index, { amount: amount.normalize('NFKC').replace(/[^0-9]/g, '') })}
-                    keyboardType="number-pad" maxLength={15} style={[styles.input, { color: p.text, backgroundColor: p.fill }]} />
+                  <View style={[styles.field, { backgroundColor: p.fill }]}>
+                    <View style={styles.nameIcon} pointerEvents="none">
+                      <SymbolView name={{ ios: 'tag', android: 'sell' }} size={18} tintColor={p.textSecondary} />
+                    </View>
+                    <TextInput accessibilityLabel="商品名" placeholder="商品名" placeholderTextColor={p.textSecondary}
+                      value={item.name} onChangeText={(name) => updateItem(index, { name })}
+                      multiline submitBehavior="blurAndSubmit" returnKeyType="done" maxLength={256}
+                      style={[styles.input, styles.nameInput, { color: p.text }]} />
+                  </View>
+                  <View style={[styles.field, { backgroundColor: p.fill }]}>
+                    <SymbolView name={{ ios: 'yensign', android: 'currency_yen' }} size={18} tintColor={p.textSecondary} />
+                    <TextInput accessibilityLabel="商品金額（円）" placeholder="金額（円）" placeholderTextColor={p.textSecondary}
+                      value={item.amount} onChangeText={(amount) => updateItem(index, { amount: amount.normalize('NFKC').replace(/[^0-9]/g, '') })}
+                      keyboardType="number-pad" maxLength={15} style={[styles.input, { color: p.text }]} />
+                  </View>
                 </View> : null}
               </View>
             );
@@ -107,9 +120,11 @@ const styles = StyleSheet.create({
   item: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 12 },
   line: { flexDirection: 'row', alignItems: 'center' },
   itemText: { flex: 1, minWidth: 0, gap: 2, paddingLeft: 4 },
-  itemAction: { minHeight: 48, minWidth: 48, alignItems: 'center', justifyContent: 'center' },
+  itemAction: { minHeight: 48, minWidth: 48, alignItems: 'center', justifyContent: 'center', gap: 2 },
   fields: { gap: 6, padding: 4 },
-  input: { minHeight: 46, paddingHorizontal: 10, borderRadius: 10, fontSize: 16 },
+  field: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, borderRadius: 10 },
+  input: { flex: 1, minWidth: 0, minHeight: 46, paddingHorizontal: 0, fontSize: 16 },
+  nameIcon: { alignSelf: 'flex-start', paddingTop: 12 },
   nameInput: { minHeight: 60, paddingVertical: 10, textAlignVertical: 'top' },
   total: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', gap: 6 },
   continue: { minHeight: 48, borderRadius: metrics.controlRadius, alignItems: 'center', justifyContent: 'center' },
