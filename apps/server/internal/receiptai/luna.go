@@ -31,6 +31,7 @@ Report dates as YYYY-MM-DD when known. Report only printed JPY amounts as intege
 Preserve totals without inventing a tax or payment equation.
 Classify ATM statements and other out-of-scope documents without extracting their contents. Mark unreadable documents without extracted details.
 Set quality_reason to blur or glare only when that cause of unreadability is visibly clear. Otherwise set quality_reason to null.
+Use the allowed payment method codes. Put the printed description in payment_label. Use other for a known method outside those codes and null if the method is unclear.
 For a card payment, report last_four only if the final four digits are visibly identified as the end of the card number, retaining any leading zero.
 Do not infer masked digits or include a full card number in any field.
 Return only the required structured result.`
@@ -328,6 +329,10 @@ type lunaSchema map[string]any
 func lunaResultSchema() lunaSchema {
 	text := lunaSchema{"type": []string{"string", "null"}}
 	amount := lunaSchema{"type": []string{"integer", "null"}}
+	methods := []any{nil}
+	for _, method := range paymentMethods {
+		methods = append(methods, method)
+	}
 	document := strictLunaObject(lunaSchema{
 		"source_image_ids": lunaSchema{"type": "array", "items": lunaSchema{"type": "string"}},
 		"document_type": lunaSchema{"type": "string", "enum": []DocumentType{
@@ -339,7 +344,8 @@ func lunaResultSchema() lunaSchema {
 		"subtotal_minor": amount, "discount_minor": amount, "tax_minor": amount, "total_minor": amount,
 		"items": lunaSchema{"type": "array", "items": strictLunaObject(lunaSchema{"name": text, "amount_minor": amount})},
 		"payments": lunaSchema{"type": "array", "items": strictLunaObject(lunaSchema{
-			"method": text, "brand": text, "issuer": text, "last_four": text, "payment_label": text, "amount_minor": amount,
+			"method": lunaSchema{"type": []string{"string", "null"}, "enum": methods},
+			"brand":  text, "issuer": text, "last_four": text, "payment_label": text, "amount_minor": amount,
 		})},
 	})
 	return strictLunaObject(lunaSchema{"documents": lunaSchema{"type": "array", "items": document}})

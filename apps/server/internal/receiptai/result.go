@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -73,6 +74,13 @@ type Payment struct {
 	Label       *string `json:"payment_label"`
 	AmountMinor *int64  `json:"amount_minor"`
 }
+
+const (
+	paymentCreditCard = "credit_card"
+	paymentDebitCard  = "debit_card"
+)
+
+var paymentMethods = [...]string{paymentCreditCard, paymentDebitCard, "cash", "e_money", "qr", "points", "other"}
 
 type ResultLimits struct {
 	MaxJSONBytes   int
@@ -229,13 +237,10 @@ func validateDocument(document Document, imageIDs map[string]bool, limits Result
 func validatePayment(payment Payment, currency *string, limits ResultLimits) error {
 	var card bool
 	if payment.Method != nil {
-		switch *payment.Method {
-		case "credit_card", "debit_card":
-			card = true
-		case "cash", "e_money", "qr", "points", "other":
-		default:
+		if !slices.Contains(paymentMethods[:], *payment.Method) {
 			return validationError{"payment_method", "unknown payment method"}
 		}
+		card = *payment.Method == paymentCreditCard || *payment.Method == paymentDebitCard
 	}
 	if payment.LastFour != nil && (!card || !lastFour.MatchString(*payment.LastFour)) {
 		return validationError{"card_last_four", "last_four must be four ASCII digits from a card payment"}

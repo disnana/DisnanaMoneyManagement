@@ -243,6 +243,26 @@ func TestLunaSchemaMatchesResultContract(t *testing.T) {
 	checkLunaSchema(t, lunaResultSchema(), reflect.TypeFor[Result]())
 }
 
+func TestLunaPaymentMethodSchemaMatchesValidation(t *testing.T) {
+	document := lunaResultSchema()["properties"].(lunaSchema)["documents"].(lunaSchema)["items"].(lunaSchema)
+	payment := document["properties"].(lunaSchema)["payments"].(lunaSchema)["items"].(lunaSchema)
+	method := payment["properties"].(lunaSchema)["method"].(lunaSchema)
+	codes, ok := method["enum"].([]any)
+	want := []any{nil, "credit_card", "debit_card", "cash", "e_money", "qr", "points", "other"}
+	if !ok || !slices.Equal(codes, want) {
+		t.Fatalf("payment method schema codes = %v, want %v", codes, want)
+	}
+	for _, code := range codes {
+		var value *string
+		if text, ok := code.(string); ok {
+			value = &text
+		}
+		if err := validatePayment(Payment{Method: value}, nil, resultLimits()); err != nil {
+			t.Fatalf("schema permits %v but Go rejects it: %v", code, err)
+		}
+	}
+}
+
 func checkLunaSchema(t *testing.T, schema lunaSchema, target reflect.Type) {
 	t.Helper()
 	schemaType := schema["type"]
