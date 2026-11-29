@@ -180,7 +180,7 @@ export function GettingStarted({ onClose, review = false, reviewRoute }: {
         {nativeReviewHeader || (showReviewFooter && !openImage) ? null : Platform.OS === 'android' && review ? (
           <View style={{ marginTop: 6, alignSelf: 'flex-start' }}>
             <HeaderAction name={{ ios: 'chevron.left', android: 'arrow_back' }} label={backLabel}
-              circular accent onPress={goBack} />
+              circular compact onPress={goBack} />
           </View>
         ) : review || openImage ? (
           <Pressable accessibilityRole="button" accessibilityLabel={backLabel} onPress={goBack}

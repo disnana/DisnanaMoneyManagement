@@ -1,5 +1,5 @@
 import { Stack, router, type NativeStackNavigationOptions } from 'expo-router';
-import { Platform } from 'react-native';
+import { Platform, View } from 'react-native';
 import { HeaderAction } from '@/ui/HeaderAction';
 import { tick } from '@/lib/haptics';
 import { androidSettingsTransition, useAppReducedMotion } from '@/lib/motionPref';
@@ -22,10 +22,11 @@ const settingsIndexOptions: NativeStackNavigationOptions = {
       onPress: () => { tick(); goBackFromSettings(); },
     }],
   } : {
-    headerLeft: () => (
-      <HeaderAction name={{ ios: 'chevron.left', android: 'arrow_back' }} label="戻る"
-        circular={androidBackButton} accent={androidBackButton} onPress={goBackFromSettings} />
-    ),
+    headerLeft: () => {
+      const action = <HeaderAction name={{ ios: 'chevron.left', android: 'arrow_back' }} label="戻る"
+        circular={androidBackButton} accent={androidBackButton} compact={androidBackButton} onPress={goBackFromSettings} />;
+      return androidBackButton ? <View style={{ paddingEnd: 8 }}>{action}</View> : action;
+    },
   }),
 };
 
