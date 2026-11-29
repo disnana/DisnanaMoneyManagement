@@ -16,6 +16,9 @@ export default function Layout() {
       tintColor: p.tint, onPress: () => { tick(); openSettings(); },
     }],
   } : {
-    headerRight: () => <HeaderAction name={{ ios: 'gearshape.fill', android: 'settings' }} label="設定" accent onPress={openSettings} />,
+    headerRight: () => (
+      <HeaderAction name={{ ios: 'gearshape.fill', android: 'settings' }} label="設定"
+        circular={Platform.OS === 'android'} accent onPress={openSettings} />
+    ),
   }} />;
 }

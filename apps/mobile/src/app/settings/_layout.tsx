@@ -10,6 +10,8 @@ function goBackFromSettings() {
   else router.replace('/accounts');
 }
 
+const androidBackButton = Platform.OS === 'android';
+
 const settingsIndexOptions: NativeStackNavigationOptions = {
   title: '設定',
   ...(Platform.OS === 'ios' ? {
@@ -21,7 +23,8 @@ const settingsIndexOptions: NativeStackNavigationOptions = {
     }],
   } : {
     headerLeft: () => (
-      <HeaderAction name={{ ios: 'chevron.left', android: 'arrow_back' }} label="戻る" onPress={goBackFromSettings} />
+      <HeaderAction name={{ ios: 'chevron.left', android: 'arrow_back' }} label="戻る"
+        circular={androidBackButton} accent={androidBackButton} onPress={goBackFromSettings} />
     ),
   }),
 };

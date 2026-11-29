@@ -7,6 +7,7 @@ import { useThemeColorScheme } from '@/lib/themePref';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { tick } from '@/lib/haptics';
 import { metrics, usePalette } from '@/lib/theme';
+import { HeaderAction } from '@/ui/HeaderAction';
 import { Group, Row, SectionTitle } from '@/ui/kit';
 
 type GuideImage = { image: number; darkImage: number };
@@ -176,7 +177,12 @@ export function GettingStarted({ onClose, review = false, reviewRoute }: {
         }],
       }} /> : reviewRoute ? <Stack.Screen options={{ headerShown: false }} /> : null}
       <View style={{ flex: 1, width: '100%', maxWidth: 480, alignSelf: 'center', paddingHorizontal: review && !page ? 16 : 24 }}>
-        {nativeReviewHeader || (showReviewFooter && !openImage) ? null : review || openImage ? (
+        {nativeReviewHeader || (showReviewFooter && !openImage) ? null : Platform.OS === 'android' && review ? (
+          <View style={{ marginTop: 6, alignSelf: 'flex-start' }}>
+            <HeaderAction name={{ ios: 'chevron.left', android: 'arrow_back' }} label={backLabel}
+              circular accent onPress={goBack} />
+          </View>
+        ) : review || openImage ? (
           <Pressable accessibilityRole="button" accessibilityLabel={backLabel} onPress={goBack}
             style={{ minHeight: 44, marginTop: 6, alignSelf: 'flex-start', justifyContent: 'center' }}>
             <Text style={{ color: p.tint, fontSize: 15, fontWeight: '600' }}>← {backLabel}</Text>
