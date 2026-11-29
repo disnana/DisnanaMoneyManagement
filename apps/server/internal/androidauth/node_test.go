@@ -52,7 +52,7 @@ func setupWithSessions(t *testing.T, sessions func() SessionStore, direct bool) 
 	return setupWithReceipts(t, sessions, direct, nil, false)
 }
 
-func setupWithReceipts(t *testing.T, sessions func() SessionStore, direct bool, receipts ReceiptAPI, intakePaused bool) *fixture {
+func setupWithReceipts(t *testing.T, sessions func() SessionStore, direct bool, receipts ReceiptAPI, intakePaused bool, configure ...func(*Config)) *fixture {
 	t.Helper()
 	google, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -99,6 +99,9 @@ func setupWithReceipts(t *testing.T, sessions func() SessionStore, direct bool, 
 				var v IntegrityVerdict
 				return v, json.Unmarshal([]byte(raw), &v)
 			}}
+		for _, apply := range configure {
+			apply(&config)
+		}
 		node, err := NewNode(config, sessions())
 		if err != nil {
 			t.Fatal(err)
@@ -380,4 +383,41 @@ func TestCreditsRequiresSignedSessionAndReturnsItsBalance(t *testing.T) {
 		t.Fatalf("unexpected balance: %s", result)
 	}
 	f.want(f.a.URL, "GET", "/v1/credits", "", s.Access, p, f.device, 401)
+}
+
+func TestCreditHistoryCursorIsSignedAndScopedToSession(t *testing.T) {
+	sessions := NewMemorySessions()
+	var calls atomic.Int32
+	f := setupWithReceipts(t, func() SessionStore { return sessions }, true, nil, false, func(config *Config) {
+		config.CreditHistory = func(_ context.Context, subject, cursor string, limit int) (credits.HistoryPage, error) {
+			calls.Add(1)
+			if subject != "google-account-sub" || limit != credits.AndroidHistoryPageSize {
+				t.Errorf("expected the authenticated subject and Android page size")
+			}
+			if cursor != "first-page" {
+				return credits.HistoryPage{}, credits.ErrInvalidHistoryCursor
+			}
+			return credits.HistoryPage{NextCursor: "next-page", ThroughAt: 123}, nil
+		}
+	})
+	session := f.login()
+	const body = `{"cursor":"first-page"}`
+	const modified = `{"cursor":"modified"}`
+	proof := f.challenge(f.a.URL, "POST", creditHistoryPath, body, session.Access, "")
+	f.want(f.a.URL, "POST", creditHistoryPath, body, "", proof, f.device, http.StatusUnauthorized)
+	f.want(f.a.URL, "POST", creditHistoryPath, modified, session.Access, proof, f.device, http.StatusUnauthorized)
+	res := f.want(f.a.URL, "POST", creditHistoryPath, body, session.Access, proof, f.device, http.StatusOK)
+	var page struct {
+		credits.HistoryPage
+		ThroughAt int64 `json:"through_at_ms"`
+	}
+	if err := json.Unmarshal(res, &page); err != nil || page.NextCursor != "next-page" || page.ThroughAt != 123 {
+		t.Fatalf("unexpected credit history page: %s", res)
+	}
+	f.want(f.a.URL, "POST", creditHistoryPath, body, session.Access, proof, f.device, http.StatusUnauthorized)
+	proof = f.challenge(f.a.URL, "POST", creditHistoryPath, modified, session.Access, "")
+	f.want(f.a.URL, "POST", creditHistoryPath, modified, session.Access, proof, f.device, http.StatusBadRequest)
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("credit history calls = %d, want two signed attempts", got)
+	}
 }

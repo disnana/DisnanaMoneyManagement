@@ -259,6 +259,7 @@ func (l *Luna) decodeResponse(raw []byte, group Group, elapsed time.Duration) (L
 	}
 	result := LunaResponse{ProviderID: response.ID}
 	if response.Status != "completed" {
+		log.Print("receipt provider result unavailable: reason=not_completed")
 		return result, ErrLunaResultUnavailable
 	}
 
@@ -271,6 +272,7 @@ func (l *Luna) decodeResponse(raw []byte, group Group, elapsed time.Duration) (L
 		} `json:"content"`
 	}
 	if json.Unmarshal(response.Output, &outputs) != nil {
+		log.Print("receipt provider result unavailable: reason=invalid_output_envelope")
 		return result, ErrLunaResultUnavailable
 	}
 	var text strings.Builder
@@ -281,16 +283,22 @@ func (l *Luna) decodeResponse(raw []byte, group Group, elapsed time.Duration) (L
 		for _, part := range output.Content {
 			switch part.Type {
 			case "refusal":
+				log.Print("receipt provider result unavailable: reason=refusal")
 				return result, ErrLunaResultUnavailable
 			case "output_text":
 				text.WriteString(part.Text)
 			}
 		}
 	}
+	if text.Len() == 0 {
+		log.Print("receipt provider result unavailable: reason=missing_output_text")
+		return result, ErrLunaResultUnavailable
+	}
 
 	decoded, err := DecodeResult([]byte(text.String()), group, l.config.ResultLimits)
 	if err != nil {
 		// Decoder details can contain field names or content from the image.
+		log.Print("receipt provider result unavailable: reason=invalid_receipt_result")
 		return result, ErrLunaResultUnavailable
 	}
 	result.Result = decoded

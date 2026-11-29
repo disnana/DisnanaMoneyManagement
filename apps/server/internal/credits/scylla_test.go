@@ -247,6 +247,15 @@ func TestScyllaWallet(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		first, err := a.AndroidSnapshot(ctx, historySubject)
+		if err != nil || len(first.History) != AndroidHistoryPageSize ||
+			first.HistoryNextCursor == "" || first.HistoryThroughAt != stamp {
+			t.Fatalf("Android history first page = %+v, %v", first, err)
+		}
+		second, err := b.History(ctx, historySubject, first.HistoryNextCursor, AndroidHistoryPageSize)
+		if err != nil || len(second.Items) != AndroidHistoryPageSize || second.Items[0].ID != "history-test-40" {
+			t.Fatalf("Android history second page = %+v, %v", second, err)
+		}
 		seen, cursor := map[string]bool{}, ""
 		for _, size := range []int{20, 20, 20, 1} {
 			page, err := b.History(ctx, historySubject, cursor, 20)

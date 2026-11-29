@@ -100,7 +100,8 @@ func run(checkConfig bool) error {
 		}
 		defer wallet.Close()
 		config.CreditBalance = wallet.Balance
-		config.CreditDetails = wallet.Snapshot
+		config.CreditDetails = wallet.AndroidSnapshot
+		config.CreditHistory = wallet.History
 	}
 	if publicKey := os.Getenv("MANE_WORKER_JWS_PUBLIC_KEY"); publicKey != "" {
 		proof, err := androidauth.NewWorkerProof(publicKey)

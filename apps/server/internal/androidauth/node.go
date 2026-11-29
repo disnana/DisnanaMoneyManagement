@@ -27,7 +27,8 @@ type Config struct {
 	DirectSessions                                  bool
 	ScyllaStatus                                    *ScyllaStatus
 	CreditBalance                                   func(context.Context, string) (int64, error)
-	CreditDetails                                   func(context.Context, string) (credits.Snapshot, error)
+	CreditDetails                                   func(context.Context, string) (credits.AndroidSnapshot, error)
+	CreditHistory                                   func(context.Context, string, string, int) (credits.HistoryPage, error)
 	Now                                             func() time.Time
 	Receipts                                        ReceiptAPI
 	ReceiptIntakePaused                             bool
@@ -67,6 +68,9 @@ func NewNode(cfg Config, sessions SessionStore) (*Node, error) {
 	}
 	n.mux.HandleFunc("GET /v1/me", n.me)
 	n.mux.HandleFunc("GET /v1/credits", n.credits)
+	if cfg.CreditHistory != nil {
+		n.mux.HandleFunc("POST /v1/credits/history", n.creditHistory)
+	}
 	if cfg.Receipts != nil {
 		n.mux.HandleFunc("GET "+receiptConfigPath, n.receiptConfig)
 		n.mux.HandleFunc("GET "+receiptJobsPrefix+"{id}", n.receiptJob)
@@ -164,9 +168,16 @@ func (n *Node) createChallenge(w http.ResponseWriter, r *http.Request) {
 	raw, err := read(w, r, 4096)
 	var in issueRequest
 	if err != nil || json.Unmarshal(raw, &in) != nil || !validOperation(in.Operation) ||
-		(receiptOperation(in.Operation) && n.cfg.Receipts == nil) {
+		(receiptOperation(in.Operation) && n.cfg.Receipts == nil) ||
+		(in.Operation.Path == creditHistoryPath && n.cfg.CreditHistory == nil) {
 		reject(w, 400)
 		return
+	}
+	var trace *receiptUploadTrace
+	if in.Operation.Method == http.MethodPost && receiptOperation(in.Operation) {
+		trace = &receiptUploadTrace{ResponseWriter: w}
+		w = trace
+		defer trace.record(n.cfg.NodeID, "challenge", time.Now())
 	}
 	var binding string
 	switch in.Operation.Path {
@@ -189,11 +200,20 @@ func (n *Node) createChallenge(w http.ResponseWriter, r *http.Request) {
 		binding = s.id
 	}
 	if err != nil {
+		if trace != nil && !errors.Is(err, errAuth) {
+			trace.reason = sessionLookupFailure(err)
+		}
 		rejectAuth(w, err)
 		return
 	}
+	if trace != nil {
+		trace.authenticated = true
+	}
 	token, c, err := n.proofs.issue(in.Operation, binding)
 	if err != nil {
+		if trace != nil {
+			trace.reason = "proof_capacity_reached"
+		}
 		reject(w, 503)
 		return
 	}
@@ -207,7 +227,7 @@ func validOperation(op operation) bool {
 		return false
 	}
 	switch op.Path {
-	case "/auth/google", "/auth/refresh", "/auth/logout":
+	case "/auth/google", "/auth/refresh", "/auth/logout", creditHistoryPath:
 		return op.Method == http.MethodPost
 	case "/v1/me", "/v1/credits":
 		return op.Method == http.MethodGet && op.BodySHA256 == digest(nil)

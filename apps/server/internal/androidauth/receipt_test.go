@@ -77,6 +77,22 @@ func TestReceiptUploadPreservesSignedBodyAndDoesNotWidenOtherProofs(t *testing.T
 	f.want(origin, http.MethodGet, path, "", session.Access, status, f.device, 200)
 }
 
+func TestReceiptAcceptanceLeavesTheSessionUsableForTheNextUpload(t *testing.T) {
+	sessions := NewMemorySessions()
+	f := setupWithReceipts(t, func() SessionStore { return sessions }, true, fixtureReceiptAPI{}, false)
+	session := f.login()
+	path := receiptJobsPrefix + "fixture"
+	body := `{"maximum_credit":1,"price_version":"test-1","request":{"groups":[]}}`
+
+	first := f.challenge(f.a.URL, http.MethodPost, path, body, session.Access, "")
+	f.want(f.a.URL, http.MethodPost, path, body, session.Access, first, f.device, http.StatusAccepted)
+
+	next := f.challenge(f.a.URL, http.MethodPost, receiptJobsPrefix+"another-upload", body, session.Access, "")
+	if next.ID == first.ID || next.TTL != receiptProofTTL.Milliseconds() {
+		t.Fatal("next upload did not get a fresh receipt challenge in the same session")
+	}
+}
+
 func TestReceiptIntakePauseLeavesConfigAndExistingResultsReadable(t *testing.T) {
 	sessions := NewMemorySessions()
 	f := setupWithReceipts(t, func() SessionStore { return sessions }, true, fixtureReceiptAPI{}, true)

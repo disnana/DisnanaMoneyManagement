@@ -11,6 +11,26 @@ import (
 
 type scyllaSessions struct{ db *gocql.Session }
 
+func sessionLookupFailure(err error) string {
+	var unavailable *gocql.RequestErrUnavailable
+	var readTimeout *gocql.RequestErrReadTimeout
+	var readFailure *gocql.RequestErrReadFailure
+	switch {
+	case errors.As(err, &unavailable):
+		return "session_quorum_unavailable"
+	case errors.As(err, &readTimeout), errors.Is(err, gocql.ErrTimeoutNoResponse), errors.Is(err, context.DeadlineExceeded):
+		return "session_read_timeout"
+	case errors.As(err, &readFailure):
+		return "session_read_failure"
+	case errors.Is(err, gocql.ErrNoConnections), errors.Is(err, gocql.ErrConnectionClosed):
+		return "session_connection_unavailable"
+	case errors.Is(err, context.Canceled):
+		return "session_request_cancelled"
+	default:
+		return "session_lookup_failed"
+	}
+}
+
 func NewScyllaSessions(db *gocql.Session) (SessionStore, error) {
 	if err := db.Query("SELECT id FROM android_account_sessions LIMIT 1").Iter().Close(); err != nil {
 		return nil, err

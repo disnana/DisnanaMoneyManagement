@@ -240,6 +240,13 @@ type Snapshot struct {
 	History []historyEntry `json:"history"`
 }
 
+type AndroidSnapshot struct {
+	Snapshot
+	HistoryRevision   int64  `json:"history_revision"`
+	HistoryNextCursor string `json:"history_next_cursor,omitempty"`
+	HistoryThroughAt  int64  `json:"history_through_at_ms,omitempty"`
+}
+
 type Summary struct {
 	Balance     int64 `json:"available_credits"`
 	Lots        []lot `json:"lots"`
@@ -247,11 +254,22 @@ type Summary struct {
 }
 
 func (w *Wallet) Snapshot(ctx context.Context, subject string) (Snapshot, error) {
+	snapshot, err := w.snapshot(ctx, subject, 50)
+	return snapshot.Snapshot, err
+}
+
+func (w *Wallet) AndroidSnapshot(ctx context.Context, subject string) (AndroidSnapshot, error) {
+	return w.snapshot(ctx, subject, AndroidHistoryPageSize)
+}
+
+const AndroidHistoryPageSize = 20
+
+func (w *Wallet) snapshot(ctx context.Context, subject string, limit int) (AndroidSnapshot, error) {
 	revision, summary, err := w.readSummary(ctx, subject)
 	if err != nil {
-		return Snapshot{}, err
+		return AndroidSnapshot{}, err
 	}
-	page, err := w.History(ctx, subject, "", 50)
+	page, err := w.History(ctx, subject, "", limit)
 	items := page.Items[:0]
 	for _, item := range page.Items {
 		// A newer archive may have pruned a lot that is already shown in
@@ -260,7 +278,10 @@ func (w *Wallet) Snapshot(ctx context.Context, subject string) (Snapshot, error)
 			items = append(items, item)
 		}
 	}
-	return Snapshot{Summary: summary, History: items}, err
+	return AndroidSnapshot{
+		Snapshot: Snapshot{Summary: summary, History: items}, HistoryRevision: revision,
+		HistoryNextCursor: page.NextCursor, HistoryThroughAt: page.ThroughAt,
+	}, err
 }
 
 func (w *Wallet) Summary(ctx context.Context, subject string) (Summary, error) {
@@ -288,6 +309,7 @@ func summarizeLots(lots []lot, now int64) (Summary, error) {
 type HistoryPage struct {
 	Items      []historyEntry `json:"items"`
 	NextCursor string         `json:"next_cursor,omitempty"`
+	ThroughAt  int64          `json:"-"`
 }
 
 var ErrInvalidHistoryCursor = errors.New("invalid credit history cursor")
@@ -316,6 +338,7 @@ func (w *Wallet) History(ctx context.Context, subject, cursor string, limit int)
 			return HistoryPage{}, err
 		}
 		page.Items = append(page.Items, entry)
+		page.ThroughAt = entry.At
 		lastKey = key
 	}
 	return page, rows.Close()

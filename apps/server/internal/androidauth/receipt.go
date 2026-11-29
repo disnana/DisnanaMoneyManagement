@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -17,6 +18,31 @@ import (
 const receiptConfigPath = "/v1/ai/receipt-config"
 const receiptJobsPrefix = "/v1/ai/receipt-jobs/"
 const receiptProofTTL = 60 * time.Second
+
+type receiptUploadTrace struct {
+	http.ResponseWriter
+	status        int
+	authenticated bool
+	reason        string
+}
+
+func (t *receiptUploadTrace) Unwrap() http.ResponseWriter { return t.ResponseWriter }
+
+func (t *receiptUploadTrace) WriteHeader(status int) {
+	if t.status == 0 {
+		t.status = status
+	}
+	t.ResponseWriter.WriteHeader(status)
+}
+
+func (t *receiptUploadTrace) record(node, phase string, started time.Time) {
+	// Keep unauthenticated rejections out of the journal. Never record request
+	// identifiers, headers, bodies, or the underlying error text.
+	if t.authenticated || t.status >= 500 {
+		log.Printf("receipt upload: node=%s phase=%s status=%d elapsed_ms=%d reason=%q",
+			node, phase, t.status, time.Since(started).Milliseconds(), t.reason)
+	}
+}
 
 type ReceiptAPI interface {
 	Config() receiptai.ConfigView
@@ -73,6 +99,12 @@ func (n *Node) receiptJob(w http.ResponseWriter, r *http.Request) {
 		receiptError(w, 400, "invalid_receipt_request")
 		return
 	}
+	var trace *receiptUploadTrace
+	if r.Method == http.MethodPost {
+		trace = &receiptUploadTrace{ResponseWriter: w}
+		w = trace
+		defer trace.record(n.cfg.NodeID, "submit", time.Now())
+	}
 	s, err := n.access(r.Context(), bearer(r))
 	if err != nil {
 		rejectAuth(w, err)
@@ -87,6 +119,9 @@ func (n *Node) receiptJob(w http.ResponseWriter, r *http.Request) {
 		view, err := n.cfg.Receipts.Job(r.Context(), key)
 		replyReceipt(w, 200, view, err)
 		return
+	}
+	if trace != nil {
+		trace.authenticated = true
 	}
 
 	// Require the device proof before extending the upload deadline. After reading
