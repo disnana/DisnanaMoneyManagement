@@ -53,13 +53,12 @@ try {
   } }));
   const command = publish ? 'bunx' : process.execPath;
   const commandArgs = publish ? [
-    // Keep stdout limited to the EAS update JSON consumed by the workflow.
-    '--silent', 'eas-cli@27.10.0', 'update', '--channel', 'ui-preview', '--platform', 'android',
+    'eas-cli@27.10.0', 'update', '--channel', 'ui-preview', '--platform', 'android',
     '--environment', 'preview', '--message', `Android UI preview ${process.env.GITHUB_SHA?.slice(0, 12) ?? ''}`.trim(),
-    '--json', '--non-interactive',
+    '--emit-metadata', '--non-interactive',
   ] : [cli, 'start', '--go', ...args];
   const child = spawn(command, commandArgs, {
-    cwd: workspace, stdio: 'inherit', env: {
+    cwd: workspace, stdio: publish ? ['inherit', 2, 'inherit'] : 'inherit', env: {
       ...process.env,
       ...(publish && { EAS_NO_VCS: '1', EAS_BUILD_NO_EXPO_GO_WARNING: 'true' }),
       MANE_PREVIEW_REPOSITORY: repository,
@@ -79,7 +78,11 @@ try {
       child.once('error', reject);
       child.once('exit', done);
     });
-    process.exitCode = code ?? 0;
+    if (publish && code === 0) {
+      const metadata = JSON.parse(await readFile(join(workspace, 'dist', 'eas-update-metadata.json'), 'utf8'));
+      process.stdout.write(`${JSON.stringify(metadata.updates)}\n`);
+    }
+    process.exitCode = code ?? (publish ? 1 : 0);
   } finally {
     process.off('SIGINT', interrupt);
     process.off('SIGTERM', terminate);
