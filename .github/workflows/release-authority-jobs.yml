@@ -2,6 +2,13 @@ name: Pinned Release Authority jobs
 
 on:
   workflow_call:
+    secrets:
+      RELEASE_VERIFIER_SECRET:
+        required: true
+      RELEASE_FINALIZER_SECRET:
+        required: true
+      RELEASE_PUBLISHER_SECRET:
+        required: true
     inputs:
       operation:
         type: string

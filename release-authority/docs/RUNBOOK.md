@@ -81,17 +81,18 @@ Release AuthorityのFinalizerから検証済みの署名済みAABを引き継い
   {
     "callerRef": "disnana/DisnanaMoneyManagement/.github/workflows/release-authority.yml@refs/heads/main",
     "reusableWorkflow": "disnana/DisnanaMoneyManagement/.github/workflows/release-authority-jobs.yml",
-    "reusableSha": "8bd20e16cca472c90f25cd1e9cee14f141662260"
+    "reusableSha": "cbbdf75f741b37271d347b768e0a0445cf8dfcc5"
   }
   ```
 
-- Google WIFの既存条件から `assertion.workflow_sha == '旧mainのSHA'` を除き、`assertion.job_workflow_sha == '8bd20e16cca472c90f25cd1e9cee14f141662260'` と `assertion.job_workflow_ref == 'disnana/DisnanaMoneyManagement/.github/workflows/release-authority-jobs.yml@8bd20e16cca472c90f25cd1e9cee14f141662260'` を加えます。その他の条件は維持します。
+- Google WIFの既存条件から `assertion.workflow_sha == '旧mainのSHA'` を除き、`assertion.job_workflow_sha == 'cbbdf75f741b37271d347b768e0a0445cf8dfcc5'` と `assertion.job_workflow_ref == 'disnana/DisnanaMoneyManagement/.github/workflows/release-authority-jobs.yml@cbbdf75f741b37271d347b768e0a0445cf8dfcc5'` を加えます。再利用ワークフローへの切り替え済みの環境では、この2項目の固定値を更新します。その他の条件は維持します。
 - v6用にSignerへ設定した `RELEASE_POLICY.sourceCommitSha` と `CI_WORKFLOW_POLICY.callerSha` があれば、この切り替え時に解除します。以後はAABのソースを実行時の `main` のコミットと照合し、SignerとWIFは再利用ワークフローを固定します。
 - Release Authorityのツールを更新した場合は、新しい固定コミットを入口と両方の認証ポリシーに反映します。通常のアプリ変更ではこの更新は不要です。申請後に別のコミットが `main` に入った場合は、現在のコミットの監査付きAABで申請し直してください。
 
 ### 既存GitHubリポジトリで実行する順番
 
-- GitHub上の配置先は既存の `disnana/DisnanaMoneyManagement` です。この構成では独立したGitHub-hostedジョブを持つ `.github/workflows/release-authority.yml` を使います。Cloudflare側のVerifierとFinalizerポリシーで入口の `callerRef` と上記の再利用ワークフローを固定し、それぞれ個別のenvironment・audience・Secretを使います。署名鍵とWorkerの更新権限はCloudflareに残します。
+- GitHub上の配置先は既存の `disnana/DisnanaMoneyManagement` です。入口の `.github/workflows/release-authority.yml` から、固定した再利用ワークフローの独立したGitHub-hostedジョブを実行します。Cloudflare側のVerifierとFinalizerポリシーで入口の `callerRef` と上記の再利用ワークフローを固定し、それぞれ個別のenvironment・audience・Secretを使います。署名鍵とWorkerの更新権限はCloudflareに残します。
+- GitHubのEnvironment Secretは、`RELEASE_VERIFIER_SECRET` を `release-authority-verifier`、`RELEASE_FINALIZER_SECRET` を `release-authority-finalizer`、`RELEASE_PUBLISHER_SECRET` を `release-authority-play` に保存します。入口からこの3つの名前を明示して渡します。
 - `Release Authority Gradle baseline` は依存のチェックサムとロック候補を作ります。来歴と差分をレビューしたファイルを `apps/mobile/release-verification/{verification-metadata.xml,gradle.lockfile}` に反映してください。証明書や認証情報は含めません。候補を自動で受け入れる処理はありません。
 - 既存の `Android Play closed-test draft` を `release_authority_checks=true`、`upload_to_play=false` で実行します。Gradleの固定配布物、依存検証・ロック、Gradle依存監査、Bun監査、テストを通った場合にのみ、AABと品質証跡を保存して来歴を発行します。
 - `Release Authority AAB` を `operation=verify` で実行し、上のBuild run IDを渡します。Actions要約のリンクをiPhoneで開いてハッシュを照合し、Cloudflare側で承認します。
