@@ -53,7 +53,8 @@ try {
   } }));
   const command = publish ? 'bunx' : process.execPath;
   const commandArgs = publish ? [
-    'eas-cli@27.10.0', 'update', '--channel', 'ui-preview', '--platform', 'android',
+    // Keep stdout limited to the EAS update JSON consumed by the workflow.
+    '--silent', 'eas-cli@27.10.0', 'update', '--channel', 'ui-preview', '--platform', 'android',
     '--environment', 'preview', '--message', `Android UI preview ${process.env.GITHUB_SHA?.slice(0, 12) ?? ''}`.trim(),
     '--json', '--non-interactive',
   ] : [cli, 'start', '--go', ...args];
