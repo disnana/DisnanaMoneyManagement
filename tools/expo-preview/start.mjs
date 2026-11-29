@@ -9,6 +9,12 @@ const repository = resolve(source, '../..');
 const mobile = join(repository, 'apps/mobile');
 const dependencies = join(mobile, 'node_modules');
 const cli = join(dependencies, 'expo/bin/cli');
+const args = process.argv.slice(2);
+const publish = args.length === 1 && args[0] === '--publish-android';
+const projectId = process.env.EXPO_PROJECT_ID?.trim();
+if (publish && !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(projectId ?? '')) {
+  throw new Error('Set EXPO_PROJECT_ID to the Expo project UUID before publishing.');
+}
 try {
   await readFile(cli);
 } catch {
@@ -34,13 +40,27 @@ try {
     name: 'mane-expo-preview', version: '1.0.0', private: true, main: 'index.tsx',
     dependencies: packageInfo.dependencies,
   }));
+  const app = publish ? JSON.parse(await readFile(join(mobile, 'app.json'), 'utf8')).expo : null;
   await writeFile(join(workspace, 'app.json'), JSON.stringify({ expo: {
-    name: 'マネーちゃん UIプレビュー', slug: 'mane-ui-preview',
+    name: 'マネーちゃん UIプレビュー', slug: app?.slug ?? 'mane-ui-preview',
     version: '1.0.0', userInterfaceStyle: 'automatic',
+    ...(publish && {
+      owner: app.owner,
+      runtimeVersion: { policy: 'sdkVersion' },
+      updates: { url: `https://u.expo.dev/${projectId}` },
+      extra: { eas: { projectId } },
+    }),
   } }));
-  const child = spawn(process.execPath, [cli, 'start', '--go', ...process.argv.slice(2)], {
+  const command = publish ? 'bunx' : process.execPath;
+  const commandArgs = publish ? [
+    'eas-cli@27.10.0', 'update', '--channel', 'ui-preview', '--platform', 'android',
+    '--environment', 'preview', '--message', `Android UI preview ${process.env.GITHUB_SHA?.slice(0, 12) ?? ''}`.trim(),
+    '--json', '--non-interactive',
+  ] : [cli, 'start', '--go', ...args];
+  const child = spawn(command, commandArgs, {
     cwd: workspace, stdio: 'inherit', env: {
       ...process.env,
+      ...(publish && { EAS_NO_VCS: '1', EAS_BUILD_NO_EXPO_GO_WARNING: 'true' }),
       MANE_PREVIEW_REPOSITORY: repository,
       EXPO_NO_DOTENV: '1',
       EXPO_NO_TELEMETRY: '1',

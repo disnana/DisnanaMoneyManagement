@@ -1,0 +1,48 @@
+name: Publish Android UI preview to Expo Go
+
+on:
+  push:
+    branches: [main, feature/expo-cloud-ui-preview]
+    paths:
+      - 'apps/mobile/**'
+      - 'packages/core/**'
+      - 'tools/expo-preview/**'
+      - '.bun-version'
+      - '.github/workflows/expo-ui-preview.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: expo-android-ui-preview
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/expo-cloud-ui-preview'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: bun install --frozen-lockfile
+        working-directory: apps/mobile
+      - name: Publish synthetic screens to the Android preview channel
+        env:
+          EXPO_PROJECT_ID: ${{ vars.EXPO_PROJECT_ID }}
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          : "${EXPO_TOKEN:?Set the EXPO_TOKEN repository secret}"
+          node tools/expo-preview/start.mjs --publish-android > "$RUNNER_TEMP/ui-preview.json"
+          runtime=$(jq -er '.[] | select(.platform == "android") | .runtimeVersion | select(test("^exposdk:[0-9]+[.]0[.]0$"))' "$RUNNER_TEMP/ui-preview.json")
+          qr="https://qr.expo.dev/eas-update?projectId=${EXPO_PROJECT_ID}&runtimeVersion=${runtime}&channel=ui-preview"
+          printf '### Android Expo Go UIプレビュー\n\n[Expo GoのQRを開く](%s)\n' "$qr" >> "$GITHUB_STEP_SUMMARY"
