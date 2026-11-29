@@ -32,7 +32,7 @@ cqlsh 127.0.0.1 -k mane_receipt_ci -f apps/server/internal/receiptai/schema.cql
 ## 3. ステージングで接続とデータを確認する
 
 1. 検証用キースペースにウォレット・[共有セッション](../apps/server/internal/androidauth/session_schema.cql)・レシートのCQLを適用します。両Goノードで `MANE_ANDROID_SHARED_SESSIONS=1` と `MANE_RECEIPT_ENABLED=1` を設定し、同じモデル・料金版・試験用の結果保存期間・OpenAIプロジェクトを使います。専用の環境で `mane-android-auth --check-config` を両ノードで通します。
-2. `EXPO_PUBLIC_ANDROID_RECEIPT_ENABLED=true` のAndroid試験ビルドでログインし、試験用CRを付与します。送信前の最大CR、確定後の残高と判定、結果取得期限を照合します。登録確認前の家計簿に変化がなく、レシート単位／品目単位の選択・編集・除外が反映されることを実機で次の表とともに記録します。
+2. AIレシートが標準で表示されるAndroid v7試験ビルドでログインし、試験用CRを付与します。送信前の最大CR、確定後の残高と判定、結果取得期限を照合します。登録確認前の家計簿に変化がなく、レシート単位／品目単位の選択・編集・除外が反映されることを実機で次の表とともに記録します。
 
 | 項目 | 試験で確認する条件 |
 | --- | --- |
@@ -48,7 +48,7 @@ cqlsh 127.0.0.1 -k mane_receipt_ci -f apps/server/internal/receiptai/schema.cql
 
 ## 5. 公開判断と受付停止
 
-- Android v7と受付開始を合わせる場合は、配布用AABを作る前に `RELEASE_AI_RECEIPT_ENABLED=true` のビルド設定を確認します。両Goノードに同じレシート設定を入れ、受付停止中にそれぞれの `--check-config` と疎通を確認します。スキーマは両ノードが使う試験用キースペースに先に適用します。
+- Android v7配布用AABには標準でAIレシートが入ります。両Goノードに同じレシート設定を入れ、受付停止中にそれぞれの `--check-config` と疎通を確認します。スキーマは両ノードが使う試験用キースペースに先に適用します。
 - 閉鎖テスト版と試験用バックエンドの接続を確認したら、両ノードの受付を開け、架空のレシートで通常モードの送信から精算までを試します。OpenAIへの接続、クレジット、再送による二重精算の有無、結果取得、画像削除を確認したあとにテスト対象を広げます。
 - 公開前に実機・実DB・提供元との検証結果を確認し、価格、結果保持期間、OpenAIのデータ取扱い、送信前の説明と[利用規約](../public/terms/index.html)・[プライバシーポリシー](../public/privacy/index.html)を揃えます。有償販売は[販売条件](./shop-commerce-disclosure.md)の確認後に判断します。現行のGoエントリーポイントは `MANE_AUTH_STAGING=1` を前提とするため、公開先の構成と運用の切り分けも確認します。
 - 停止時は、両Goノードで `MANE_RECEIPT_INTAKE_PAUSED=1` にして新規の解析受付を閉じ、`MANE_RECEIPT_ENABLED=1` を維持します。新規POSTが `503 receipt_intake_paused`、既存のGETと精算が機能することを確認します。設定がない旧版では、各ノードの入口すべてで解析作成のPOSTのみを一時遮断し、GETとワーカーを維持します。
