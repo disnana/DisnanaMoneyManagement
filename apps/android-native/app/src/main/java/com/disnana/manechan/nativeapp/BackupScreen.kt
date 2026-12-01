@@ -1,6 +1,7 @@
 package com.disnana.manechan.nativeapp
 
 import android.content.pm.ApplicationInfo
+import android.os.Debug
 import android.os.SystemClock
 import android.util.Log
 import androidx.activity.compose.BackHandler
@@ -32,6 +33,8 @@ import java.time.YearMonth
 private enum class DataReplacement { Sample, Empty }
 private const val restoreLog = "ManeBackupRestore"
 
+private data class RestoreMark(val phase: String, val elapsedMs: Long, val workerCpuMs: Long)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BackupScreen(
@@ -51,6 +54,13 @@ internal fun BackupScreen(
     fun traceRestore(phase: String, started: Long) {
         if (!debug) return
         Log.d(restoreLog, "$phase operation=$started elapsed_ms=${SystemClock.elapsedRealtime() - started}")
+    }
+    val restoredOperation = if (debug) remember { mutableStateOf<Long?>(null) } else null
+    if (restoredOperation != null) {
+        LaunchedEffect(restoredOperation.value) {
+            val operation = restoredOperation.value ?: return@LaunchedEffect
+            withFrameNanos { traceRestore("compose_frame_callback", operation) }
+        }
     }
     BackHandler(enabled = busy) {}
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { selected ->
@@ -146,19 +156,40 @@ internal fun BackupScreen(
                     busy = true
                     error = ""
                     notice = ""
-                    val started = SystemClock.elapsedRealtime()
+                    val started = if (debug) SystemClock.elapsedRealtime() else 0L
                     traceRestore("confirmed", started)
                     scope.launch {
                         try {
                             val updated = withContext(Dispatchers.IO) {
                                 traceRestore("worker_started", started)
-                                repository.restoreState(data).also { traceRestore("committed", started) }
+                                val restored = if (debug) {
+                                    val marks = ArrayList<RestoreMark>(10)
+                                    val cpuStart = Debug.threadCpuTimeNanos()
+                                    try {
+                                        repository.restoreState(data) { phase ->
+                                            marks.add(RestoreMark(
+                                                phase, SystemClock.elapsedRealtime() - started,
+                                                (Debug.threadCpuTimeNanos() - cpuStart) / 1_000_000,
+                                            ))
+                                        }
+                                    } finally {
+                                        for ((phase, elapsed, cpu) in marks) {
+                                            Log.d(restoreLog, "$phase operation=$started elapsed_ms=$elapsed worker_cpu_ms=$cpu")
+                                        }
+                                    }
+                                } else repository.restoreState(data)
+                                traceRestore("committed", started)
+                                restored
                             }
+                            traceRestore("main_resumed", started)
                             onReplaced(updated, false)
                             notice = "バックアップから復元しました。"
+                            restoredOperation?.value = started
                         } catch (exception: CancellationException) {
+                            traceRestore("cancelled", started)
                             throw exception
                         } catch (exception: Exception) {
+                            traceRestore("failed", started)
                             error = "復元できませんでした。家計データのJSONファイルと空き容量を確認してください。"
                         } finally {
                             busy = false

@@ -425,7 +425,7 @@ class FinanceRepository(context: Context) : Closeable {
 
     /** A missing generation identifies the original Expo attachment directory. */
     @Synchronized
-    fun attachmentGeneration(): String? = transaction(::readAttachmentGeneration)
+    fun attachmentGeneration(): String? = transaction(work = ::readAttachmentGeneration)
 
     @Synchronized
     fun <T> withAttachmentOwner(expectedGeneration: String?, transactionId: String, block: () -> T): T =
@@ -457,14 +457,20 @@ class FinanceRepository(context: Context) : Closeable {
     @Synchronized
     fun restoreBackup(source: InputStream): JSONObject = restoreState(readBackup(source))
 
+    fun restoreState(state: JSONObject): JSONObject = restoreState(state, null)
+
     @Synchronized
-    fun restoreState(state: JSONObject): JSONObject {
+    internal fun restoreState(state: JSONObject, trace: ((String) -> Unit)?): JSONObject {
+        trace?.invoke("repository_entered")
         val checked = FinanceDomain.normalizeState(state)
-        return transaction { db ->
+        trace?.invoke("normalized")
+        return transaction(trace) { db ->
             val healthy = db.rawQuery("PRAGMA quick_check(1)", null).use { it.moveToFirst() && it.getString(0) == "ok" }
             check(healthy) { corrupt }
-            replaceContents(db, checked)
+            trace?.invoke("integrity_checked")
+            replaceContents(db, checked, trace)
             rotateAttachmentGeneration(db)
+            trace?.invoke("generation_rotated")
             checked
         }
     }
@@ -584,16 +590,18 @@ class FinanceRepository(context: Context) : Closeable {
         }
     }
 
-    private fun replaceContents(db: SQLiteDatabase, state: JSONObject) {
+    private fun replaceContents(db: SQLiteDatabase, state: JSONObject, trace: ((String) -> Unit)? = null) {
         val accountMap = accounts(state)
         val ledgers = FinanceDomain.ledgers(state)
         db.delete("finance_transactions", null, null)
         db.delete("finance_snapshot", null, null)
         writeMetadata(db, state)
+        trace?.invoke("metadata_replaced")
         for ((position, row) in FinanceDomain.rows(state, "transactions").withIndex()) {
             val ledger = FinanceDomain.transactionLedger(row, accountMap, ledgers).getString("id")
             writeTransaction(db, row, ledger, position.toDouble())
         }
+        trace?.invoke("rows_inserted")
     }
 
     private fun writeMetadata(db: SQLiteDatabase, state: JSONObject) {
@@ -630,17 +638,23 @@ class FinanceRepository(context: Context) : Closeable {
             }
         }
 
-    private inline fun <T> transaction(work: (SQLiteDatabase) -> T): T {
+    private inline fun <T> transaction(
+        noinline trace: ((String) -> Unit)? = null, work: (SQLiteDatabase) -> T,
+    ): T {
         if (!directory.isDirectory) check(directory.mkdirs() || directory.isDirectory) { "家計データの保存先を作成できませんでした。" }
         val db = database.writableDatabase
+        trace?.invoke("database_opened")
         db.beginTransactionNonExclusive()
         try {
+            trace?.invoke("transaction_started")
             checkLayout(db)
+            trace?.invoke("layout_checked")
             val result = work(db)
             db.setTransactionSuccessful()
             return result
         } finally {
             db.endTransaction()
+            trace?.invoke("transaction_ended")
         }
     }
 
