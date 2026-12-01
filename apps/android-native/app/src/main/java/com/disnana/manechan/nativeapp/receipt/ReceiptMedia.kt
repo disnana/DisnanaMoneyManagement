@@ -1,92 +1,73 @@
 package com.disnana.manechan.nativeapp.receipt
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
 import android.net.Uri
 import com.disnana.manechan.nativeapp.attachments.AttachmentSourceLimit
-import com.disnana.manechan.nativeapp.attachments.BoundedAttachmentBitmap
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
-import java.util.UUID
-import kotlin.math.sqrt
 
-/** Open one user-selected JPEG/PNG and remove source metadata by decoding/re-encoding locally. */
-internal fun readReceiptMedia(context: Context, uri: Uri, limits: ReceiptLimits): ReceiptImageInput {
+internal const val receiptMediaMaxEncodedBytes = 2L * 1024 * 1024
+
+/** Snapshot the provider once. The caller owns this generated cache file after success. */
+internal fun copyReceiptMediaSource(
+    context: Context, uri: Uri, ensureActive: () -> Unit = {}, directory: File = context.cacheDir,
+): File {
     if (uri.scheme != "content") throw invalidReceiptInput()
-    val source = File.createTempFile("receipt-selection-", ".tmp", context.cacheDir)
+    ensureActive()
+    val source = File.createTempFile("receipt-selection-", ".tmp", directory)
+    var completed = false
     try {
         context.contentResolver.openInputStream(uri)?.use { input ->
             source.outputStream().buffered().use { output ->
                 val buffer = ByteArray(32 * 1024)
-                var count = 0L
+                var remaining = AttachmentSourceLimit
                 while (true) {
-                    val read = input.read(buffer)
+                    ensureActive()
+                    val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining + 1).toInt())
                     if (read == -1) break
                     if (read == 0) throw IOException("Receipt stream unavailable")
-                    count += read
-                    if (count > AttachmentSourceLimit) throw invalidReceiptInput()
+                    if (read > remaining) throw invalidReceiptInput()
                     output.write(buffer, 0, read)
+                    remaining -= read
                 }
             }
         } ?: throw invalidReceiptInput()
-        BoundedAttachmentBitmap.format(source)
-        val edge = sqrt(limits.maxImagePixels.toDouble()).toInt().coerceIn(1, 2_048)
-        val image = BoundedAttachmentBitmap.decode(source, edge)
-        try {
-            val opaque = Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
-            try {
-                Canvas(opaque).apply {
-                    drawColor(Color.WHITE)
-                    drawBitmap(image, 0f, 0f, null)
-                }
-                val byteLimit = minOf(limits.maxImageBytes, 2L * 1024 * 1024).toInt()
-                for (quality in listOf(92, 82, 70)) {
-                    val output = BoundedReceiptBytes(byteLimit)
-                    try {
-                        if (opaque.compress(Bitmap.CompressFormat.JPEG, quality, output) && !output.exceeded) {
-                            val bytes = output.toByteArray()
-                            if (ReceiptImageType.Jpeg.matches(bytes)) return ReceiptImageInput(
-                                UUID.randomUUID().toString(), ReceiptImageType.Jpeg, bytes, image.width, image.height,
-                            )
-                        }
-                    } catch (_: IOException) {
-                        if (!output.exceeded) throw invalidReceiptInput()
-                    }
-                }
-            } finally {
-                opaque.recycle()
-            }
-        } finally {
-            image.recycle()
-        }
-        throw invalidReceiptInput()
+        ensureActive()
+        completed = true
+        return source
     } finally {
-        source.delete()
+        if (!completed) source.delete()
     }
 }
 
 /** Reject oversized encodes before an unbounded byte array is retained. */
-private class BoundedReceiptBytes(private val limit: Int) : OutputStream() {
-    private val buffer = ByteArrayOutputStream(minOf(64 * 1024, limit))
+internal class BoundedReceiptBytes(private val limit: Int) : OutputStream() {
+    init { require(limit in 1..receiptMediaMaxEncodedBytes.toInt()) }
+
+    private var storage = ByteArray(minOf(64 * 1024, limit))
+    private var size = 0
     var exceeded: Boolean = false
         private set
 
     override fun write(value: Int) {
-        if (reserve(1)) buffer.write(value)
+        if (reserve(1)) storage[size++] = value.toByte()
     }
 
     override fun write(bytes: ByteArray, offset: Int, count: Int) {
-        if (reserve(count)) buffer.write(bytes, offset, count)
+        if (offset < 0 || count < 0 || offset > bytes.size - count) throw IndexOutOfBoundsException()
+        if (!reserve(count)) return
+        bytes.copyInto(storage, size, offset, offset + count)
+        size += count
     }
 
-    fun toByteArray(): ByteArray = buffer.toByteArray()
+    fun toByteArray(): ByteArray = storage.copyOf(size)
 
     private fun reserve(count: Int): Boolean {
-        if (count > limit - buffer.size()) exceeded = true
-        return !exceeded
+        if (count > limit - size) exceeded = true
+        if (exceeded) return false
+        val needed = size + count
+        if (needed > storage.size) storage = storage.copyOf(minOf(limit, maxOf(needed, storage.size * 2)))
+        return true
     }
 }

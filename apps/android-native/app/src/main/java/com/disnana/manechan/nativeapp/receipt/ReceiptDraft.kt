@@ -2,6 +2,7 @@ package com.disnana.manechan.nativeapp.receipt
 
 data class ReceiptDraft(val groups: List<ReceiptGroupInput> = emptyList()) {
     val imageCount: Int get() = groups.sumOf { it.images.size }
+    internal val imageBytes: Long get() = groups.sumOf { group -> group.images.sumOf { it.bytes.size.toLong() } }
 
     fun addPage(groupId: String, page: ReceiptImageInput, limits: ReceiptLimits): ReceiptDraft {
         if (!receiptIdentifier.matches(groupId) || !receiptIdentifier.matches(page.id) ||
@@ -12,7 +13,7 @@ data class ReceiptDraft(val groups: List<ReceiptGroupInput> = emptyList()) {
             throw invalidReceiptInput()
         }
         val existing = groups.firstOrNull { it.id == groupId }
-        val rawBytes = page.bytes.size.toLong() + groups.sumOf { group -> group.images.sumOf { it.bytes.size.toLong() } }
+        val rawBytes = page.bytes.size.toLong() + imageBytes
         if (imageCount >= minOf(4L, limits.maxTotalImages) || rawBytes > limits.maxTotalImageBytes ||
             page.bytes.size.toLong() > limits.maxImageBytes ||
             (existing == null && groups.size >= limits.maxGroups) ||

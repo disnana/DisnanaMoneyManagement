@@ -103,8 +103,10 @@ internal object BoundedAttachmentBitmap {
         invalidImage()
     }
 
-    fun decode(file: File, maximumEdge: Int, fullResolution: Boolean = false): Bitmap {
-        require(maximumEdge in 1..4096)
+    fun decode(
+        file: File, maximumEdge: Int, fullResolution: Boolean = false, maximumDecodedPixels: Long = 12_500_000L,
+    ): Bitmap {
+        require(maximumEdge in 1..4096 && maximumDecodedPixels in 1..12_500_000L)
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, bounds)
         val width = bounds.outWidth
@@ -112,14 +114,14 @@ internal object BoundedAttachmentBitmap {
         val longest = maxOf(width, height)
         val pixels = width.toLong() * height
         if (width !in 1..32_768 || height !in 1..32_768 || pixels > 200_000_000L) invalidImage()
-        if (fullResolution && (longest > maximumEdge || pixels > 12_500_000L)) {
+        if (fullResolution && (longest > maximumEdge || pixels > maximumDecodedPixels)) {
             throw AttachmentException("可逆 PNGの解像度上限を超えています。圧縮設定を変更するか、小さい画像を選んでください。")
         }
         var sampling = 1
         if (!fullResolution) {
             // Codec sampling uses powers of two. Bound the decoded allocation before any exact resize.
             while ((longest + sampling - 1) / sampling > maximumEdge * 3 / 2 ||
-                (width + sampling - 1) / sampling * ((height + sampling - 1) / sampling).toLong() > 12_500_000L
+                (width + sampling - 1) / sampling * ((height + sampling - 1) / sampling).toLong() > maximumDecodedPixels
             ) sampling *= 2
         }
         val options = BitmapFactory.Options().apply {

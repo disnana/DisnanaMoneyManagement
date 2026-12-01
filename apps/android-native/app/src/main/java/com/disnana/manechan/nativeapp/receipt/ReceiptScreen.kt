@@ -18,6 +18,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -29,6 +30,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -41,10 +43,16 @@ import java.io.IOException
 import java.text.NumberFormat
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -81,6 +89,9 @@ internal fun ReceiptPage(title: String, content: @Composable () -> Unit) {
     }
 }
 
+private data class ReceiptCropSelection(val groupId: String, val media: ReceiptCropMedia)
+private val receiptCropBitmapWork = Mutex()
+
 @Composable
 private fun ConnectedReceipt(
     client: ReceiptClient, accountId: String?, ownerKey: String?, finance: ReceiptFinanceTarget?, onBack: () -> Unit,
@@ -116,6 +127,28 @@ private fun ConnectedReceipt(
     var quoteToConfirm by remember(workflow) { mutableStateOf<ReceiptQuote?>(null) }
     var discard by remember(workflow) { mutableStateOf(false) }
     var targetGroup by remember(workflow) { mutableStateOf<String?>(null) }
+    var crop by remember(workflow) { mutableStateOf<ReceiptCropSelection?>(null) }
+    var cropError by remember(workflow) { mutableStateOf<String?>(null) }
+    val ownsCrop = remember(workflow) { AtomicBoolean(true) }
+
+    DisposableEffect(workflow) {
+        onDispose {
+            ownsCrop.set(false)
+            crop?.media?.close()
+        }
+    }
+
+    fun CoroutineScope.checkCropOwner() {
+        ensureActive()
+        if (!ownsCrop.get()) throw CancellationException("Receipt editor closed")
+    }
+
+    fun closeCrop() {
+        val image = crop
+        crop = null
+        cropError = null
+        image?.media?.close()
+    }
 
     LaunchedEffect(client, accountId, reload) {
         configLoading = true
@@ -189,14 +222,22 @@ private fun ConnectedReceipt(
     }
 
     val picker = rememberOpenManeDocument { uri ->
-        val current = config
         val group = targetGroup
-        if (uri != null && current != null && group != null && workflow != null && !busy && pending == null) {
+        targetGroup = null
+        if (uri != null && config != null && group != null && workflow != null && !busy && pending == null && crop == null) {
             busy = true
             scope.launch {
+                var opened: ReceiptCropMedia? = null
                 try {
-                    val page = withContext(Dispatchers.IO) { readReceiptMedia(context, uri, current.limits) }
-                    draft = draft.addPage(group, page, current.limits)
+                    withContext(Dispatchers.IO) {
+                        receiptCropBitmapWork.withLock {
+                            opened = ReceiptCropMedia.open(context, uri) { checkCropOwner() }
+                        }
+                    }
+                    checkCropOwner()
+                    if (pending != null || crop != null) return@launch
+                    crop = ReceiptCropSelection(group, checkNotNull(opened))
+                    opened = null
                     message = null
                 } catch (error: ReceiptApiException) {
                     message = messageFor(error)
@@ -205,6 +246,7 @@ private fun ConnectedReceipt(
                 } catch (_: SecurityException) {
                     message = "画像を開く権限がありません。選び直してください。"
                 } finally {
+                    opened?.close()
                     busy = false
                 }
             }
@@ -212,8 +254,50 @@ private fun ConnectedReceipt(
     }
 
     fun chooseImage(groupId: String) {
+        if (targetGroup != null) return
         targetGroup = groupId
         picker.launch(arrayOf("image/jpeg", "image/png"))
+    }
+
+    crop?.let { selection ->
+        val preview = remember(selection) { selection.media.preview.asImageBitmap() }
+        key(selection) {
+            ReceiptCropEditor(
+                image = preview,
+                imageSize = selection.media.workingSize,
+                busy = busy,
+                error = cropError,
+                onCancel = { if (!busy) closeCrop() },
+                onConfirm = confirm@{ frame ->
+                    val limits = config?.limits ?: return@confirm
+                    if (busy || pending != null || crop !== selection) return@confirm
+                    val current = draft
+                    val remainingBytes = limits.maxTotalImageBytes - current.imageBytes
+                    busy = true
+                    cropError = null
+                    scope.launch {
+                        try {
+                            val page = withContext(Dispatchers.IO) {
+                                receiptCropBitmapWork.withLock {
+                                    selection.media.encode(frame, limits, remainingBytes) { checkCropOwner() }
+                                }
+                            }
+                            checkCropOwner()
+                            if (pending != null || crop !== selection) return@launch
+                            draft = current.addPage(selection.groupId, page, config?.limits ?: limits)
+                            closeCrop()
+                        } catch (error: ReceiptApiException) {
+                            cropError = messageFor(error)
+                        } catch (_: IOException) {
+                            cropError = "画像を準備できません。範囲を変えるか、画像を選び直してください。"
+                        } finally {
+                            busy = false
+                        }
+                    }
+                },
+            )
+        }
+        return
     }
 
     if (localResults != null && accountId != null) {
