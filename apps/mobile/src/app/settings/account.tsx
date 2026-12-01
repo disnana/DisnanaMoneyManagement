@@ -36,7 +36,7 @@ function SupportIdentifier({ label, value, busy, icon }: {
   async function copy() {
     if (!value) return;
     try {
-      if (!await setStringAsync(value, { isSensitive: true })) throw new Error('Clipboard unavailable');
+      if (!await setStringAsync(value, { android: { isSensitive: true } })) throw new Error('Clipboard unavailable');
       setCopiedValue(value);
       AccessibilityInfo.announceForAccessibility(`${label}をコピーしました`);
     } catch {

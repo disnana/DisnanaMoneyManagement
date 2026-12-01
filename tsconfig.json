@@ -26,5 +26,5 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "exclude": ["dist", "apps", "node_modules", "ios", "android"]
+  "exclude": ["dist", "apps", "node_modules", "ios", "android", "tools/expo-preview"]
 }
