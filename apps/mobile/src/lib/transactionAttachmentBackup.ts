@@ -2,8 +2,9 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import { Directory, File, FileMode, Paths, type FileHandle } from 'expo-file-system';
 import {
-  AttachmentBackupError, attachmentBackupDigestBytes, attachmentBackupImageLimit, attachmentBackupPrefixBytes, attachmentBackupSizeLimit,
-  attachmentManifest, decodeAttachmentManifest, encodeAttachmentManifest, headerLength, type ArchivedImage,
+  AttachmentBackupError, attachmentBackupDigestBytes, attachmentBackupHeader, attachmentBackupImageLimit,
+  attachmentBackupLinkLimit, attachmentBackupPrefixBytes, attachmentBackupSizeLimit,
+  attachmentManifest, decodeAttachmentManifest, encodeAttachmentManifest, type ArchivedAsset, type ArchivedImage,
 } from './attachmentBackupFormat';
 import { inspectLocalImage, localImageMimeType } from './localImageFiles';
 import {
@@ -11,7 +12,7 @@ import {
   transactionAttachmentLimit, transactionAttachmentMaxBytes, transactionAttachmentsAvailable,
 } from './transactionAttachments';
 
-type StagedImage = ArchivedImage & { file: File; digest: string };
+type StagedImage = { transactionId: string; file: File; digest: string };
 type Transactions = readonly { id: string }[];
 export type StagedAttachmentBackup = { directory: Directory; images: readonly StagedImage[] };
 
@@ -80,7 +81,7 @@ async function storedFileDigest(uri: string) {
   if (file.size > transactionAttachmentMaxBytes) throw new AttachmentBackupError('添付画像が8 MBを超えています。');
   const details = await inspectLocalImage(uri);
   const digest = sha256.create();
-  await readLocalImage(file, { ...details, transactionId: '' }, (bytes) => { digest.update(bytes); });
+  await readLocalImage(file, details, (bytes) => { digest.update(bytes); });
   return bytesToHex(digest.digest());
 }
 
@@ -90,24 +91,34 @@ function requireActive(active: () => boolean) {
 
 export async function exportAttachmentBackup(transactions: Transactions, active: () => boolean, share: (file: File) => Promise<void>) {
   if (!transactionAttachmentsAvailable) throw new AttachmentBackupError('添付画像バックアップはAndroidで利用できます。');
-  const entries = [];
+  const entries = new Map<string, { file: File; image: ArchivedAsset }>();
   let total = 0;
+  let linkCount = 0;
   for (const transactionId of new Set(transactions.map(({ id }) => id))) {
-    // Old and current storage layouts both resolve through the attachment reader.
+    // One canonical URI may serve several transaction attachments.
     for (const { uri } of listTransactionAttachments(transactionId).reverse()) {
       requireActive(active);
+      const existing = entries.get(uri);
+      if (existing?.image.transactionIds.includes(transactionId)) continue;
+      if (++linkCount > attachmentBackupLinkLimit) {
+        throw new AttachmentBackupError('バックアップの上限は4,096件の取引との紐づけです。');
+      }
+      if (existing) {
+        existing.image.transactionIds.push(transactionId);
+        continue;
+      }
       const file = new File(uri);
       if (file.size > transactionAttachmentMaxBytes) throw new AttachmentBackupError('添付画像が8 MBを超えています。');
-      if (entries.length >= attachmentBackupImageLimit || total + file.size > attachmentBackupSizeLimit) {
+      if (entries.size >= attachmentBackupImageLimit || total + file.size > attachmentBackupSizeLimit) {
         throw new AttachmentBackupError('バックアップの上限は1,024枚、合計128 MBです。');
       }
       const details = await inspectLocalImage(uri);
       total += details.bytes;
-      entries.push({ file, image: { ...details, transactionId } });
+      entries.set(uri, { file, image: { ...details, transactionIds: [transactionId] } });
     }
   }
-  if (entries.length === 0) throw new AttachmentBackupError('バックアップできる添付画像がありません。');
-  const images = attachmentManifest(entries.map(({ image }) => image), transactionAttachmentMaxBytes, transactionAttachmentLimit);
+  if (!entries.size) throw new AttachmentBackupError('バックアップできる添付画像がありません。');
+  const images = attachmentManifest(Array.from(entries.values(), ({ image }) => image), 2, transactionAttachmentMaxBytes, transactionAttachmentLimit);
   const { prefix, manifest } = encodeAttachmentManifest(images);
   const directory = newCacheDirectory('export');
   const file = new File(directory, `dmm-images-${Date.now()}.dmmimages`);
@@ -121,7 +132,7 @@ export async function exportAttachmentBackup(transactions: Transactions, active:
         digest.update(part);
         await writer.writeBytes(part);
       }
-      for (const { file: source, image } of entries) {
+      for (const { file: source, image } of entries.values()) {
         requireActive(active);
         await readLocalImage(source, image, async (bytes) => {
           digest.update(bytes);
@@ -135,7 +146,7 @@ export async function exportAttachmentBackup(transactions: Transactions, active:
     requireActive(active);
     await share(file);
     shared = true;
-    return images.length;
+    return linkCount;
   } finally {
     activeCache.delete(directory.uri);
     // Android may continue reading this URI after its share sheet returns.
@@ -150,11 +161,12 @@ export async function stageAttachmentBackup(source: File, transactions: Transact
   let directory: Directory | undefined;
   try {
     const prefix = await readExactly(reader, attachmentBackupPrefixBytes);
-    const manifest = await readExactly(reader, headerLength(prefix));
-    const images = attachmentManifest(decodeAttachmentManifest(manifest), transactionAttachmentMaxBytes, transactionAttachmentLimit);
+    const { length, version } = attachmentBackupHeader(prefix);
+    const manifest = await readExactly(reader, length);
+    const images = attachmentManifest(decodeAttachmentManifest(manifest), version, transactionAttachmentMaxBytes, transactionAttachmentLimit);
     requireActive(active);
     const ids = new Set(transactions.map(({ id }) => id));
-    if (images.some((image) => !ids.has(image.transactionId))) {
+    if (images.some((image) => image.transactionIds.some((id) => !ids.has(id)))) {
       throw new AttachmentBackupError('対応する取引が見つかりません。同じ家計データのJSONを先に復元してください。');
     }
     const archiveDigest = sha256.create().update(prefix).update(manifest);
@@ -175,7 +187,8 @@ export async function stageAttachmentBackup(source: File, transactions: Transact
       } finally {
         writer.close();
       }
-      staged.push({ ...image, file, digest: bytesToHex(digest.digest()) });
+      const imageDigest = bytesToHex(digest.digest());
+      for (const transactionId of image.transactionIds) staged.push({ transactionId, file, digest: imageDigest });
     }
     const expected = await readExactly(reader, attachmentBackupDigestBytes);
     if (bytesToHex(archiveDigest.digest()) !== bytesToHex(expected) || (await reader.readBytes(1)).length) {
@@ -198,6 +211,7 @@ export function discardAttachmentBackup(backup: StagedAttachmentBackup) {
 export async function restoreAttachmentBackup(backup: StagedAttachmentBackup, active: () => boolean) {
   const digests = new Map<string, Set<string>>();
   const counts = new Map<string, number>();
+  const checkedFiles = new Set<File>();
   const planned: StagedImage[] = [];
   for (const image of backup.images) {
     requireActive(active);
@@ -215,8 +229,11 @@ export async function restoreAttachmentBackup(backup: StagedAttachmentBackup, ac
     if (count > transactionAttachmentLimit) {
       throw new AttachmentBackupError('上限を超える取引があります。復元前にその取引の添付画像を確認してください。');
     }
-    if (await storedFileDigest(image.file.uri) !== image.digest) {
-      throw new AttachmentBackupError('復元用の一時データが変更されました。ファイルを選び直してください。');
+    if (!checkedFiles.has(image.file)) {
+      if (await storedFileDigest(image.file.uri) !== image.digest) {
+        throw new AttachmentBackupError('復元用の一時データが変更されました。ファイルを選び直してください。');
+      }
+      checkedFiles.add(image.file);
     }
     counts.set(id, count);
     existing.add(image.digest);

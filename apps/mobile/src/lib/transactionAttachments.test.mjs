@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+import { File } from 'expo-file-system';
+import * as attachmentStorage from './transactionAttachments';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const fs = vi.hoisted(() => ({ files: new Map(), directories: new Set(), copy: undefined }));
@@ -164,6 +167,43 @@ describe('attachment backup', () => {
     await expect(exportAttachmentBackup(transactions, visible, (saved) => { file = saved; })).resolves.toBe(2);
     return file;
   }
+
+  it('writes one v2 image body for two transactions using the same stored URI', async () => {
+    const list = vi.spyOn(attachmentStorage, 'listTransactionAttachments')
+      .mockReturnValue([{ uri: source, name: 'canonical.jpg' }]);
+    let file;
+    try {
+      await expect(exportAttachmentBackup(transactions, visible, (saved) => { file = saved; })).resolves.toBe(2);
+    } finally {
+      list.mockRestore();
+    }
+
+    const bytes = Buffer.from(fs.files.get(file.uri));
+    expect(bytes.toString('ascii', 0, 8)).toBe('DMMIMG2\n');
+    const manifestLength = bytes.readUInt32BE(8);
+    expect(bytes.subarray(12 + manifestLength, -32)).toEqual(Buffer.from(image));
+    const backup = await stageAttachmentBackup(file, transactions, visible);
+    expect(backup.images.map(({ transactionId }) => transactionId)).toEqual([first.id, second.id]);
+    expect(backup.images[0].file).toBe(backup.images[1].file);
+    await expect(restoreAttachmentBackup(backup, visible)).resolves.toEqual({ added: 2, skipped: 0 });
+    discardAttachmentBackup(backup);
+  });
+
+  it('still restores the original v1 archive format', async () => {
+    const file = new File('file:///cache/legacy.dmmimages');
+    const manifest = Buffer.from(JSON.stringify([{ transactionId: first.id, bytes: image.length, type: 'image/jpeg' }])
+      .replace(/[^\x00-\x7f]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')), 'ascii');
+    const prefix = Buffer.alloc(12);
+    prefix.write('DMMIMG1\n', 'ascii');
+    prefix.writeUInt32BE(manifest.length, 8);
+    const body = Buffer.concat([prefix, manifest, image]);
+    fs.files.set(file.uri, Buffer.concat([body, createHash('sha256').update(body).digest()]));
+
+    const backup = await stageAttachmentBackup(file, transactions, visible);
+    await expect(restoreAttachmentBackup(backup, visible)).resolves.toEqual({ added: 1, skipped: 0 });
+    expect(fs.files.get(listTransactionAttachments(first.id)[0].uri)).toEqual(image);
+    discardAttachmentBackup(backup);
+  });
 
   it('restores matching IDs and skips the same content on retry', async () => {
     const file = await archive();

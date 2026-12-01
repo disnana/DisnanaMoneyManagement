@@ -64,7 +64,7 @@ export function TransactionAttachmentBackup({ transactions }: { transactions: re
     const snapshot = currentTransactions.current;
     const count = await exportAttachmentBackup(snapshot, () => mounted.current && currentTransactions.current === snapshot,
       (file) => Sharing.shareAsync(file.uri, { mimeType: 'application/octet-stream', dialogTitle: '添付画像バックアップ' }));
-    if (mounted.current) setMessage(`添付画像${count}枚のファイルの共有画面を開きました。`);
+    if (mounted.current) setMessage(`添付画像${count}件のバックアップを共有できます。`);
   });
 
   const choose = () => perform(async () => {
@@ -92,7 +92,7 @@ export function TransactionAttachmentBackup({ transactions }: { transactions: re
     {error && !backup ? <Text accessibilityRole="alert" style={{ color: p.danger }}>{error}</Text> : null}
     {message ? <Text accessibilityLiveRegion="polite" style={{ color: p.text }}>{message}</Text> : null}
     <DeleteDialog visible={!!backup} heading="添付画像を復元しますか？"
-      title={backup ? `バックアップ内の画像 ${backup.images.length}枚` : undefined}
+      title={backup ? `バックアップ内の添付 ${backup.images.length}件` : undefined}
       description={error || '同じIDの取引に画像を追加します。現在の取引や添付画像は削除されません。'}
       confirmLabel="復元する" onCancel={() => { if (!inProgress.current) { removePending(); setError(''); } }}
       onDelete={() => perform(async () => {
