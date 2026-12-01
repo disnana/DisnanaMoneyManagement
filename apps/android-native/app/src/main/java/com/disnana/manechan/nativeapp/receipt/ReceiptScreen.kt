@@ -256,7 +256,7 @@ private fun ConnectedReceipt(
     fun chooseImage(groupId: String) {
         if (targetGroup != null) return
         targetGroup = groupId
-        picker.launch(arrayOf("image/jpeg", "image/png"))
+        if (!picker.launch(arrayOf("image/jpeg", "image/png"))) targetGroup = null
     }
 
     crop?.let { selection ->

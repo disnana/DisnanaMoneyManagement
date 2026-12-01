@@ -17,7 +17,7 @@ internal val LocalDocumentResults = compositionLocalOf<AndroidDocumentResults> {
     error("Document operations require the Mane content Activity.")
 }
 
-internal class DocumentLaunch<Input>(val launch: (Input) -> Unit)
+internal class DocumentLaunch<Input>(val launch: (Input) -> Boolean)
 
 internal class AndroidDocumentResults(
     activity: FragmentActivity,
@@ -86,13 +86,11 @@ internal class AndroidDocumentResults(
         reportReselection()
     }
 
-    fun open(owner: Any, types: Array<String>, destination: DocumentDestination?, onResult: (Uri?) -> Unit) {
+    fun open(owner: Any, types: Array<String>, destination: DocumentDestination?, onResult: (Uri?) -> Unit): Boolean =
         launch(DocumentOperation.OPEN, owner, onResult, destination) { pick.launch(types) }
-    }
 
-    fun create(operation: DocumentOperation, owner: Any, fileName: String, onResult: (Uri?) -> Unit) {
+    fun create(operation: DocumentOperation, owner: Any, fileName: String, onResult: (Uri?) -> Unit): Boolean =
         launch(operation, owner, onResult) { create.getValue(operation).launch(fileName) }
-    }
 
     private fun foregroundAuthorized() = activityResumed &&
         session.state.visibility == LockVisibility.FOREGROUND && !session.state.showCover
@@ -110,20 +108,22 @@ internal class AndroidDocumentResults(
         onResult: (Uri?) -> Unit,
         destination: DocumentDestination? = null,
         start: () -> Unit,
-    ) {
+    ): Boolean {
         val id = gate.begin(operation, owner, destination, onResult)
         if (id == null) {
             if (foregroundAuthorized()) {
                 onResult(null)
                 session.showNotice("ファイル選択は実行中です", "現在のファイル操作が終わってから、もう一度お試しください。")
             }
-            return
+            return false
         }
-        try {
+        return try {
             start()
+            true
         } catch (_: RuntimeException) {
             gate.launchFailed(id)
             session.showNotice("ファイル選択を開けませんでした", "端末のファイルアプリを確認してください。")
+            false
         }
     }
 
