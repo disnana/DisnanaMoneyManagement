@@ -22,10 +22,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -52,22 +55,34 @@ fun ReceiptScreen(client: ReceiptClient?, accountId: String?, onBack: () -> Unit
 
 @Composable
 internal fun ReceiptScreen(client: ReceiptClient?, accountId: String?, finance: ReceiptFinanceTarget?, onBack: () -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Text("AIレシート", style = MaterialTheme.typography.headlineMedium)
-        if (client == null) {
+    if (client == null) {
+        ReceiptPage("AIレシート") {
             Text("このネイティブ版では、レシートを送信するためのアカウント接続を利用できません。")
             OutlinedButton(onClick = onBack) { Text("戻る") }
-        } else {
-            ConnectedReceipt(client, accountId, finance, onBack)
+        }
+    } else {
+        val ownerKey = remember(accountId) { accountId?.let(::receiptOwnerKey) }
+        key(ownerKey) {
+            ConnectedReceipt(client, accountId, ownerKey, finance, onBack)
         }
     }
 }
 
 @Composable
-private fun ConnectedReceipt(client: ReceiptClient, accountId: String?, finance: ReceiptFinanceTarget?, onBack: () -> Unit) {
+internal fun ReceiptPage(title: String, content: @Composable () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text(title, style = MaterialTheme.typography.headlineMedium)
+        content()
+    }
+}
+
+@Composable
+private fun ConnectedReceipt(
+    client: ReceiptClient, accountId: String?, ownerKey: String?, finance: ReceiptFinanceTarget?, onBack: () -> Unit,
+) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val workflow = remember(client, accountId) {
@@ -76,9 +91,11 @@ private fun ConnectedReceipt(client: ReceiptClient, accountId: String?, finance:
         }
     }
     val localResults = remember(workflow) { if (workflow == null || accountId == null) null else LocalReceiptResultStore(context, accountId) }
-    var localJob by remember(localResults) { mutableStateOf<ReceiptJob?>(null) }
-    var showLocalJob by remember(localResults) { mutableStateOf(false) }
-    var confirmDeleteLocal by remember(localResults) { mutableStateOf(false) }
+    var savedDestination by rememberSaveable { mutableStateOf<String?>(null) }
+    val routeState = rememberSaveableStateHolder()
+    fun openLocal(destination: LocalReceiptDestination?) {
+        savedDestination = ownerKey?.let { destination?.encode(it) }
+    }
     var config by remember(client, accountId) { mutableStateOf<ReceiptConfig?>(null) }
     var configLoading by remember(client, accountId) { mutableStateOf(true) }
     var configError by remember(client, accountId) { mutableStateOf<String?>(null) }
@@ -108,14 +125,6 @@ private fun ConnectedReceipt(client: ReceiptClient, accountId: String?, finance:
             configError = messageFor(error)
         } finally {
             configLoading = false
-        }
-    }
-
-    LaunchedEffect(localResults) {
-        try {
-            localJob = withContext(Dispatchers.IO) { localResults?.read() }
-        } catch (_: IOException) {
-            message = "端末に保存したレシートを読み込めませんでした。"
         }
     }
 
@@ -192,234 +201,225 @@ private fun ConnectedReceipt(client: ReceiptClient, accountId: String?, finance:
         picker.launch(arrayOf("image/jpeg", "image/png"))
     }
 
+    if (localResults != null && accountId != null) {
+        when (val destination = LocalReceiptDestination.decode(savedDestination, ownerKey)) {
+            LocalReceiptDestination.History -> {
+                routeState.SaveableStateProvider("history") {
+                    LocalReceiptHistoryScreen(localResults, onBack = { openLocal(null) }) { id ->
+                        openLocal(LocalReceiptDestination.Result(id))
+                    }
+                }
+                return
+            }
+            is LocalReceiptDestination.Result -> {
+                LocalReceiptJobScreen(localResults, destination.id, accountId, finance,
+                    onBack = { openLocal(LocalReceiptDestination.History) })
+                return
+            }
+            null -> Unit
+        }
+    }
+
     fun goBack() {
         if (busy) return
         if (draft.imageCount > 0) discard = true else onBack()
     }
 
     BackHandler(enabled = busy || draft.imageCount > 0) { goBack() }
-    OutlinedButton(onClick = ::goBack, enabled = !busy) { Text("戻る") }
-    message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-    if (busy) CircularProgressIndicator()
+    ReceiptPage("AIレシート") {
+        OutlinedButton(onClick = ::goBack, enabled = !busy) { Text("戻る") }
+        message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        if (busy) CircularProgressIndicator()
 
-    if (localJob != null && !showLocalJob) {
-        OutlinedButton(enabled = !busy, onClick = { showLocalJob = true }) { Text("端末に保存した結果を見る") }
-    }
-    if (showLocalJob) {
-        val saved = localJob
-        if (saved != null && accountId != null) {
-            ReceiptJobReview(saved, accountId, finance, busy) { busy = it }
-            OutlinedButton(enabled = !busy, onClick = { showLocalJob = false }) { Text("受付画面に戻る") }
-            TextButton(enabled = !busy, onClick = { confirmDeleteLocal = true }) { Text("この結果を端末から削除") }
-            if (confirmDeleteLocal) AlertDialog(
-                onDismissRequest = { confirmDeleteLocal = false },
-                title = { Text("端末の解析結果を削除しますか？") },
-                text = { Text("登録した支出は家計簿に残ります。") },
-                confirmButton = {
-                    TextButton(onClick = {
-                        confirmDeleteLocal = false
-                        if (busy) return@TextButton
-                        busy = true
-                        scope.launch {
-                            try {
-                                withContext(Dispatchers.IO) { localResults?.delete(saved.id) }
-                                localJob = null
-                                showLocalJob = false
-                            } catch (_: IOException) {
-                                message = "端末から結果を削除できませんでした。"
-                            } finally { busy = false }
-                        }
-                    }) { Text("削除する") }
-                },
-                dismissButton = { TextButton(onClick = { confirmDeleteLocal = false }) { Text("戻る") } },
-            )
-        }
-        return
-    }
-
-    val currentPending = pending
-    if (currentPending != null && workflow != null) {
-        val current = progress?.takeIf { it.pending == currentPending }
-        Text("受付状況", style = MaterialTheme.typography.titleLarge)
-        when (current) {
-            null, is ReceiptProgress.Awaiting -> Text("受付の結果を確認しています。同じ画像を送信し直す必要はありません。")
-            is ReceiptProgress.Absent -> Text("サーバーで受付を確認できませんでした。再確認するか、この受付を閉じます。")
-            is ReceiptProgress.Observed -> ReceiptJobReview(current.job, accountId, finance, busy) { busy = it }
-        }
-        OutlinedButton(onClick = { recheck += 1 }, enabled = !busy) { Text("受付状況を再確認") }
-        if (current != null && (current is ReceiptProgress.Absent ||
-            current is ReceiptProgress.Observed && current.job.state.terminal && current.job.settled)
-        ) {
-            Button(enabled = !busy, onClick = { closing = current }) { Text("受付を閉じる") }
-        }
-        closing?.let { confirmed ->
-            AlertDialog(
-                onDismissRequest = { closing = null },
-                title = { Text("受付の確認を終了しますか？") },
-                text = {
-                    Text(if (confirmed is ReceiptProgress.Absent) {
-                        "サーバーで受付を確認できなかったため、この受付番号の確認を終了します。"
-                    } else {
-                        "確認できる解析結果を端末に保存します。端末に以前の結果がある場合は上書きします。"
-                    })
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        closing = null
-                        if (busy) return@TextButton
-                        busy = true
-                        scope.launch {
-                            try {
-                                val finished = withContext(Dispatchers.IO) {
-                                    if (confirmed is ReceiptProgress.Observed) localResults?.save(confirmed.job)
-                                    workflow.finish(confirmed)
-                                }
-                                if (finished) {
-                                    localJob = withContext(Dispatchers.IO) { localResults?.read() }
-                                    pending = null
-                                    progress = null
-                                    message = null
-                                    reload += 1
-                                } else {
-                                    message = "受付状況を再確認してください。"
-                                }
-                            } catch (_: IOException) {
-                                message = "受付状況を保存できませんでした。"
-                            } finally {
-                                busy = false
-                            }
-                        }
-                    }) { Text("終了する") }
-                },
-                dismissButton = { TextButton(onClick = { closing = null }) { Text("戻る") } },
-            )
-        }
-        return
-    }
-
-    val currentConfig = config
-    if (configLoading) {
-        if (!busy) CircularProgressIndicator()
-        return
-    }
-    if (currentConfig == null) {
-        Text(configError ?: "解析方法と料金を取得できませんでした。")
-        OutlinedButton(onClick = { reload += 1 }, enabled = !busy) { Text("料金を再読み込み") }
-        return
-    }
-    if (currentConfig.intakePaused) Text("現在、新しいレシートの受付を停止しています。")
-    Text("解析方法と料金", style = MaterialTheme.typography.titleLarge)
-    for (tariff in currentConfig.modes) {
-        val singleImage = currentConfig.quote(1, tariff.mode).maximumCredit
-        OutlinedButton(onClick = { mode = tariff.mode }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-            Text((if (mode == tariff.mode) "選択中　" else "") + "${tariff.mode.title}　画像1枚の上限 $singleImage CR")
-        }
-        tariff.maxWaitSeconds?.let { seconds -> Text("予定時間 最大${(seconds + 59) / 60}分") }
-    }
-    if (workflow == null) {
-        Text("画像を送信するには、本人確認済みのアカウントが必要です。")
-        return
-    }
-    if (!pendingLoaded) return
-
-    val editable = !busy && !currentConfig.intakePaused
-    val remaining = (minOf(4L, currentConfig.limits.maxTotalImages) - draft.imageCount).coerceAtLeast(0)
-    Text("画像をレシートごとに分けて追加します。あと${remaining}枚追加できます。")
-    for ((groupIndex, group) in draft.groups.withIndex()) {
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("レシート ${groupIndex + 1}", style = MaterialTheme.typography.titleMedium)
-                for ((pageIndex, page) in group.images.withIndex()) {
-                    Text("ページ ${pageIndex + 1}　${page.width} × ${page.height}")
-                    Row {
-                        if (pageIndex > 0) {
-                            TextButton(onClick = { draft = draft.movePageUp(group.id, pageIndex) }, enabled = editable) {
-                                Text("上へ")
-                            }
-                        }
-                        TextButton(onClick = { draft = draft.removePage(group.id, page.id) }, enabled = editable) {
-                            Text("削除")
-                        }
-                    }
-                }
-                TextButton(
-                    onClick = { chooseImage(group.id) },
-                    enabled = editable && remaining > 0 && group.images.size < currentConfig.limits.maxImagesPerGroup,
-                ) { Text("このレシートにページを追加") }
+        if (localResults != null) {
+            OutlinedButton(enabled = !busy, onClick = { openLocal(LocalReceiptDestination.History) }) {
+                Text("端末に保存した結果")
             }
         }
-    }
-    OutlinedButton(
-        onClick = { chooseImage(UUID.randomUUID().toString()) },
-        enabled = editable && remaining > 0 && draft.groups.size < currentConfig.limits.maxGroups,
-    ) { Text("別のレシートを追加") }
-    if (draft.imageCount > 0) {
-        val quote = try {
-            currentConfig.quote(draft.imageCount, mode)
-        } catch (_: ReceiptApiException) {
-            null
+
+        val currentPending = pending
+        if (currentPending != null && workflow != null) {
+            val current = progress?.takeIf { it.pending == currentPending }
+            Text("受付状況", style = MaterialTheme.typography.titleLarge)
+            when (current) {
+                null, is ReceiptProgress.Awaiting -> Text("受付の結果を確認しています。同じ画像を送信し直す必要はありません。")
+                is ReceiptProgress.Absent -> Text("サーバーで受付を確認できませんでした。再確認するか、この受付を閉じます。")
+                is ReceiptProgress.Observed -> ReceiptJobReview(current.job, accountId, finance, busy) { busy = it }
+            }
+            OutlinedButton(onClick = { recheck += 1 }, enabled = !busy) { Text("受付状況を再確認") }
+            if (current != null && (current is ReceiptProgress.Absent ||
+                current is ReceiptProgress.Observed && current.job.state.terminal && current.job.settled)
+            ) {
+                Button(enabled = !busy, onClick = { closing = current }) { Text("受付を閉じる") }
+            }
+            closing?.let { confirmed ->
+                AlertDialog(
+                    onDismissRequest = { closing = null },
+                    title = { Text("受付の確認を終了しますか？") },
+                    text = {
+                        Text(if (confirmed is ReceiptProgress.Absent) {
+                            "サーバーで受付を確認できなかったため、この受付番号の確認を終了します。"
+                        } else {
+                            "確認できる解析結果を端末に保存します。"
+                        })
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            closing = null
+                            if (busy) return@TextButton
+                            busy = true
+                            scope.launch {
+                                try {
+                                    val finished = withContext(Dispatchers.IO) {
+                                        if (confirmed is ReceiptProgress.Observed) localResults?.save(confirmed.job)
+                                        workflow.finish(confirmed)
+                                    }
+                                    if (finished) {
+                                        pending = null
+                                        progress = null
+                                        message = null
+                                        reload += 1
+                                    } else {
+                                        message = "受付状況を再確認してください。"
+                                    }
+                                } catch (_: IOException) {
+                                    message = "受付状況を保存できませんでした。"
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        }) { Text("終了する") }
+                    },
+                    dismissButton = { TextButton(onClick = { closing = null }) { Text("戻る") } },
+                )
+            }
+            return@ReceiptPage
         }
-        if (quote == null) Text("現在の画像枚数で見積もりを計算できません。画像を減らして再確認してください。")
-        Button(onClick = { quoteToConfirm = quote }, enabled = editable && quote != null) { Text("送信内容を確認") }
-        quoteToConfirm?.let { approved ->
-            AlertDialog(
-                onDismissRequest = { quoteToConfirm = null },
-                title = { Text("レシート画像を送信しますか？") },
-                text = { Text("${draft.groups.size}件のレシート・画像${approved.imageCount}枚を${approved.mode.title}モードで解析します。最大${approved.maximumCredit} CRを使用します。") },
-                confirmButton = {
-                    TextButton(onClick = {
-                        quoteToConfirm = null
-                        if (busy) return@TextButton
-                        busy = true
-                        val snapshot = draft.groups
-                        scope.launch {
-                            try {
-                                val next = withContext(Dispatchers.IO) { workflow.submit(currentConfig, approved, snapshot) }
-                                progress = next
-                                pending = next.pending
-                                draft = ReceiptDraft()
-                                message = null
-                            } catch (error: ReceiptApiException) {
-                                message = messageFor(error)
-                                if (error.code == "receipt_already_pending") {
+
+        val currentConfig = config
+        if (configLoading) {
+            if (!busy) CircularProgressIndicator()
+            return@ReceiptPage
+        }
+        if (currentConfig == null) {
+            Text(configError ?: "解析方法と料金を取得できませんでした。")
+            OutlinedButton(onClick = { reload += 1 }, enabled = !busy) { Text("料金を再読み込み") }
+            return@ReceiptPage
+        }
+        if (currentConfig.intakePaused) Text("現在、新しいレシートの受付を停止しています。")
+        Text("解析方法と料金", style = MaterialTheme.typography.titleLarge)
+        for (tariff in currentConfig.modes) {
+            val singleImage = currentConfig.quote(1, tariff.mode).maximumCredit
+            OutlinedButton(onClick = { mode = tariff.mode }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                Text((if (mode == tariff.mode) "選択中　" else "") + "${tariff.mode.title}　画像1枚の上限 $singleImage CR")
+            }
+            tariff.maxWaitSeconds?.let { seconds -> Text("予定時間 最大${(seconds + 59) / 60}分") }
+        }
+        if (workflow == null) {
+            Text("画像を送信するには、本人確認済みのアカウントが必要です。")
+            return@ReceiptPage
+        }
+        if (!pendingLoaded) return@ReceiptPage
+
+        val editable = !busy && !currentConfig.intakePaused
+        val remaining = (minOf(4L, currentConfig.limits.maxTotalImages) - draft.imageCount).coerceAtLeast(0)
+        Text("画像をレシートごとに分けて追加します。あと${remaining}枚追加できます。")
+        for ((groupIndex, group) in draft.groups.withIndex()) {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("レシート ${groupIndex + 1}", style = MaterialTheme.typography.titleMedium)
+                    for ((pageIndex, page) in group.images.withIndex()) {
+                        Text("ページ ${pageIndex + 1}　${page.width} × ${page.height}")
+                        Row {
+                            if (pageIndex > 0) {
+                                TextButton(onClick = { draft = draft.movePageUp(group.id, pageIndex) }, enabled = editable) {
+                                    Text("上へ")
+                                }
+                            }
+                            TextButton(onClick = { draft = draft.removePage(group.id, page.id) }, enabled = editable) {
+                                Text("削除")
+                            }
+                        }
+                    }
+                    TextButton(
+                        onClick = { chooseImage(group.id) },
+                        enabled = editable && remaining > 0 && group.images.size < currentConfig.limits.maxImagesPerGroup,
+                    ) { Text("このレシートにページを追加") }
+                }
+            }
+        }
+        OutlinedButton(
+            onClick = { chooseImage(UUID.randomUUID().toString()) },
+            enabled = editable && remaining > 0 && draft.groups.size < currentConfig.limits.maxGroups,
+        ) { Text("別のレシートを追加") }
+        if (draft.imageCount > 0) {
+            val quote = try {
+                currentConfig.quote(draft.imageCount, mode)
+            } catch (_: ReceiptApiException) {
+                null
+            }
+            if (quote == null) Text("現在の画像枚数で見積もりを計算できません。画像を減らして再確認してください。")
+            Button(onClick = { quoteToConfirm = quote }, enabled = editable && quote != null) { Text("送信内容を確認") }
+            quoteToConfirm?.let { approved ->
+                AlertDialog(
+                    onDismissRequest = { quoteToConfirm = null },
+                    title = { Text("レシート画像を送信しますか？") },
+                    text = { Text("${draft.groups.size}件のレシート・画像${approved.imageCount}枚を${approved.mode.title}モードで解析します。最大${approved.maximumCredit} CRを使用します。") },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            quoteToConfirm = null
+                            if (busy) return@TextButton
+                            busy = true
+                            val snapshot = draft.groups
+                            scope.launch {
+                                try {
+                                    val next = withContext(Dispatchers.IO) { workflow.submit(currentConfig, approved, snapshot) }
+                                    progress = next
+                                    pending = next.pending
+                                    draft = ReceiptDraft()
+                                    message = null
+                                } catch (error: ReceiptApiException) {
+                                    message = messageFor(error)
+                                    if (error.code == "receipt_already_pending") {
+                                        try {
+                                            pending = withContext(Dispatchers.IO) { workflow.pending() }
+                                        } catch (_: IOException) {
+                                            pendingLoaded = false
+                                            message = "保存した受付番号を確認できません。再起動後に確認してください。"
+                                        }
+                                    }
+                                    if (error.status == 409 || error.code == "receipt_intake_paused") reload += 1
+                                } catch (_: IOException) {
+                                    message = "受付番号の保存を確認できませんでした。送信前に受付状況を確認してください。"
                                     try {
                                         pending = withContext(Dispatchers.IO) { workflow.pending() }
                                     } catch (_: IOException) {
                                         pendingLoaded = false
-                                        message = "保存した受付番号を確認できません。再起動後に確認してください。"
                                     }
+                                } finally {
+                                    busy = false
                                 }
-                                if (error.status == 409 || error.code == "receipt_intake_paused") reload += 1
-                            } catch (_: IOException) {
-                                message = "受付番号の保存を確認できませんでした。送信前に受付状況を確認してください。"
-                                try {
-                                    pending = withContext(Dispatchers.IO) { workflow.pending() }
-                                } catch (_: IOException) {
-                                    pendingLoaded = false
-                                }
-                            } finally {
-                                busy = false
                             }
-                        }
-                    }) { Text("送信する") }
-                },
-                dismissButton = { TextButton(onClick = { quoteToConfirm = null }) { Text("戻る") } },
+                        }) { Text("送信する") }
+                    },
+                    dismissButton = { TextButton(onClick = { quoteToConfirm = null }) { Text("戻る") } },
+                )
+            }
+        }
+        if (discard) {
+            AlertDialog(
+                onDismissRequest = { discard = false },
+                title = { Text("選んだ画像を破棄しますか？") },
+                text = { Text("まだ送信していない画像と並び順を削除します。") },
+                confirmButton = { TextButton(onClick = onBack) { Text("破棄して戻る") } },
+                dismissButton = { TextButton(onClick = { discard = false }) { Text("キャンセル") } },
             )
         }
-    }
-    if (discard) {
-        AlertDialog(
-            onDismissRequest = { discard = false },
-            title = { Text("選んだ画像を破棄しますか？") },
-            text = { Text("まだ送信していない画像と並び順を削除します。") },
-            confirmButton = { TextButton(onClick = onBack) { Text("破棄して戻る") } },
-            dismissButton = { TextButton(onClick = { discard = false }) { Text("キャンセル") } },
-        )
     }
 }
 
 @Composable
-private fun ReceiptJobReview(
+internal fun ReceiptJobReview(
     job: ReceiptJob,
     accountId: String?,
     finance: ReceiptFinanceTarget?,

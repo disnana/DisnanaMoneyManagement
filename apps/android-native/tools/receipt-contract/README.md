@@ -53,3 +53,19 @@ java -cp "/tmp/mane-receipt-import-checks.jar:$json" \
 ```
 
 Android SDKのスタブはコンパイルに使います。Composeでの操作、実際のSQLite書き込み、Androidの `AtomicFile` と認証は実機確認が必要です。
+
+## 複数履歴と画面復帰
+
+`apps/android-native` から実行します。ファイルI/Oのテスト用 `Context` と `AtomicFile` を使い、旧形式の読み込み、複数件の並び、取得期限後も保存済みの結果が残ること、結果の個別削除、アカウント分離、画面復帰を確認します。
+
+```sh
+qa_dir=$(mktemp -d)
+trap 'rm -r -- "$qa_dir"' EXIT
+client=app/src/main/java/com/disnana/manechan/nativeapp/receipt
+json=/path/to/json-20250107.jar
+kotlinc -classpath "$json" \
+  "$client/ReceiptClient.kt" "$client/ReceiptModels.kt" "$client/ReceiptJson.kt" "$client/LocalReceiptResultStore.kt" \
+  "$client/LocalReceiptDestination.kt" tools/receipt-contract/history/*.kt -include-runtime -d "$qa_dir/history.jar"
+java -cp "$qa_dir/history.jar:$json" com.disnana.manechan.nativeapp.receipt.HistoryFixtureKt
+java -cp "$qa_dir/history.jar:$json" com.disnana.manechan.nativeapp.receipt.DestinationFixtureKt
+```
