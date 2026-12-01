@@ -159,17 +159,20 @@ export function createFinanceStoreHook(react: ReactHooks, storage: FinanceStorag
     }), id);
   }, []);
 
-  const addTransactionsBatch = useCallback((items: Omit<Transaction, 'id'>[]) => {
+  const addTransactionsWithIDs = useCallback(async (items: Omit<Transaction, 'id'>[]) => {
     const now = Date.now();
     const created: Transaction[] = items.map((tx, idx) => ({
       ...tx,
       id: `tx_${now}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
     }));
-    return setState((prev) => ({
+    const saved = await setState((prev) => ({
       ...prev,
       transactions: [...created, ...prev.transactions],
     }));
+    return saved ? created.map(({ id }) => id) : undefined;
   }, []);
+  const addTransactionsBatch = useCallback(async (items: Omit<Transaction, 'id'>[]) =>
+    (await addTransactionsWithIDs(items)) !== undefined, [addTransactionsWithIDs]);
 
   const updateTransaction = useCallback(
     (id: string, patch: Partial<Omit<Transaction, 'id'>>) => {
@@ -483,6 +486,7 @@ export function createFinanceStoreHook(react: ReactHooks, storage: FinanceStorag
     accountNameMap,
     addTransaction,
     addTransactionsBatch,
+    addTransactionsWithIDs,
     updateTransaction,
     deleteTransaction,
     deleteSettlementGroup,

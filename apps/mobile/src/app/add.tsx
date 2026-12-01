@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { Alert, Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Keyboard, Platform, Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { SymbolView, type SymbolViewProps } from 'expo-symbols';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -19,11 +19,14 @@ import { closeEditor, useFinanceSubmit } from '@/lib/useFinanceSubmit';
 import { usePalette, metrics } from '@/lib/theme';
 import { pickOne } from '@/lib/pick';
 import { receiptExpenseDate, receiptSupported } from '@/lib/receiptDraftFiles';
+import { getAndroidAccountSnapshot } from '@/lib/androidAccount';
 import type { ReceiptATMDirection } from '@/lib/androidReceiptClient';
 import { clearReceiptImport, getReceiptImport, receiptATMAccounts, RECEIPT_ATM_DIRECTION_LABELS } from '@/lib/receiptImport';
+import { listReceiptImageCopies } from '@/lib/receiptImageCopies';
+import { attachTransactionImage, hasTransactionAttachmentContent } from '@/lib/transactionAttachments';
 import { success, tick } from '@/lib/haptics';
 import { KEYBOARD_ACCESSORY_ID } from '@/ui/KeyboardDone';
-import { Group, IconBadge, Segmented } from '@/ui/kit';
+import { Group, IconBadge, Row, Screen, Segmented } from '@/ui/kit';
 import { DeleteDialog } from '@/ui/DeleteDialog';
 import { CardHeader, CardSurface } from '@/ui/CardSurface';
 import { FormScrollView } from '@/ui/FormScrollView';
@@ -66,7 +69,7 @@ export default function AddScreen() {
   const { id } = params;
   const submit = useFinanceSubmit();
   const lastContinuedAmount = useRef('');
-  const { state, visibleState, ledgers, activeLedger, addTransaction, addTransactionsBatch, updateTransaction,
+  const { state, visibleState, ledgers, activeLedger, addTransaction, addTransactionsBatch, addTransactionsWithIDs, updateTransaction,
     deleteTransaction, reorderAccounts, showSavedTransaction } = useFinance();
   const accountsById = useMemo(() => new Map(state.accounts.map((a) => [a.id, a])), [state.accounts]);
   const editing = useMemo(() => (id ? state.transactions.find((t) => t.id === id) : undefined), [id, state.transactions]);
@@ -81,6 +84,10 @@ export default function AddScreen() {
   const receiptImportId = receiptSupported && !id && !paymentMonth && typeof params.receiptImportId === 'string'
     ? params.receiptImportId : undefined;
   const [receiptDraft] = useState(() => receiptImportId ? getReceiptImport(receiptImportId) : undefined);
+  const [attachCopies, setAttachCopies] = useState(false);
+  const [attachmentRetry, setAttachmentRetry] = useState<readonly string[]>();
+  const [attaching, setAttaching] = useState(false);
+  const attachmentBusy = useRef(false);
   const atmDraft = receiptDraft?.mode === 'atm_transfer' ? receiptDraft : undefined;
   const receiptEntries = receiptDraft?.mode === 'items' ? receiptDraft.entries : undefined;
   const [receiptCategories, setReceiptCategories] = useState<Record<number, string>>({});
@@ -192,9 +199,36 @@ export default function AddScreen() {
     if (choice) setter(choice);
   };
 
+  const attachReceiptCopies = async (transactionIDs: readonly string[]) => {
+    const images = receiptDraft?.images;
+    if (!images || attachmentBusy.current) return false;
+    attachmentBusy.current = true;
+    setAttaching(true);
+    const ownsCopies = () => getAndroidAccountSnapshot().accountId === images.accountId;
+    try {
+      if (!ownsCopies()) return false;
+      const copies = listReceiptImageCopies(images.accountId, images.jobId, images.pageIDs);
+      if (!copies.length || copies.length !== new Set(images.pageIDs).size) return false;
+      for (const transactionId of transactionIDs) {
+        for (const { uri } of copies) {
+          if (!ownsCopies()) return false;
+          const linked = await attachTransactionImage(transactionId, uri, ownsCopies);
+          if (!linked && !(await hasTransactionAttachmentContent(transactionId, uri))) return false;
+        }
+      }
+      return true;
+    } catch {
+      return false;
+    } finally {
+      attachmentBusy.current = false;
+      setAttaching(false);
+    }
+  };
+
   const save = async (keepOpen: boolean) => {
     if (amount && lastContinuedAmount.current === amount) return;
-    if (receiptImportId && (!receiptDraft || getReceiptImport(receiptImportId) !== receiptDraft)) {
+    if (receiptImportId && (!receiptDraft || getReceiptImport(receiptImportId) !== receiptDraft ||
+      (receiptDraft.images && receiptDraft.images.accountId !== getAndroidAccountSnapshot().accountId))) {
       Alert.alert('レシートの結果を開き直してください');
       return;
     }
@@ -269,21 +303,32 @@ export default function AddScreen() {
           : undefined,
     };
     const continuing = keepOpen && !editing && !receiptDraft;
+    let needsAttachmentRetry = false;
     const saved = await submit(async () => {
-      const result = receiptEntries ? await addTransactionsBatch(receiptEntries.map((item, index) => {
+      const batch = receiptEntries?.map((item, index) => {
         const itemCategoryId = receiptCategories[index] ?? categoryId;
         return {
           ...payload, title: item.title, amount: item.amount, categoryId: itemCategoryId,
           accountingSubject: isBusiness
             ? subject || getCategoryById(itemCategoryId, customCategories).defaultAccountingSubject : undefined,
         };
-      })) : editing ? await updateTransaction(editing.id, payload) : await addTransaction(payload);
+      });
+      if (attachCopies && receiptDraft?.images) {
+        const created = await addTransactionsWithIDs(batch ?? [payload]);
+        if (!created) return false;
+        if (receiptImportId) clearReceiptImport(receiptImportId);
+        needsAttachmentRetry = !(await attachReceiptCopies(created));
+        if (needsAttachmentRetry) setAttachmentRetry(created);
+        return true;
+      }
+      const result = batch ? await addTransactionsBatch(batch) : editing ? await updateTransaction(editing.id, payload) : await addTransaction(payload);
       if (result && receiptImportId) clearReceiptImport(receiptImportId);
       return result;
     }, continuing ? 'stay' : 'leave');
     if (!saved) return;
     showSavedTransaction(date, type, ledger.id);
     success();
+    if (needsAttachmentRetry) return;
     if (continuing) {
       lastContinuedAmount.current = amount;
       setAmount((current) => current === amount ? '' : current);
@@ -372,6 +417,20 @@ export default function AddScreen() {
     </Pressable>
   );
 
+  if (attachmentRetry) return <>
+    <Stack.Screen options={{ title: '画像の添付' }} />
+    <Screen>
+      <Text accessibilityRole="alert" style={{ color: p.text }}>取引は登録済みです。画像をすべて添付できませんでした。</Text>
+      <Group>
+        <Row title="画像の添付を再試行" onPress={attaching ? undefined : async () => {
+          if (await attachReceiptCopies(attachmentRetry)) router.dismissTo('/transactions');
+          else Alert.alert('画像を添付できませんでした', '取引は登録済みです。端末の空き容量とログイン状態を確認してください。');
+        }} />
+        <Row title="取引履歴に戻る" onPress={attaching ? undefined : () => router.dismissTo('/transactions')} />
+      </Group>
+    </Screen>
+  </>;
+
   const headerActions = () => (
     <View style={{ flexDirection: 'row', gap: 6 }}>
       {editing ? (
@@ -437,6 +496,13 @@ export default function AddScreen() {
               { id: 'deposit', label: RECEIPT_ATM_DIRECTION_LABELS.deposit },
             ]} />
         </View></Group> : null}
+
+        {receiptDraft?.images ? <Group>
+          <View style={{ padding: 14, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Text style={{ color: p.text, flex: 1 }}>確認した画像を取引に添付する</Text>
+            <Switch accessibilityLabel="確認した画像を取引に添付する" value={attachCopies} onValueChange={setAttachCopies} />
+          </View>
+        </Group> : null}
         {!id && !paymentMonth && !receiptImportId && !receiptDraft ? <TransactionTemplates
           name={title.trim() || (type === 'transfer' ? '口座振替' : category.name)}
           fields={{

@@ -3,6 +3,7 @@ import type { ReceiptATMDirection, ReceiptDocument } from './androidReceiptClien
 
 export type ReceiptImportMode = 'merchant' | 'items';
 export type ReceiptItemEdit = { name: string; amount: string; included: boolean };
+export type ReceiptImportImages = { accountId: string; jobId: string; pageIDs: readonly string[] };
 type ReceiptExpenseItem = { title: string; amount: number };
 
 type ReceiptExpenseImport = {
@@ -23,7 +24,7 @@ export type ReceiptATMImport = {
   fee: number | null;
 };
 
-type ReceiptImport = ReceiptExpenseImport | ReceiptATMImport;
+type ReceiptImport = (ReceiptExpenseImport | ReceiptATMImport) & { images?: ReceiptImportImages };
 
 export const RECEIPT_ATM_DIRECTION_LABELS: Record<ReceiptATMDirection, string> = {
   withdrawal: '引き出し',

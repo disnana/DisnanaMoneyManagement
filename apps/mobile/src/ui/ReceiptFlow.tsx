@@ -1,9 +1,10 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Alert, Image, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Image, Linking, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Image as CopyImage } from 'expo-image';
 import * as DocumentPicker from 'expo-document-picker';
 import { router, usePathname, usePreventRemove } from 'expo-router';
-import { accountAvailable, refreshAndroidAccount, useAndroidAccount } from '@/lib/androidAccount';
+import { accountAvailable, getAndroidAccountSnapshot, refreshAndroidAccount, useAndroidAccount } from '@/lib/androidAccount';
 import {
   getReceiptConfig, getReceiptModes, isReceiptJobTerminal, quoteReceiptCredits, ReceiptAPIError, submitReceiptJob,
   type ReceiptConfig, type ReceiptDocument, type ReceiptJob, type ReceiptMode,
@@ -15,8 +16,9 @@ import {
 import { metrics, usePalette } from '@/lib/theme';
 import {
   canImportReceipt, initialReceiptItems, receiptATMImportDraft, receiptImportDraft,
-  RECEIPT_ATM_DIRECTION_LABELS, stageReceiptImport,
+  RECEIPT_ATM_DIRECTION_LABELS, stageReceiptImport, type ReceiptImportImages,
 } from '@/lib/receiptImport';
+import { listReceiptImageCopies, pruneReceiptImageCopies, removeReceiptImageCopies, saveReceiptImageCopies } from '@/lib/receiptImageCopies';
 import { ReceiptExpenseReview } from '@/ui/ReceiptExpenseReview';
 import { FormScrollView } from '@/ui/FormScrollView';
 import { ReceiptDiagnosticsPanel } from '@/ui/ReceiptDiagnosticsPanel';
@@ -131,6 +133,7 @@ function ReceiptWorkspace({ accountId, credits, children }: { accountId: string;
   const [configRefresh, setConfigRefresh] = useState(0);
   const [mode, setMode] = useState<ReceiptMode>('standard');
   const [groups, setGroups] = useState<ReceiptGroup[]>([]);
+  const [keepImages, setKeepImages] = useState(false);
   const [sourceTarget, setSourceTarget] = useState<ReceiptSourceTarget>();
   const [editorQueue, setEditorQueue] = useState<ReceiptEditorQueue>();
   const [preview, setPreview] = useState<ReceiptPage>();
@@ -158,6 +161,10 @@ function ReceiptWorkspace({ accountId, credits, children }: { accountId: string;
     const updateArchive = () => setSavedResults(listLocalReceiptResults(accountId));
     const unsubscribe = subscribeLocalReceiptResults(accountId, updateArchive);
     updateArchive();
+    const keptJobs = new Set(listLocalReceiptResults(accountId).map(({ id }) => id));
+    const pendingID = readPendingReceipt(accountId)?.id;
+    if (pendingID) keptJobs.add(pendingID);
+    if (getAndroidAccountSnapshot().accountId === accountId) pruneReceiptImageCopies(accountId, keptJobs);
     return unsubscribe;
   }, [accountId]);
 
@@ -373,6 +380,14 @@ function ReceiptWorkspace({ accountId, credits, children }: { accountId: string;
         setMessage(current ? 'すでに受付があります。受付状況を確認してください。' : 'アカウントを確認してから、もう一度お試しください。');
         return;
       }
+      if (keepImages) {
+        try {
+          await saveReceiptImageCopies(accountId, id, input, groups, () => open.current && readPendingReceipt(accountId)?.id === id);
+        } catch (error) {
+          if (readPendingReceipt(accountId)?.id === id) writePendingReceipt(accountId, undefined);
+          throw error;
+        }
+      }
       try {
         const accepted = await submitReceiptJob(id, input, undefined, accountId);
         if (open.current) {
@@ -383,6 +398,7 @@ function ReceiptWorkspace({ accountId, credits, children }: { accountId: string;
         if (open.current) finishSubmission();
       } catch (error) {
         if (error instanceof ReceiptAPIError && !error.mayHaveCommitted) {
+          if (keepImages) removeReceiptImageCopies(accountId, id);
           if (readPendingReceipt(accountId)?.id === pointer.id) writePendingReceipt(accountId, undefined);
           if ((error.status === 409 || error.code === 'receipt_intake_paused') && open.current) {
             setConfigRefresh((previous) => previous + 1);
@@ -409,6 +425,7 @@ function ReceiptWorkspace({ accountId, credits, children }: { accountId: string;
 
   function finishSubmission() {
     setGroups([]);
+    setKeepImages(false);
     setSelectedLocalId(undefined);
     setSelection(undefined);
     if (currentPath.current === '/receipt-review/confirm') router.replace('/receipt-review/results');
@@ -416,6 +433,7 @@ function ReceiptWorkspace({ accountId, credits, children }: { accountId: string;
 
   function newDraft() {
     if (!notFound && (!viewedJob || !isReceiptJobTerminal(viewedJob.state))) return;
+    if (jobId && !readLocalReceiptResult(accountId, jobId)) removeReceiptImageCopies(accountId, jobId);
     if (readPendingReceipt(accountId)?.id === jobId) writePendingReceipt(accountId, undefined);
     setPending(undefined);
     setJob(undefined);
@@ -428,11 +446,12 @@ function ReceiptWorkspace({ accountId, credits, children }: { accountId: string;
   }
 
   function removeLocalResult(id: string) {
-    Alert.alert('端末の解析結果を削除しますか？', '登録済みの支出は削除されません。', [
+    Alert.alert('端末の解析結果を削除しますか？', '解析結果と画像の控えを削除します。登録済みの取引と添付画像は残ります。', [
       { text: 'キャンセル', style: 'cancel' },
       { text: '削除', style: 'destructive', onPress: () => {
         try {
           deleteLocalReceiptResult(accountId, id);
+          removeReceiptImageCopies(accountId, id);
           setSelectedLocalId(undefined);
           if (id === jobId) {
             setPending(undefined);
@@ -575,6 +594,12 @@ function ReceiptWorkspace({ accountId, credits, children }: { accountId: string;
         {config.result_retention_seconds ? <Copy>
           受信期間は精算後{resultWindow(config.result_retention_seconds)}です。期間内に通信できる状態でアプリを開くと、結果を端末に保存します。
         </Copy> : null}
+        <View style={styles.modeTitle}>
+          <Copy>送信画像の控えを端末に残す</Copy>
+          <Switch accessibilityLabel="送信画像の控えを端末に残す" value={keepImages}
+            disabled={busy} onValueChange={setKeepImages} />
+        </View>
+        {keepImages ? <Copy>切り取り後の画像を読み取り履歴に保存し、あとで取引に添付できます。</Copy> : null}
         {credits !== null && estimate > credits ? <>
           <Notice text="送信に必要なCRが不足しています。" />
           <Action label="残高を更新" onPress={() => void refreshAndroidAccount()} disabled={busy} />
@@ -659,7 +684,8 @@ function ReceiptWorkspace({ accountId, credits, children }: { accountId: string;
         ? '振替を登録する前に、元の明細と見比べてください。'
         : '支出を登録する前に、元の書類と見比べてください。'}</Copy>
       <DocumentResult key={`${selection?.jobId}-${selection?.groupId}-${selection?.index}`}
-        document={selectedDocument} allowImport={viewedJob.settled} />
+        document={selectedDocument} allowImport={viewedJob.settled}
+        images={{ accountId, jobId: viewedJob.id, pageIDs: selectedDocument.source_image_ids }} />
     </> : <Surface><Copy>確認する書類を解析結果から選んでください。</Copy>
       <Action label="解析結果を見る" onPress={() => router.dismissTo('/receipt-review/results')} />
     </Surface>}
@@ -696,8 +722,9 @@ function ReceiptWorkspace({ accountId, credits, children }: { accountId: string;
   );
 }
 
-function DocumentResult({ document, allowImport }: { document: ReceiptDocument; allowImport: boolean }) {
+function DocumentResult({ document, allowImport, images }: { document: ReceiptDocument; allowImport: boolean; images: ReceiptImportImages }) {
   const p = usePalette();
+  const copies = listReceiptImageCopies(images.accountId, images.jobId, images.pageIDs);
   const isATM = document.document_type === 'atm_statement';
   const atmDraft = allowImport ? receiptATMImportDraft(document) : undefined;
   const transfer = document.atm_transfer;
@@ -725,10 +752,15 @@ function DocumentResult({ document, allowImport }: { document: ReceiptDocument; 
         <Copy key={index}>{payment.payment_label ?? payment.brand ?? payment.method ?? '支払い方法不明'}
           {payment.last_four ? `（下4桁 ${payment.last_four}）` : ''} · {resultAmount(document, payment.amount_minor)}</Copy>
       ))}
-      {editable ? <ReceiptExpenseReview document={document} /> : null}
+      {copies.length > 0 ? <View style={{ gap: 8 }}>
+        <Copy>送信画像の控え</Copy>
+        {copies.map(({ id, uri }) => <CopyImage key={id} source={{ uri }} contentFit="contain" cachePolicy="none"
+          accessibilityLabel="送信画像の控え" style={{ height: 180, backgroundColor: p.fill, borderRadius: metrics.cardRadius }} />)}
+      </View> : null}
+      {editable ? <ReceiptExpenseReview document={document} images={copies.length ? images : undefined} /> : null}
       {atmDraft ? <Action primary label={transfer ? '振替内容を確認' : '振替を入力'} onPress={() => {
         const id = newReceiptID();
-        stageReceiptImport(id, atmDraft);
+        stageReceiptImport(id, { ...atmDraft, images: copies.length ? images : undefined });
         router.push({ pathname: '/add', params: { receiptImportId: id } });
       }} /> : null}
     </View>
