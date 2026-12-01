@@ -11,6 +11,12 @@ export const transactionAttachmentMaxBytes = 8 * 1024 * 1024;
 export type TransactionAttachment = { name: string; uri: string };
 type StoredAttachment = TransactionAttachment & { content?: string };
 type PendingContent = { holders: number; ready: Promise<void> };
+type TransactionIDs = readonly { id: string }[];
+type AttachmentSearchIndex = {
+  attached: Set<string>;
+  unidentified: Set<string>;
+  last?: { transactions: TransactionIDs; matches: Set<string> };
+};
 
 const attachmentName = /^[a-z0-9]+-[a-z0-9]{10}\.(jpg|png)$/;
 const transactionDirectoryName = /^[a-f0-9]{64}$/;
@@ -18,7 +24,10 @@ const contentName = /^[a-f0-9]{64}\.(jpg|png)$/;
 const linkName = /^([a-z0-9]+-[a-z0-9]{10}\.(jpg|png))\.([a-f0-9]{64})\.ref$/;
 const pendingWrites = new Map<string, { cancelled: boolean }>();
 const pendingContents = new Map<string, PendingContent>();
-let committedTransactions: readonly { id: string }[] | undefined;
+// Directory owners are learned from successful writes and matching real attachment directories.
+const knownOwners = new Map<string, string>();
+let attachmentSearch: AttachmentSearchIndex | undefined;
+let committedTransactions: TransactionIDs | undefined;
 
 const root = () => new Directory(Paths.document, 'transaction-images');
 const contentsDirectory = () => new Directory(root(), 'content');
@@ -47,7 +56,7 @@ function contentFiles(name: string) {
   return { image: new File(directory, name), ready: new File(directory, readyName(name)) };
 }
 
-function savedImages(directory: Directory, readyContents?: ReadonlySet<string>): StoredAttachment[] {
+function savedImages(directory: Directory): StoredAttachment[] {
   const entries = files(directory);
   const names = new Set(entries.map((entry) => entry.name));
   return entries.flatMap((entry): StoredAttachment[] => {
@@ -57,7 +66,7 @@ function savedImages(directory: Directory, readyContents?: ReadonlySet<string>):
     const link = readLink(entry.name);
     if (!link) return [];
     const { image, ready } = contentFiles(link.content);
-    if (!(readyContents ? readyContents.has(link.content) : image.exists && ready.exists)) return [];
+    if (!image.exists || !ready.exists) return [];
     return [{ ...link, uri: image.uri }];
   });
 }
@@ -68,19 +77,59 @@ export function listTransactionAttachments(id: string): TransactionAttachment[] 
     .sort((left, right) => right.name.localeCompare(left.name));
 }
 
-export function listTransactionsWithAttachments(transactions: readonly { id: string }[]): Set<string> {
-  const matches = new Set<string>();
-  if (!transactionAttachmentsAvailable || !transactions.length) return matches;
+function buildAttachmentSearch(): AttachmentSearchIndex {
+  const index: AttachmentSearchIndex = { attached: new Set(), unidentified: new Set() };
   const directories = transactionDirectories();
-  if (!directories.length) return matches;
-  const candidates = new Map(transactions.map(({ id }) => [directoryName(id), id]));
+  if (!directories.length) return index;
   const names = new Set(files(contentsDirectory()).map((entry) => entry.name));
   const readyContents = new Set([...names].filter((name) => contentName.test(name) && names.has(readyName(name))));
   for (const directory of directories) {
-    const id = candidates.get(directory.name);
-    if (id !== undefined && savedImages(directory, readyContents).length) matches.add(id);
+    const children = new Set(files(directory).map((entry) => entry.name));
+    const hasImage = [...children].some((name) => {
+      if (attachmentName.test(name)) return children.has(readyName(name));
+      const link = readLink(name);
+      return link !== undefined && readyContents.has(link.content);
+    });
+    if (!hasImage) continue;
+    const owner = knownOwners.get(directory.name);
+    if (owner !== undefined) index.attached.add(owner);
+    else index.unidentified.add(directory.name);
   }
-  return matches;
+  return index;
+}
+
+export function listTransactionsWithAttachments(transactions: TransactionIDs): Set<string> {
+  if (!transactionAttachmentsAvailable || !transactions.length) return new Set();
+  const index = attachmentSearch ??= buildAttachmentSearch();
+  if (index.last?.transactions === transactions) return new Set(index.last.matches);
+  const matches = new Set<string>();
+  for (const { id } of transactions) {
+    if (index.attached.has(id)) {
+      matches.add(id);
+    } else if (index.unidentified.size) {
+      const key = directoryName(id);
+      if (index.unidentified.delete(key)) {
+        knownOwners.set(key, id);
+        index.attached.add(id);
+        matches.add(id);
+      }
+    }
+  }
+  index.last = { transactions, matches };
+  return new Set(matches);
+}
+
+function recordSearchPresence(key: string, id: string | undefined, present: boolean) {
+  if (present && id !== undefined) knownOwners.set(key, id);
+  else knownOwners.delete(key);
+  const index = attachmentSearch;
+  if (!index) return;
+  index.unidentified.delete(key);
+  if (id !== undefined) {
+    if (present) index.attached.add(id);
+    else index.attached.delete(id);
+  }
+  index.last = undefined;
 }
 
 async function readAttachmentImage(uri: string) {
@@ -205,6 +254,7 @@ export async function attachTransactionImage(id: string, uri: string, canAttach:
     // A complete shared image is linked by publishing an empty file with a validated name.
     new File(directory, `${name}.${digest}.ref`).create();
     linked = true;
+    recordSearchPresence(key, id, true);
     return { name, uri: contentFiles(content).image.uri };
   } finally {
     pendingWrites.delete(key);
@@ -230,6 +280,17 @@ export function removeTransactionAttachment(id: string, name: string) {
       }
     }
     if (directory.exists && !pendingWrites.has(directory.name) && directory.list().length === 0) directory.delete();
+    if (attachmentSearch || knownOwners.has(directory.name)) {
+      try {
+        recordSearchPresence(directory.name, id, savedImages(directory).length > 0);
+      } catch {
+        // The deletion succeeded. Rebuild the search on its next use instead of reporting a failed deletion.
+        attachmentSearch = undefined;
+      }
+    }
+  } catch (error) {
+    attachmentSearch = undefined;
+    throw error;
   } finally {
     pruneUnusedContent(removedContent);
   }
@@ -244,17 +305,44 @@ function deleteTransactionAttachments(directory: Directory, removedContent: Set<
       if (link) removedContent.add(link.content);
     }
     if (directory.exists) directory.delete();
+    recordSearchPresence(directory.name, knownOwners.get(directory.name), false);
   } catch {
+    attachmentSearch = undefined;
     // The transaction is already gone. Retry file cleanup on a later load.
   }
 }
 
-function pruneTransactionAttachments(transactions: readonly { id: string }[], removePartialCopies: boolean) {
+function matchLiveDirectories(directories: readonly Directory[], transactions: TransactionIDs) {
+  const unidentified = new Set(directories.map((directory) => directory.name));
+  const retained = new Set<string>();
+  const knownDirectoryFor = new Map([...knownOwners].map(([key, id]) => [id, key]));
+  if (knownDirectoryFor.size) {
+    for (const { id } of transactions) {
+      const key = knownDirectoryFor.get(id);
+      if (key !== undefined && unidentified.delete(key)) retained.add(key);
+      if (!unidentified.size) break;
+    }
+  }
+  if (unidentified.size) {
+    for (const { id } of transactions) {
+      if (knownDirectoryFor.has(id)) continue;
+      const key = directoryName(id);
+      if (unidentified.delete(key)) {
+        knownOwners.set(key, id);
+        retained.add(key);
+      }
+      if (!unidentified.size) break;
+    }
+  }
+  return retained;
+}
+
+function pruneTransactionAttachments(transactions: TransactionIDs, removePartialCopies: boolean) {
   const removedContent = new Set<string>();
   try {
     const directories = transactionDirectories();
     if (directories.length) {
-      const retained = new Set(transactions.map(({ id }) => directoryName(id)));
+      const retained = matchLiveDirectories(directories, transactions);
       for (const directory of directories) {
         if (!retained.has(directory.name)) {
           deleteTransactionAttachments(directory, removedContent);
@@ -283,13 +371,19 @@ function pruneTransactionAttachments(transactions: readonly { id: string }[], re
 }
 
 // Call only after the finance database has committed the new state.
-export function reconcileTransactionAttachments(transactions: readonly { id: string }[], { updatedId, startup = false }: {
+export function reconcileTransactionAttachments(transactions: TransactionIDs, { updatedId, startup = false }: {
   updatedId?: string;
   startup?: boolean;
 } = {}) {
   if (!transactionAttachmentsAvailable) return;
   const previous = committedTransactions;
   committedTransactions = transactions;
+  if (startup) {
+    attachmentSearch = undefined;
+    knownOwners.clear();
+  } else if (attachmentSearch) {
+    attachmentSearch.last = undefined;
+  }
   if (updatedId !== undefined) {
     if (!transactions.some((row) => row.id === updatedId)) {
       const removedContent = new Set<string>();
