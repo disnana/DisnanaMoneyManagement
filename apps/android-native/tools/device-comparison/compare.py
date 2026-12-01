@@ -252,6 +252,15 @@ def main():
         android.shell("am", "force-stop", package)
 
     rows = []
+
+    def record(row):
+        with args.output.joinpath("samples.csv").open("a", encoding="utf-8", newline="") as file:
+            writer = csv.DictWriter(file, fieldnames=row.keys())
+            if not rows:
+                writer.writeheader()
+            writer.writerow(row)
+        rows.append(row)
+
     for pair in range(1, args.pairs + 1):
         order = ("expo", "native") if pair % 2 else ("native", "expo")
         for slot, variant in enumerate(order, 1):
@@ -263,20 +272,16 @@ def main():
             try:
                 cold = capture(android, args.output, stem + "-cold", variant, pair, slot, "cold",
                                component, package, args.settle, content_component=content[variant])
-                rows.append(cold)
+                record(cold)
                 android.shell("input", "keyevent", "KEYCODE_HOME")
                 time.sleep(0.5)
                 prior = android.pids(package)
                 android.shell("dumpsys", "gfxinfo", package, "reset", optional=True)
-                rows.append(capture(android, args.output, stem + "-same-process", variant, pair, slot, "same_process",
+                record(capture(android, args.output, stem + "-same-process", variant, pair, slot, "same_process",
                                     component, package, args.settle, prior, tuple(cold["observed_pids"].split()),
                                     content_component=content[variant]))
             finally:
                 android.shell("am", "force-stop", package)
-    with args.output.joinpath("samples.csv").open("w", encoding="utf-8", newline="") as file:
-        writer = csv.DictWriter(file, fieldnames=rows[0].keys())
-        writer.writeheader()
-        writer.writerows(rows)
     for variant in apps:
         valid = [row for row in rows if row["variant"] == variant and row["status"] == "ok"]
         for phase, state in sorted({(row["phase"], row["reported_launch_state"]) for row in valid}):
