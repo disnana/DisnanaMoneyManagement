@@ -47,6 +47,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.math.BigDecimal
 import java.text.Normalizer
 import java.time.LocalDate
 import java.time.YearMonth
@@ -710,11 +711,14 @@ private fun PurchaseCashDetails(
         FinanceDomain.rows(state, "savingsGoals").filter { ledger == null || it.optString("ledgerId") == ledger }
     }
     val defaultContribution = goals.sumOf { it.optDouble("monthlyContribution", 0.0) }
+        .takeIf { it in 0.0..maxPlanYen.toDouble() } ?: 0.0
     var savingsSource by rememberSaveable(bankId) { mutableStateOf("") }
-    var contributionText by rememberSaveable(bankId) {
-        mutableStateOf(defaultContribution.takeIf { it > 0 }?.let { Math.round(it).toString() }.orEmpty())
-    }
-    val contribution = contributionText.toLongOrNull()?.takeIf { it in 0..maxPlanYen }?.toDouble() ?: 0.0
+    var contributionOverride by rememberSaveable { mutableStateOf<String?>(null) }
+    val contribution = contributionOverride?.let { text ->
+        text.toLongOrNull()?.takeIf { it in 0..maxPlanYen }?.toDouble() ?: 0.0
+    } ?: defaultContribution
+    val contributionText = contributionOverride
+        ?: defaultContribution.takeIf { it > 0 }?.let { BigDecimal.valueOf(it).stripTrailingZeros().toPlainString() }.orEmpty()
     val selectedGoal = goals.find { "goal:${it.optString("id")}" == savingsSource }
     val sourceBank = banks.find { "bank:${it.optString("id")}" == savingsSource && it.optString("id") != bankId }
     val cards = accounts.filter { it.optString("type") == "credit" }
@@ -751,7 +755,7 @@ private fun PurchaseCashDetails(
         Text("見込みのカード引落　${analyticsMoney(due.estimated)}")
         Text("買える金額の目安　${analyticsMoney(purchaseCap)}")
         PurchasePicker("貯金の出どころ", savingsOptions, savingsSource) { savingsSource = it }
-        PurchaseNumber("今月の積立予定（円）", contributionText) { contributionText = it }
+        PurchaseNumber("今月の積立予定（円）", contributionText) { contributionOverride = it }
         PurchaseMessage("自由に使える残高　${analyticsMoney(free)}", free < 0)
         if (selectedGoal != null || sourceBank != null) {
             val available = if (selectedGoal != null) goalReserve else sourceBalance
