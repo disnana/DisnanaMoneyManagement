@@ -1,8 +1,6 @@
 package com.disnana.manechan.nativeapp.receipt
 
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -35,6 +33,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.disnana.manechan.nativeapp.data.FinanceConflictException
 import com.disnana.manechan.nativeapp.data.ReceiptExpenseAlreadyPostedException
+import com.disnana.manechan.nativeapp.lock.rememberOpenManeDocument
 import java.io.IOException
 import java.text.NumberFormat
 import java.util.Locale
@@ -173,7 +172,7 @@ private fun ConnectedReceipt(
         }
     }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val picker = rememberOpenManeDocument { uri ->
         val current = config
         val group = targetGroup
         if (uri != null && current != null && group != null && workflow != null && !busy && pending == null) {

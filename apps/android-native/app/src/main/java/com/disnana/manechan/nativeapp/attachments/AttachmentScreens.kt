@@ -1,8 +1,6 @@
 package com.disnana.manechan.nativeapp.attachments
 
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -24,6 +22,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.disnana.manechan.nativeapp.lock.DocumentDestination
+import com.disnana.manechan.nativeapp.lock.DocumentOperation
+import com.disnana.manechan.nativeapp.lock.DocumentPurpose
+import com.disnana.manechan.nativeapp.lock.DocumentScope
+import com.disnana.manechan.nativeapp.lock.rememberCreateManeDocument
+import com.disnana.manechan.nativeapp.lock.rememberOpenManeDocument
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -35,6 +39,7 @@ internal fun TransactionAttachmentsScreen(
     title: String,
     onBack: () -> Unit,
     generation: String? = null,
+    documentVisit: String,
     withOwner: (() -> Unit) -> Unit = { it() },
 ) {
     val context = LocalContext.current
@@ -46,8 +51,8 @@ internal fun TransactionAttachmentsScreen(
     var requestRevision by remember(transactionId, generation) { mutableIntStateOf(0) }
     var expandedName by rememberSaveable(transactionId, generation) { mutableStateOf<String?>(null) }
     var confirmRemoval by rememberSaveable(transactionId, generation) { mutableStateOf<String?>(null) }
-    var exportName by rememberSaveable(transactionId, generation) { mutableStateOf<String?>(null) }
-    var documentOwner by rememberSaveable { mutableStateOf<String?>(null) }
+    var exportName by remember(transactionId, generation) { mutableStateOf<String?>(null) }
+    var documentOwner by remember { mutableStateOf<String?>(null) }
     val ownerToken = "${generation ?: "legacy"}:$transactionId"
 
     fun update(operation: () -> Unit = {}) {
@@ -76,10 +81,10 @@ internal fun TransactionAttachmentsScreen(
     LaunchedEffect(transactionId, generation) {
         if (requestRevision == 0) update()
     }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val matchesOwner = documentOwner == ownerToken
-        documentOwner = null
-        if (matchesOwner && uri != null) update { store.save(transactionId, uri) }
+    val picker = rememberOpenManeDocument(
+        DocumentDestination(documentVisit, DocumentPurpose.ADD_IMAGE, DocumentScope.Attachment(generation, transactionId)),
+    ) { uri ->
+        if (uri != null) update { store.save(transactionId, uri) }
     }
     val onExport = { uri: android.net.Uri? ->
         val name = exportName
@@ -88,8 +93,8 @@ internal fun TransactionAttachmentsScreen(
         documentOwner = null
         if (matchesOwner && name != null && uri != null) update { store.export(transactionId, name, uri) }
     }
-    val exportPng = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png"), onExport)
-    val exportJpeg = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/jpeg"), onExport)
+    val exportPng = rememberCreateManeDocument(DocumentOperation.SAVE_PNG, onExport)
+    val exportJpeg = rememberCreateManeDocument(DocumentOperation.SAVE_JPEG, onExport)
     BackHandler(enabled = busy) {}
 
     Column(Modifier.fillMaxSize()) {
@@ -136,10 +141,7 @@ internal fun TransactionAttachmentsScreen(
             }
             item {
                 Button(
-                    onClick = {
-                        documentOwner = ownerToken
-                        picker.launch(arrayOf("image/jpeg", "image/png"))
-                    },
+                    onClick = { picker.launch(arrayOf("image/jpeg", "image/png")) },
                     enabled = !busy && attachments.size < AttachmentLimit,
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null)

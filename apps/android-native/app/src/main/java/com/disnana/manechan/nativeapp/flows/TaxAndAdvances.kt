@@ -1,8 +1,6 @@
 package com.disnana.manechan.nativeapp.flows
 
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,6 +32,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.disnana.manechan.nativeapp.lock.DocumentOperation
+import com.disnana.manechan.nativeapp.lock.rememberCreateManeDocument
 import com.disnana.manechan.nativeapp.data.FinanceConflictException
 import com.disnana.manechan.nativeapp.data.FinanceDomain
 import com.disnana.manechan.nativeapp.data.FinanceRepository
@@ -126,7 +126,7 @@ internal fun TaxSettingsScreen(
     val summary = snapshot?.summary
     val business = activeLedger?.optString("kind") == "business"
     val showBusinessEstimate = activeLedger == null || business
-    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { destination ->
+    val export = rememberCreateManeDocument(DocumentOperation.SAVE_CSV) { destination ->
         val planned = pendingExport
         pendingExport = null
         if (destination != null && planned != null && !busy) {

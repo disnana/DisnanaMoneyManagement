@@ -1,4 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <application android:allowBackup="false" android:icon="@mipmap/mane_launcher_smile_mint" android:roundIcon="@mipmap/mane_launcher_smile_mint"
         android:label="マネーちゃん Native（実験版）" android:theme="@style/Theme.ManeChan">
         <activity android:name=".ManeContentActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />

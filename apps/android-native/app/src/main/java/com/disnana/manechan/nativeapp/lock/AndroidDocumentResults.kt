@@ -1,0 +1,174 @@
+package com.disnana.manechan.nativeapp.lock
+
+import android.net.Uri
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.fragment.app.FragmentActivity
+
+internal val LocalDocumentResults = compositionLocalOf<AndroidDocumentResults> {
+    error("Document operations require the Mane content Activity.")
+}
+
+internal class DocumentLaunch<Input>(val launch: (Input) -> Unit)
+
+internal class AndroidDocumentResults(
+    activity: FragmentActivity,
+    private val session: LockSession,
+) {
+    private var activityResumed = false
+    var resumeRevision by mutableLongStateOf(0L)
+        private set
+    private var wasAuthorized = false
+    private val gate = session.documents
+    private val registry = activity.activityResultRegistry
+
+    private val pick = registry.register(
+        DocumentOperation.OPEN.registryKey,
+        activity,
+        ActivityResultContracts.OpenDocument(),
+    ) { selected -> receive(DocumentOperation.OPEN, selected) }
+
+    private val create = DocumentOperation.entries.mapNotNull { operation ->
+        operation.mimeType?.let { mime ->
+            operation to registry.register(
+                operation.registryKey, activity, ActivityResultContracts.CreateDocument(mime),
+            ) { selected -> receive(operation, selected) }
+        }
+    }.toMap()
+
+    init {
+        gate.pause()
+    }
+
+    fun paused() {
+        activityResumed = false
+        gate.pause()
+    }
+
+    /** Call after the lock state has processed the trusted post-resume timestamp. */
+    fun resumed(lockedAtResume: Boolean) {
+        activityResumed = true
+        gate.resumed(authorized = foregroundAuthorized(), relocked = lockedAtResume)
+        resumeRevision++
+        reportReselection()
+    }
+
+    fun synchronizeAuthorization() {
+        val authorized = foregroundAuthorized()
+        gate.authorizationChanged(authorized)
+        if (authorized != wasAuthorized) {
+            wasAuthorized = authorized
+            resumeRevision++
+        }
+        reportReselection()
+    }
+
+    fun closeOwner(owner: Any) {
+        gate.ownerClosed(owner)
+        reportReselection()
+    }
+
+    fun currentVisit(visit: String, unavailablePurpose: DocumentPurpose?) {
+        gate.currentVisit(visit, unavailablePurpose)
+        reportReselection()
+    }
+
+    fun reconnect(destination: DocumentDestination, owner: Any, onResult: (Uri?) -> Unit) {
+        gate.reconnect(destination, owner, onResult)
+        reportReselection()
+    }
+
+    fun open(owner: Any, types: Array<String>, destination: DocumentDestination?, onResult: (Uri?) -> Unit) {
+        launch(DocumentOperation.OPEN, owner, onResult, destination) { pick.launch(types) }
+    }
+
+    fun create(operation: DocumentOperation, owner: Any, fileName: String, onResult: (Uri?) -> Unit) {
+        launch(operation, owner, onResult) { create.getValue(operation).launch(fileName) }
+    }
+
+    private fun foregroundAuthorized() = activityResumed &&
+        session.state.visibility == LockVisibility.FOREGROUND && !session.state.showCover
+
+    private fun receive(operation: DocumentOperation, selected: Uri?) {
+        // ActivityResultRegistry can call here before this Activity reaches onPostResume.
+        gate.authorizationChanged(foregroundAuthorized())
+        gate.receive(operation, selected)
+        reportReselection()
+    }
+
+    private fun launch(
+        operation: DocumentOperation,
+        owner: Any,
+        onResult: (Uri?) -> Unit,
+        destination: DocumentDestination? = null,
+        start: () -> Unit,
+    ) {
+        val id = gate.begin(operation, owner, destination, onResult)
+        if (id == null) {
+            if (foregroundAuthorized()) {
+                onResult(null)
+                session.showNotice("ファイル選択は実行中です", "現在のファイル操作が終わってから、もう一度お試しください。")
+            }
+            return
+        }
+        try {
+            start()
+        } catch (_: RuntimeException) {
+            gate.launchFailed(id)
+            session.showNotice("ファイル選択を開けませんでした", "端末のファイルアプリを確認してください。")
+        }
+    }
+
+    private fun reportReselection() {
+        if (foregroundAuthorized() && session.notice == null && gate.takeReselection()) {
+            session.showNotice("ファイルを選び直してください", "画面の保護や再起動の後は、もう一度ファイルを選ぶか、書き出しを開始してください。")
+        }
+    }
+}
+
+@Composable
+internal fun rememberOpenManeDocument(
+    destination: DocumentDestination? = null,
+    onResult: (Uri?) -> Unit,
+): DocumentLaunch<Array<String>> {
+    val broker = LocalDocumentResults.current
+    val owner = rememberDocumentOwner(broker)
+    val handler = rememberUpdatedState(onResult)
+    if (destination != null) {
+        LaunchedEffect(broker, owner, destination, broker.resumeRevision) {
+            broker.reconnect(destination, owner) { handler.value(it) }
+        }
+    }
+    val currentDestination = rememberUpdatedState(destination)
+    return remember(broker, owner) {
+        DocumentLaunch { types -> broker.open(owner, types, currentDestination.value) { handler.value(it) } }
+    }
+}
+
+@Composable
+internal fun rememberCreateManeDocument(
+    operation: DocumentOperation,
+    onResult: (Uri?) -> Unit,
+): DocumentLaunch<String> {
+    val broker = LocalDocumentResults.current
+    val owner = rememberDocumentOwner(broker)
+    val handler = rememberUpdatedState(onResult)
+    return remember(broker, owner, operation) {
+        DocumentLaunch { name -> broker.create(operation, owner, name) { handler.value(it) } }
+    }
+}
+
+@Composable
+private fun rememberDocumentOwner(broker: AndroidDocumentResults): Any {
+    val owner = remember(broker) { Any() }
+    DisposableEffect(broker, owner) { onDispose { broker.closeOwner(owner) } }
+    return owner
+}

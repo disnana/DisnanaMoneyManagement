@@ -51,6 +51,8 @@ if (!prebuiltRustJni.isPresent && !kotlinOnly.get()) {
 
 dependencies {
     implementation("androidx.activity:activity-compose:1.12.4")
+    implementation("androidx.biometric:biometric:1.1.0")
+    implementation("androidx.fragment:fragment:1.8.9")
     implementation("androidx.compose.material3:material3:1.4.0")
     implementation("androidx.compose.material:material-icons-core:1.7.8")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")

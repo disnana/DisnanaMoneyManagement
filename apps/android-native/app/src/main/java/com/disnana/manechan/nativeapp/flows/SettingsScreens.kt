@@ -78,6 +78,7 @@ fun SettingsScreen(
     haptics: Boolean = true,
     onHapticsChange: ((Boolean) -> Unit)? = null,
     lockEnabled: Boolean = false,
+    lockBusy: Boolean = false,
     onLockChange: ((Boolean) -> Unit)? = null,
     accountStatus: String? = null,
     buildCommit: String? = null,
@@ -113,7 +114,10 @@ fun SettingsScreen(
                     SettingsToggle("モーションを抑える", "タップや画面切り替えの動きを減らす", reduceMotion, onReduceMotionChange)
                 }
                 if (onHapticsChange != null) SettingsToggle("操作時の振動", null, haptics, onHapticsChange)
-                if (onLockChange != null) SettingsToggle("アプリのロック", "起動時に指紋・パスコードで開く", lockEnabled, onLockChange)
+                if (onLockChange != null) {
+                    SettingsToggle("アプリのロック", "起動時やしばらく離れたあとに端末認証で開く",
+                        lockEnabled, onLockChange, interactive = !lockBusy)
+                }
                 SettingsRow("使い方", "目的から機能の場所を探す") { showGuide = true }
             }
         }
@@ -585,7 +589,9 @@ private fun SettingsRow(
 }
 
 @Composable
-private fun SettingsToggle(title: String, description: String?, enabled: Boolean, onChange: (Boolean) -> Unit) {
+private fun SettingsToggle(
+    title: String, description: String?, enabled: Boolean, onChange: (Boolean) -> Unit, interactive: Boolean = true,
+) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 14.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
@@ -595,7 +601,8 @@ private fun SettingsToggle(title: String, description: String?, enabled: Boolean
             if (description != null) Text(description, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Switch(checked = enabled, onCheckedChange = onChange, modifier = Modifier.semantics { contentDescription = title })
+        Switch(checked = enabled, enabled = interactive, onCheckedChange = onChange,
+            modifier = Modifier.semantics { contentDescription = title })
     }
 }
 

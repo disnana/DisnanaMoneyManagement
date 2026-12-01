@@ -1,11 +1,12 @@
 package com.disnana.manechan.nativeapp
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
+import com.disnana.manechan.nativeapp.lock.DocumentOperation
+import com.disnana.manechan.nativeapp.lock.rememberCreateManeDocument
+import com.disnana.manechan.nativeapp.lock.rememberOpenManeDocument
 import com.disnana.manechan.nativeapp.attachments.AttachmentBackupPart
 import com.disnana.manechan.nativeapp.attachments.AttachmentException
 import com.disnana.manechan.nativeapp.attachments.StagedAttachmentBackup
@@ -66,7 +67,7 @@ internal fun AttachmentArchiveControls(
         }
     }
 
-    val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { destination ->
+    val create = rememberCreateManeDocument(DocumentOperation.SAVE_ARCHIVE) { destination ->
         val part = selectedPart
         selectedPart = null
         if (destination != null && part != null) {
@@ -91,7 +92,7 @@ internal fun AttachmentArchiveControls(
         create.launch("dmm-images-$stamp$suffix.dmmimages")
     }
 
-    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { source ->
+    val open = rememberOpenManeDocument { source ->
         val originalOwner = pendingImportOwner
         pendingImportOwner = null
         if (source != null && originalOwner == ownerToken) {

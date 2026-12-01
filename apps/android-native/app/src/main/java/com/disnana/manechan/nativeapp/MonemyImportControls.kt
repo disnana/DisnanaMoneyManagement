@@ -1,7 +1,5 @@
 package com.disnana.manechan.nativeapp
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -37,6 +35,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.disnana.manechan.nativeapp.lock.DocumentDestination
+import com.disnana.manechan.nativeapp.lock.rememberOpenManeDocument
 import com.disnana.manechan.nativeapp.data.FinanceConflictException
 import com.disnana.manechan.nativeapp.data.FinanceRepository
 import com.disnana.manechan.nativeapp.data.MonemyImport
@@ -66,6 +66,7 @@ internal fun MonemyImportControls(
     busy: Boolean,
     onBusy: (Boolean) -> Unit,
     onChange: (JSONObject) -> Unit,
+    documentDestination: DocumentDestination,
 ) {
     val resolver = LocalContext.current.contentResolver
     val scope = rememberCoroutineScope()
@@ -137,7 +138,7 @@ internal fun MonemyImportControls(
         }
     }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val picker = rememberOpenManeDocument(documentDestination) { uri ->
         if (step == ImportStep.Picker) {
             step = null
             if (uri != null) {

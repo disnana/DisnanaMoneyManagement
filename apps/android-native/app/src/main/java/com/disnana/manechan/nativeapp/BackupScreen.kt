@@ -5,8 +5,6 @@ import android.os.Debug
 import android.os.SystemClock
 import android.util.Log
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -20,6 +18,12 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.disnana.manechan.nativeapp.lock.DocumentDestination
+import com.disnana.manechan.nativeapp.lock.DocumentOperation
+import com.disnana.manechan.nativeapp.lock.DocumentPurpose
+import com.disnana.manechan.nativeapp.lock.DocumentScope
+import com.disnana.manechan.nativeapp.lock.rememberCreateManeDocument
+import com.disnana.manechan.nativeapp.lock.rememberOpenManeDocument
 import com.disnana.manechan.nativeapp.data.FinanceDomain
 import com.disnana.manechan.nativeapp.data.FinanceRepository
 import com.disnana.manechan.nativeapp.data.financeSample
@@ -41,6 +45,7 @@ internal fun BackupScreen(
     repository: FinanceRepository, state: JSONObject?, onReplaced: (JSONObject, Boolean) -> Unit,
     onImported: (JSONObject) -> Unit, onBack: () -> Unit,
     archiveAvailable: Boolean = false, attachmentGeneration: String? = null,
+    documentVisit: String, documentScope: DocumentScope,
 ) {
     val context = LocalContext.current.applicationContext
     val resolver = context.contentResolver
@@ -63,7 +68,9 @@ internal fun BackupScreen(
         }
     }
     BackHandler(enabled = busy) {}
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { selected ->
+    val pick = rememberOpenManeDocument(
+        DocumentDestination(documentVisit, DocumentPurpose.JSON_READ, documentScope),
+    ) { selected ->
         if (selected != null && !busy) {
             busy = true
             error = ""
@@ -81,7 +88,7 @@ internal fun BackupScreen(
             }
         }
     }
-    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { selected ->
+    val save = rememberCreateManeDocument(DocumentOperation.SAVE_JSON) { selected ->
         if (selected != null && !busy) {
             busy = true
             error = ""
@@ -105,7 +112,10 @@ internal fun BackupScreen(
             windowInsets = WindowInsets(0),
         )
         Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (state != null) MonemyImportControls(repository, busy, { busy = it }, onImported)
+            if (state != null) MonemyImportControls(
+                repository, busy, { busy = it }, onImported,
+                DocumentDestination(documentVisit, DocumentPurpose.MONEMY_READ, documentScope),
+            )
             Card {
                 if (state != null) ListItem(
                     headlineContent = { TextButton(onClick = { save.launch("dmm-backup-${System.currentTimeMillis()}.json") },
