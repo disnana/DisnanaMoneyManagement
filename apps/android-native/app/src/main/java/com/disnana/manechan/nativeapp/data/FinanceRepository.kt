@@ -237,6 +237,37 @@ class FinanceRepository(context: Context) : Closeable {
         state
     }
 
+    @Synchronized
+    fun updateLedger(ledgerId: String, changes: JSONObject, expectedState: JSONObject): JSONObject = transaction { db ->
+        val previous = loadOrCreate(db)
+        requireCurrentLedgers(previous.state, expectedState)
+        if (FinanceDomain.ledgers(previous.state).none { it.getString("id") == ledgerId }) throw FinanceConflictException()
+        val updated = FinanceDomain.updateLedger(previous.state, ledgerId, changes)
+        val checked = FinanceDomain.normalizeState(updated)
+        // A rename or appearance update preserves ID and kind, so ownership indexes stay valid.
+        writeMetadata(db, checked)
+        checked
+    }
+
+    /** Merge account and transaction ownership and scoped plans in one SQLite transaction. */
+    @Synchronized
+    fun deleteLedger(ledgerId: String, destinationId: String, expectedState: JSONObject): JSONObject = transaction { db ->
+        val previous = loadOrCreate(db)
+        requireCurrentLedgers(previous.state, expectedState)
+        val moved = FinanceDomain.removeLedger(previous.state, ledgerId, destinationId)
+        if (moved === previous.state) return@transaction previous.state
+        val checked = FinanceDomain.normalizeState(moved)
+        // This does not replace any primary keys or rotate the attachment generation.
+        writeMetadataAndReindex(db, previous, checked)
+        checked
+    }
+
+    private fun requireCurrentLedgers(current: JSONObject, expected: JSONObject) {
+        if (!sameJson(JSONArray(FinanceDomain.ledgers(current)), JSONArray(FinanceDomain.ledgers(expected)))) {
+            throw FinanceConflictException()
+        }
+    }
+
     /** Apply a category override and its visibility together, without rebuilding unrelated indexes. */
     @Synchronized
     fun saveCategory(category: JSONObject, hidden: Boolean, expectedState: JSONObject): JSONObject = transaction { db ->

@@ -248,7 +248,11 @@ private fun NativeRoot(
                         haptics = haptics, onHapticsChange = onHapticsChange,
                         reduceMotion = reduceMotion, onReduceMotionChange = onReduceMotionChange)
                     page == Page.Categories -> CategorySettingsScreen(state, repository, ::update, ::back)
-                    page == Page.Ledgers -> LedgerSettingsScreen(state, repository, ::update, ::back)
+                    page == Page.Ledgers -> LedgerSettingsScreen(state, repository, ::update, ::back,
+                        onDeleted = { id, destination, next ->
+                            if (activeLedgerId == id) activeLedgerId = destination
+                            update(next)
+                        })
                     page == Page.Tax -> TaxSettingsScreen(state, repository, activeLedgerId, ::selectLedger, ::update, ::back)
                     page == Page.Advances -> AdvancesSettingsScreen(state, repository, ::update, ::back)
                     page == Page.Planning -> PlanningScreen(state, repository, monthKey, { monthKey = it },

@@ -59,6 +59,69 @@ object FinanceDomain {
         return source ?: ledgers.firstOrNull { it.getString("kind") == "personal" } ?: ledgers.first()
     }
 
+    internal fun updateLedger(state: JSONObject, ledgerId: String, changes: JSONObject): JSONObject {
+        val updated = ledgers(state).map { ledger ->
+            if (ledger.getString("id") != ledgerId) ledger else copyObject(ledger).apply {
+                for (key in listOf("name", "icon", "color")) {
+                    if (!changes.has(key)) continue
+                    if (key != "name" && changes.isNull(key)) remove(key)
+                    else put(key, changes.get(key))
+                }
+            }
+        }
+        return copyObject(state).put("ledgers", JSONArray(updated))
+    }
+
+    /** Resolve owners against the original groups before removing a fallback group. */
+    internal fun removeLedger(state: JSONObject, ledgerId: String, destinationId: String): JSONObject {
+        val originalLedgers = ledgers(state)
+        val remaining = originalLedgers.filter { it.getString("id") != ledgerId }
+        if (remaining.size == originalLedgers.size || remaining.none { it.getString("id") == destinationId }) return state
+
+        val accountRows = rows(state, "accounts")
+        val accounts = accountRows.associateBy { it.getString("id") }
+        fun destination(ledger: JSONObject): String = ledger.getString("id").let { if (it == ledgerId) destinationId else it }
+        fun moveScoped(key: String) = JSONArray(rows(state, key).map { row ->
+            if (string(row, "ledgerId") == ledgerId) copyObject(row).put("ledgerId", destinationId) else row
+        })
+
+        val previousBudgets = rows(state, "budgets")
+        val budgets = previousBudgets.filter { string(it, "ledgerId") != ledgerId }.toMutableList()
+        // If older data contains duplicate destination budgets, Expo matches the last by category.
+        val destinationIndices = mutableMapOf<String, Int>()
+        budgets.forEachIndexed { index, row ->
+            if (string(row, "ledgerId") == destinationId) destinationIndices[row.getString("categoryId")] = index
+        }
+        for (budget in previousBudgets) {
+            if (string(budget, "ledgerId") != ledgerId) continue
+            val categoryId = budget.getString("categoryId")
+            val index = destinationIndices[categoryId]
+            val previousAmount = if (index == null) 0.0 else budgets[index].getDouble("monthlyLimit")
+            val moved = copyObject(budget).put("ledgerId", destinationId)
+                .put("monthlyLimit", budget.getDouble("monthlyLimit") + previousAmount)
+            if (index == null) {
+                destinationIndices[categoryId] = budgets.size
+                budgets.add(moved)
+            } else budgets[index] = moved
+        }
+        return copyObject(state).apply {
+            put("ledgers", JSONArray(remaining))
+            put("budgets", JSONArray(budgets))
+            put("savingsGoals", moveScoped("savingsGoals"))
+            if (state.optJSONArray("purchaseCandidates") != null) put("purchaseCandidates", moveScoped("purchaseCandidates"))
+            put("accounts", JSONArray(accountRows.map { account ->
+                copyObject(account).put("ledgerId", destination(accountLedger(account, originalLedgers)))
+            }))
+            put("transactions", JSONArray(rows(state, "transactions").map { transaction ->
+                copyObject(transaction).put("ledgerId", destination(transactionLedger(transaction, accounts, originalLedgers)))
+            }))
+        }
+    }
+
+    private fun copyObject(source: JSONObject) = JSONObject().apply {
+        for (key in source.keys()) put(key, source.get(key))
+    }
+
     fun balances(state: JSONObject): Map<String, Double> {
         val accounts = rows(state, "accounts").associateBy { it.getString("id") }
         val balances = accounts.mapValuesTo(linkedMapOf()) { (_, account) -> account.getDouble("initialBalance") }

@@ -29,6 +29,22 @@ def measured(pattern, source):
     return int(match[1]) if match else None
 
 
+def idle_cpu_percent(top, pids):
+    """Use only the second top frame, which covers the explicit one-second interval."""
+    headers = tuple(re.finditer(r"^\s*PID\s+%CPU\s+.*$", top, re.MULTILINE))
+    if len(headers) < 2:
+        return None
+    readings = {}
+    for line in top[headers[-1].end():].splitlines():
+        fields = line.split(maxsplit=2)
+        if len(fields) >= 2 and fields[0] in pids:
+            try:
+                readings[fields[0]] = float(fields[1].removesuffix("%"))
+            except ValueError:
+                return None
+    return sum(readings.values()) if readings.keys() == set(pids) else None
+
+
 class Android:
     def __init__(self, adb, serial):
         self.base = [adb, "-s", serial]
@@ -70,8 +86,11 @@ def capture(android, output, stem, variant, pair, slot, phase, component, packag
     active = android.pids(package)
     meminfo = android.shell("dumpsys", "meminfo", "-s", package, optional=True)
     render = android.shell("dumpsys", "gfxinfo", package, "framestats", optional=True)
+    cpu = android.shell("top", "-b", "-n", "2", "-d", "1", "-p", ",".join(active),
+                        "-o", "PID,%CPU,ARGS", optional=True) if active else ""
     output.joinpath(stem + "-meminfo.txt").write_text(meminfo, encoding="utf-8")
     output.joinpath(stem + "-framestats.txt").write_text(render, encoding="utf-8")
+    output.joinpath(stem + "-idle-cpu.txt").write_text(cpu, encoding="utf-8")
     reported = re.search(r"^LaunchState:\s*(\S+)", startup, re.MULTILINE)
     status = "ok"
     if not active or not re.search(r"^Status:\s*ok\s*$", startup, re.MULTILINE):
@@ -90,6 +109,7 @@ def capture(android, output, stem, variant, pair, slot, phase, component, packag
         "variant": variant, "pair": pair, "slot": slot, "phase": phase, "status": status,
         "reported_launch_state": reported[1] if reported else "", "start_pids": " ".join(prior),
         "observed_pids": " ".join(active), "capture": stem,
+        "idle_cpu_percent": idle_cpu_percent(cpu, active),
         **{key: measured(pattern, sources[key]) for key, pattern in COUNTERS.items()},
     }
 

@@ -309,12 +309,15 @@ fun LedgerSettingsScreen(
     repository: FinanceRepository,
     onChanged: (JSONObject) -> Unit,
     onBack: () -> Unit,
+    onDeleted: (String, String, JSONObject) -> Unit,
 ) {
     var editId by rememberSaveable { mutableStateOf<String?>(null) }
     var name by rememberSaveable { mutableStateOf("") }
     var kind by rememberSaveable { mutableStateOf("personal") }
     var color by rememberSaveable { mutableStateOf("") }
     var failed by rememberSaveable { mutableStateOf(false) }
+    var choosingDestination by rememberSaveable { mutableStateOf(false) }
+    var destinationId by rememberSaveable { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val ledgers = FinanceDomain.ledgers(state)
@@ -324,6 +327,8 @@ fun LedgerSettingsScreen(
         name = row?.optString("name").orEmpty()
         kind = row?.optString("kind") ?: "personal"
         color = row?.optString("color")?.takeIf(settingsColorPattern::matches).orEmpty()
+        choosingDestination = false
+        destinationId = null
         failed = false
     }
 
@@ -337,7 +342,7 @@ fun LedgerSettingsScreen(
     }
 
     val editing = editId
-    if (editing != null) {
+    if (editing != null && !choosingDestination && destinationId == null) {
         val existing = ledgers.find { it.optString("id") == editing }
         val valid = name.trim().let { trimmed ->
             trimmed.isNotEmpty() && trimmed != "すべて" &&
@@ -357,6 +362,11 @@ fun LedgerSettingsScreen(
                         }
                     }
                     SettingsColors(color) { color = it }
+                    if (existing != null && ledgers.size > 1) {
+                        TextButton(enabled = !saving, onClick = { choosingDestination = true }) {
+                            Text("グループを削除", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
                     if (failed) Text("変更を保存できませんでした", color = MaterialTheme.colorScheme.error)
                 }
             },
@@ -365,15 +375,15 @@ fun LedgerSettingsScreen(
                     val id = editing.ifEmpty { "ledger_${UUID.randomUUID()}" }
                     val replacement = JSONObject(existing?.toString() ?: "{}").put("id", id).put("kind", kind).put("name", name.trim())
                     if (color.isNotEmpty()) replacement.put("color", color)
-                    val updated = if (existing == null) ledgers + replacement else ledgers.map {
-                        if (it.optString("id") == id) replacement else it
-                    }
                     saving = true
                     failed = false
                     scope.launch {
                         try {
                             val result = withContext(Dispatchers.IO) {
-                                repository.saveMetadata(JSONObject().put("ledgers", JSONArray(updated)), expectedState = state)
+                                if (existing == null) repository.saveMetadata(
+                                    JSONObject().put("ledgers", JSONArray(ledgers + replacement)), expectedState = state,
+                                )
+                                else repository.updateLedger(id, replacement, state)
                             }
                             onChanged(result)
                             editId = null
@@ -387,6 +397,50 @@ fun LedgerSettingsScreen(
                 }) { Text("保存") }
             },
             dismissButton = { TextButton(enabled = !saving, onClick = { editId = null }) { Text("キャンセル") } },
+        )
+    }
+    val source = ledgers.firstOrNull { it.optString("id") == editing }
+    val destination = ledgers.firstOrNull { it.optString("id") == destinationId }
+    if (source != null && choosingDestination) {
+        FinanceChoices(
+            "口座と記録の移動先",
+            ledgers.filter { it !== source }.map { it.getString("id") to it.getString("name") },
+            "",
+            onClose = { choosingDestination = false },
+            onSelect = {
+                choosingDestination = false
+                destinationId = it
+            },
+        )
+    }
+    if (source != null && destination != null) {
+        FinanceConfirm(
+            "家計グループを削除しますか？",
+            "「${source.getString("name")}」の口座と記録は「${destination.getString("name")}」に移動します。",
+            onCancel = { if (!saving) destinationId = null },
+            onConfirm = {
+                if (!saving) {
+                    val sourceId = source.getString("id")
+                    val targetId = destination.getString("id")
+                    saving = true
+                    failed = false
+                    scope.launch {
+                        try {
+                            val result = withContext(Dispatchers.IO) {
+                                repository.deleteLedger(sourceId, targetId, state)
+                            }
+                            onDeleted(sourceId, targetId, result)
+                            editId = null
+                        } catch (error: Exception) {
+                            if (error is kotlinx.coroutines.CancellationException) throw error
+                            failed = true
+                        } finally {
+                            destinationId = null
+                            saving = false
+                        }
+                    }
+                }
+            },
         )
     }
 }
