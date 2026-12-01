@@ -98,16 +98,16 @@ private data class IconChoice(
 }
 
 private val choices = listOf(
-    IconChoice("smile_mint", "にっこり・ミント固定", R.drawable.mane_launcher_smile_mint_preview),
-    IconChoice("smile_teal", "にっこり・深い青緑固定", R.drawable.mane_launcher_smile_teal_preview),
-    IconChoice("smile_auto", "にっこり・自動", R.drawable.mane_launcher_smile_mint_preview, R.drawable.mane_launcher_smile_teal_preview),
-    IconChoice("smirk_mint", "得意げ・ミント固定", R.drawable.mane_launcher_smirk_mint_preview),
-    IconChoice("smirk_teal", "得意げ・深い青緑固定", R.drawable.mane_launcher_smirk_teal_preview),
-    IconChoice("smirk_auto", "得意げ・自動", R.drawable.mane_launcher_smirk_mint_preview, R.drawable.mane_launcher_smirk_teal_preview),
-    IconChoice("ledger_mint", "家計簿・ミント固定", R.drawable.mane_launcher_ledger_mint_preview),
-    IconChoice("ledger_teal", "家計簿・深い青緑固定", R.drawable.mane_launcher_ledger_teal_preview),
-    IconChoice("ledger_auto", "家計簿・自動", R.drawable.mane_launcher_ledger_mint_preview, R.drawable.mane_launcher_ledger_teal_preview),
-    IconChoice("classic", "クラシック", R.drawable.mane_icon),
+    IconChoice("smile_mint", "にっこり・ミント固定", R.mipmap.mane_launcher_smile_mint_preview),
+    IconChoice("smile_teal", "にっこり・深い青緑固定", R.mipmap.mane_launcher_smile_teal_preview),
+    IconChoice("smile_auto", "にっこり・自動", R.mipmap.mane_launcher_smile_mint_preview, R.mipmap.mane_launcher_smile_teal_preview),
+    IconChoice("smirk_mint", "得意げ・ミント固定", R.mipmap.mane_launcher_smirk_mint_preview),
+    IconChoice("smirk_teal", "得意げ・深い青緑固定", R.mipmap.mane_launcher_smirk_teal_preview),
+    IconChoice("smirk_auto", "得意げ・自動", R.mipmap.mane_launcher_smirk_mint_preview, R.mipmap.mane_launcher_smirk_teal_preview),
+    IconChoice("ledger_mint", "家計簿・ミント固定", R.mipmap.mane_launcher_ledger_mint_preview),
+    IconChoice("ledger_teal", "家計簿・深い青緑固定", R.mipmap.mane_launcher_ledger_teal_preview),
+    IconChoice("ledger_auto", "家計簿・自動", R.mipmap.mane_launcher_ledger_mint_preview, R.mipmap.mane_launcher_ledger_teal_preview),
+    IconChoice("classic", "クラシック", R.mipmap.mane_icon),
 )
 
 internal data class LauncherSelection(val selected: String?, val available: Set<String>, val fixedTone: String)

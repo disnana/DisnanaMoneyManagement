@@ -3,11 +3,11 @@
     <item type="mipmap" name="mane_launcher_smile_auto">@mipmap/mane_launcher_smile_mint</item>
     <item type="mipmap" name="mane_launcher_smirk_auto">@mipmap/mane_launcher_smirk_mint</item>
     <item type="mipmap" name="mane_launcher_ledger_auto">@mipmap/mane_launcher_ledger_mint</item>
-    <item type="mipmap" name="mane_launcher_smile_mint">@drawable/mane_launcher_smile_mint_preview</item>
-    <item type="mipmap" name="mane_launcher_smile_teal">@drawable/mane_launcher_smile_teal_preview</item>
-    <item type="mipmap" name="mane_launcher_smirk_mint">@drawable/mane_launcher_smirk_mint_preview</item>
-    <item type="mipmap" name="mane_launcher_smirk_teal">@drawable/mane_launcher_smirk_teal_preview</item>
-    <item type="mipmap" name="mane_launcher_ledger_mint">@drawable/mane_launcher_ledger_mint_preview</item>
-    <item type="mipmap" name="mane_launcher_ledger_teal">@drawable/mane_launcher_ledger_teal_preview</item>
-    <item type="mipmap" name="mane_launcher_classic">@drawable/mane_icon</item>
+    <item type="mipmap" name="mane_launcher_smile_mint">@mipmap/mane_launcher_smile_mint_preview</item>
+    <item type="mipmap" name="mane_launcher_smile_teal">@mipmap/mane_launcher_smile_teal_preview</item>
+    <item type="mipmap" name="mane_launcher_smirk_mint">@mipmap/mane_launcher_smirk_mint_preview</item>
+    <item type="mipmap" name="mane_launcher_smirk_teal">@mipmap/mane_launcher_smirk_teal_preview</item>
+    <item type="mipmap" name="mane_launcher_ledger_mint">@mipmap/mane_launcher_ledger_mint_preview</item>
+    <item type="mipmap" name="mane_launcher_ledger_teal">@mipmap/mane_launcher_ledger_teal_preview</item>
+    <item type="mipmap" name="mane_launcher_classic">@mipmap/mane_icon</item>
 </resources>
