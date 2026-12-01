@@ -1,5 +1,8 @@
 package com.disnana.manechan.nativeapp
 
+import android.content.pm.ApplicationInfo
+import android.os.SystemClock
+import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -12,10 +15,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.disnana.manechan.nativeapp.data.FinanceDomain
 import com.disnana.manechan.nativeapp.data.FinanceRepository
 import com.disnana.manechan.nativeapp.data.financeSample
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -23,6 +30,7 @@ import org.json.JSONObject
 import java.time.YearMonth
 
 private enum class DataReplacement { Sample, Empty }
+private const val restoreLog = "ManeBackupRestore"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -33,17 +41,23 @@ internal fun BackupScreen(
 ) {
     val context = LocalContext.current.applicationContext
     val resolver = context.contentResolver
+    val debug = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<JSONObject?>(null) }
     var replacement by remember { mutableStateOf<DataReplacement?>(null) }
     var notice by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
+    fun traceRestore(phase: String, started: Long) {
+        if (!debug) return
+        Log.d(restoreLog, "$phase operation=$started elapsed_ms=${SystemClock.elapsedRealtime() - started}")
+    }
     BackHandler(enabled = busy) {}
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { selected ->
         if (selected != null && !busy) {
             busy = true
             error = ""
+            notice = ""
             scope.launch {
                 val result = withContext(Dispatchers.IO) {
                     runCatching {
@@ -112,7 +126,10 @@ internal fun BackupScreen(
             }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
-            if (notice.isNotEmpty()) Text(notice, color = MaterialTheme.colorScheme.primary)
+            if (notice.isNotEmpty()) Text(
+                notice, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                color = MaterialTheme.colorScheme.primary,
+            )
         }
     }
     pending?.let { data ->
@@ -123,18 +140,30 @@ internal fun BackupScreen(
                 Text("口座 ${accounts}件 · 取引 ${transactions}件\n保存先の家計データを、選んだファイルの内容で置き換えます。添付も引き継ぐ場合は、先に画像を書き出してください。")
             },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(enabled = !busy, onClick = {
+                    if (busy) return@TextButton
                     pending = null
                     busy = true
                     error = ""
+                    notice = ""
+                    val started = SystemClock.elapsedRealtime()
+                    traceRestore("confirmed", started)
                     scope.launch {
-                        val result = withContext(Dispatchers.IO) {
-                            runCatching { repository.restoreState(data) }
-                        }
-                        result.onSuccess { onReplaced(it, false) }.onFailure {
+                        try {
+                            val updated = withContext(Dispatchers.IO) {
+                                traceRestore("worker_started", started)
+                                repository.restoreState(data).also { traceRestore("committed", started) }
+                            }
+                            onReplaced(updated, false)
+                            notice = "バックアップから復元しました。"
+                        } catch (exception: CancellationException) {
+                            throw exception
+                        } catch (exception: Exception) {
                             error = "復元できませんでした。家計データのJSONファイルと空き容量を確認してください。"
+                        } finally {
+                            busy = false
+                            traceRestore("ui_finished", started)
                         }
-                        busy = false
                     }
                 }) { Text("復元する") }
             },
@@ -166,7 +195,7 @@ internal fun BackupScreen(
                         }
                         onReplaced(updated, true)
                         notice = if (sample) "サンプルデータに置き換えました。" else "家計データを初期化しました。"
-                    } catch (error: kotlinx.coroutines.CancellationException) {
+                    } catch (error: CancellationException) {
                         throw error
                     } catch (failure: Exception) {
                         error = "家計データを変更できませんでした。"
