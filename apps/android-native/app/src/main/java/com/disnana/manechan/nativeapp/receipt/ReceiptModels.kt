@@ -158,6 +158,7 @@ data class ReceiptPayment(
 
 internal const val maxExactInteger = 9_007_199_254_740_991L
 internal val receiptIdentifier = Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+internal val receiptCardLastFour = Regex("[0-9]{4}")
 internal val receiptErrorCode = Regex("[a-z][a-z0-9_]{0,63}")
 
 internal fun invalidReceiptInput() = ReceiptApiException(400, "invalid_receipt_request")

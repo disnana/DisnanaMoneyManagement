@@ -535,8 +535,9 @@ internal fun ReceiptJobReview(
                             for (item in document.items) Text("${item.name.orEmpty()}　${receiptAmount(document.currency, item.amountMinor)}")
                         }
                         for (payment in document.payments) {
-                            val lastFour = payment.lastFour?.takeIf { it.matches(Regex("[0-9]{4}")) }
-                            Text(listOfNotNull(payment.label ?: payment.method, lastFour?.let { "末尾 $it" },
+                            val lastFour = payment.lastFour?.takeIf(receiptCardLastFour::matches)
+                            Text(listOfNotNull(payment.label ?: payment.brand ?: payment.method ?: "支払い方法不明",
+                                lastFour?.let { "（下4桁 $it）" },
                                 payment.amountMinor?.let { receiptAmount(document.currency, it) }).joinToString("　"))
                         }
                     }

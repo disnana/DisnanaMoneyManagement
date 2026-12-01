@@ -117,7 +117,7 @@ internal object ReceiptJson {
                 method = payment.nullableString("method"),
                 brand = payment.nullableString("brand"),
                 issuer = payment.nullableString("issuer"),
-                lastFour = payment.nullableString("last_four"),
+                lastFour = payment.nullableString("last_four")?.takeIf(receiptCardLastFour::matches),
                 label = payment.nullableString("payment_label"),
                 amountMinor = payment.nullableInteger("amount_minor"),
             )

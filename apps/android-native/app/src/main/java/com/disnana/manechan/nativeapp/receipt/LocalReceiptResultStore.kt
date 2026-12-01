@@ -231,4 +231,11 @@ private fun localDocumentJson(document: ReceiptDocument): JSONObject = JSONObjec
     .put("total_minor", document.totalMinor ?: JSONObject.NULL)
     .put("items", JSONArray(document.items.map { item ->
         JSONObject().put("name", item.name ?: JSONObject.NULL).put("amount_minor", item.amountMinor ?: JSONObject.NULL)
-    })).put("payments", JSONArray())
+    })).put("payments", JSONArray(document.payments.map { payment ->
+        JSONObject().put("method", payment.method ?: JSONObject.NULL)
+            .put("brand", payment.brand ?: JSONObject.NULL)
+            .put("issuer", payment.issuer ?: JSONObject.NULL)
+            .put("last_four", payment.lastFour?.takeIf(receiptCardLastFour::matches) ?: JSONObject.NULL)
+            .put("payment_label", payment.label ?: JSONObject.NULL)
+            .put("amount_minor", payment.amountMinor ?: JSONObject.NULL)
+    }))
