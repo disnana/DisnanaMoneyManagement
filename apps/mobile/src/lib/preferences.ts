@@ -10,6 +10,7 @@ const whenUnavailable = {
   dmm_theme: 'system',
   dmm_analytics_sort: 'amount',
   dmm_receipt_diagnostics: 'off',
+  dmm_attachment_compression: '{"mode":"auto","preset":"balanced"}',
   dmm_start_guide: 'done',
 } as const;
 type Preference = keyof typeof whenUnavailable;

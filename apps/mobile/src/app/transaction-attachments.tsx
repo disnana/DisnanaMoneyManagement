@@ -2,13 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, Text, View } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import { Image } from 'expo-image';
-import { Stack, useLocalSearchParams } from 'expo-router';
+import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { formatShortDate } from '@dmm/core/utils/format';
 import { removeCachedImage } from '@/lib/localImageFiles';
 import { useFinance } from '@/lib/store';
 import { metrics, usePalette } from '@/lib/theme';
-import { compressTransactionAttachment, transactionAttachmentSourceLimitMB } from '@/lib/transactionAttachmentCompression';
+import {
+  compressTransactionAttachment, TransactionAttachmentCompressionError, transactionAttachmentSourceLimitMB,
+} from '@/lib/transactionAttachmentCompression';
+import { readAttachmentCompressionPreferences } from '@/lib/transactionAttachmentCompressionPreferences';
 import {
   attachTransactionImage, listTransactionAttachments, removeTransactionAttachment,
   transactionAttachmentLimit, transactionAttachmentsAvailable, type TransactionAttachment,
@@ -68,12 +71,14 @@ function TransactionImages({ id, title, date }: { id: string; title: string; dat
       if (result.canceled) return;
       uri = result.assets[0]?.uri;
       if (!uri || !visible.current) return;
-      compressed = await compressTransactionAttachment(uri, () => visible.current);
+      compressed = await compressTransactionAttachment(uri, () => visible.current, readAttachmentCompressionPreferences());
       if (!compressed || !visible.current) return;
       await attachTransactionImage(id, compressed, () => visible.current);
       if (visible.current) setImages(listTransactionAttachments(id));
-    } catch {
-      if (visible.current) setError(`画像を保存できませんでした。JPEGまたはPNGの${transactionAttachmentSourceLimitMB} MB以下の画像を選んでください。`);
+    } catch (failure) {
+      if (visible.current) setError(failure instanceof TransactionAttachmentCompressionError
+        ? failure.message
+        : `画像を保存できませんでした。JPEGまたはPNGの${transactionAttachmentSourceLimitMB} MB以下の画像を選んでください。`);
     } finally {
       if (compressed) removeCachedImage(compressed);
       if (uri) removeCachedImage(uri);
@@ -104,6 +109,8 @@ function TransactionImages({ id, title, date }: { id: string; title: string; dat
       <Row title="画像を添付" subtitle={`JPEG・PNG / ${transactionAttachmentSourceLimitMB} MB以下 / 1取引につき${transactionAttachmentLimit}枚まで`}
         icon={{ ios: 'paperclip', android: 'attach_file' }} chevron={!busy && images.length < transactionAttachmentLimit}
         onPress={!busy && images.length < transactionAttachmentLimit ? () => void chooseImage() : undefined} />
+      <Row title="画像の圧縮設定" icon={{ ios: 'slider.horizontal.3', android: 'tune' }} chevron={!busy}
+        onPress={!busy ? () => router.push('/settings/attachment-compression') : undefined} />
     </Group>
     {busy ? <ActivityIndicator accessibilityLabel="画像を保存しています" color={p.tint} /> : null}
     <Text style={{ color: p.textSecondary, fontSize: 13, paddingHorizontal: 4 }}>
