@@ -30,6 +30,8 @@ import { FormScrollView } from '@/ui/FormScrollView';
 import { HeaderAction } from '@/ui/HeaderAction';
 import { TransactionDatePicker } from '@/ui/TransactionDatePicker';
 import { TransactionInput } from '@/ui/TransactionForm';
+import { TransactionTemplates } from '@/ui/TransactionTemplates';
+import type { TransactionTemplateFields } from '@/lib/transactionTemplates';
 
 const TYPE_LABELS = { income: '収入', expense: '支出', transfer: '振替' };
 const TAX_CATEGORY_GUIDE: Record<IncomeTaxCategory, string> = {
@@ -294,6 +296,42 @@ export default function AddScreen() {
     else closeEditor('/transactions');
   };
 
+  const applyTemplate = (fields: TransactionTemplateFields) => {
+    const { type, accountId, toAccountId, ledgerId, categoryId } = fields;
+    const from = accountsById.get(accountId);
+    const destination = accountsById.get(toAccountId);
+    const validFrom = from && (type === 'transfer' ? from.type !== 'debit' :
+      from.type !== 'debit' || accountsById.get(from.linkedBankAccountId ?? '')?.type === 'bank');
+    const validDestination = type === 'transfer' && destination && destination.type !== 'debit' && toAccountId !== accountId;
+    const categoryChoices = type === 'transfer' ? [] : getOrderedCategories(type, customCategories, state.categoryOrder?.[type], state.hiddenCategoryIds);
+    const validCategory = categoryChoices.some((item) => item.id === categoryId);
+    const validLedger = ledgers.some((item) => item.id === ledgerId);
+
+    lastContinuedAmount.current = '';
+    setType(type);
+    setAmount(fields.amount);
+    setPointUsed(fields.pointUsed);
+    setCategoryId(validCategory ? categoryId : '');
+    setAccountId(validFrom ? accountId : '');
+    setToAccountId(validDestination ? toAccountId : '');
+    setTitle(fields.title);
+    setMemo(fields.memo);
+    setScope(fields.scope);
+    setLedgerId(validLedger ? ledgerId : undefined);
+    setRatio(fields.businessRatio);
+    setSubject(fields.accountingSubject);
+    setCounterparty(fields.counterparty);
+    setTaxCat(fields.incomeTaxCategory);
+    setWithholding(fields.withholding);
+    setAdvanceOn(fields.advanceFor !== undefined);
+    setAdvanceFor(fields.advanceFor ?? '');
+
+    if ((accountId && !validFrom) || (toAccountId && !validDestination) || (categoryId && !validCategory) ||
+      (ledgerId && !validLedger)) {
+      Alert.alert('登録先を確認してください', 'このテンプレートで使われていた口座、カテゴリ、家計グループのいずれかが変更されています。');
+    }
+  };
+
   const fieldRow = (
     label: string,
     value: string,
@@ -399,6 +437,19 @@ export default function AddScreen() {
               { id: 'deposit', label: RECEIPT_ATM_DIRECTION_LABELS.deposit },
             ]} />
         </View></Group> : null}
+        {!id && !paymentMonth && !receiptImportId && !receiptDraft ? <TransactionTemplates
+          name={title.trim() || (type === 'transfer' ? '口座振替' : category.name)}
+          fields={{
+            type, amount, categoryId: type === 'transfer' ? '' : categoryId, accountId,
+            toAccountId: type === 'transfer' ? toAccountId : '', title, memo, scope, ledgerId: ledger.id,
+            pointUsed: allowsPoints ? pointUsed : '',
+            businessRatio: isBusiness && type === 'expense' ? ratio : '100',
+            accountingSubject: isBusiness && type === 'expense' ? subject : '',
+            counterparty: type !== 'transfer' ? counterparty : '',
+            incomeTaxCategory: type === 'income' ? taxCat : undefined, withholding: type === 'income' ? withholding : '',
+            advanceFor: type === 'expense' && advanceOn ? advanceFor : undefined,
+          }}
+          onApply={applyTemplate} /> : null}
 
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: p.card, borderRadius: metrics.cardRadius }}>
           {dateStep(-1, '前の日', { ios: 'chevron.left', android: 'chevron_left' })}

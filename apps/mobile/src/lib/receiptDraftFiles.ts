@@ -1,8 +1,11 @@
-import { File, Paths } from 'expo-file-system';
+import { File } from 'expo-file-system';
 import { Platform } from 'react-native';
 import { getReceiptMode, quoteReceiptCredits, type ReceiptConfig, type ReceiptJobInput, type ReceiptMode } from './androidReceiptClient';
 
-export type ReceiptMimeType = 'image/jpeg' | 'image/png';
+import { inspectLocalImage, type LocalImageMimeType } from './localImageFiles';
+
+export { inspectLocalImage as inspectReceiptFile, localImageMimeType as receiptMimeType, removeCachedImage as removeReceiptFile } from './localImageFiles';
+export type ReceiptMimeType = LocalImageMimeType;
 export type ReceiptPage = { id: string; uri: string; name: string; type: ReceiptMimeType; bytes: number };
 export type ReceiptGroup = { id: string; pages: ReceiptPage[] };
 export type PendingReceipt = { id: string; startedAt: number };
@@ -22,43 +25,6 @@ export function parsePendingReceipt(value: string | null): PendingReceipt | unde
     // Ignore damaged local job pointers.
   }
   return undefined;
-}
-
-export function receiptMimeType(signature: Uint8Array): ReceiptMimeType | undefined {
-  if (signature[0] === 0xff && signature[1] === 0xd8 && signature[2] === 0xff) return 'image/jpeg';
-  const pngSignature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-  if (pngSignature.every((byte, index) => signature[index] === byte)) return 'image/png';
-  return undefined;
-}
-
-export async function inspectReceiptFile(uri: string): Promise<{ type: ReceiptMimeType; bytes: number }> {
-  const file = new File(uri);
-  if (!file.exists || file.size < 8) throw new Error('画像を読み込めませんでした。');
-
-  const handle = file.open();
-  try {
-    const type = receiptMimeType(await handle.readBytes(8));
-    if (!type) throw new Error('JPEGまたはPNGの画像を選んでください。');
-    return { type, bytes: file.size };
-  } finally {
-    handle.close();
-  }
-}
-
-export function removeReceiptFile(uri: string) {
-  try {
-    const cacheURI = Paths.cache.uri;
-    if (!cacheURI.startsWith('file:///') || !uri.startsWith('file:///') || /[?#]/.test(uri)) return;
-    // React Native's URL.pathname only parses HTTP(S) URLs.
-    const cachePath = decodeURIComponent(cacheURI.slice('file://'.length)).replace(/\/+$/, '') + '/';
-    const targetPath = decodeURIComponent(uri.slice('file://'.length));
-    if (!targetPath.startsWith(cachePath) || targetPath === cachePath ||
-        /[\\\0]/.test(targetPath) || targetPath.split('/').some((segment) => segment === '..' || segment === '.')) return;
-    const file = new File(uri);
-    if (file.exists) file.delete();
-  } catch {
-    // The operating system may already have cleared the picker cache.
-  }
 }
 
 export function buildReceiptInput(groups: readonly ReceiptGroup[], config: ReceiptConfig, mode?: ReceiptMode) {
@@ -99,7 +65,7 @@ export async function attachReceiptImages(input: ReceiptJobInput, groups: readon
   for (const [groupIndex, group] of input.request.groups.entries()) {
     for (const [pageIndex, image] of group.images.entries()) {
       const page = groups[groupIndex].pages[pageIndex];
-      const current = await inspectReceiptFile(page.uri);
+      const current = await inspectLocalImage(page.uri);
       if (current.bytes !== page.bytes || current.type !== page.type) {
         throw new Error('選んだ画像が変わりました。画像を選び直してください。');
       }

@@ -1,5 +1,8 @@
 import { getAndroidAccountSnapshot } from './androidAccount';
-import { getReceiptJob, isReceiptJob, isReceiptJobTerminal, ReceiptAPIError, type ReceiptJob, type ReceiptJobState } from './androidReceiptClient';
+import {
+  getReceiptJob, getReceiptNextPollTime, isReceiptJob, isReceiptJobTerminal, ReceiptAPIError,
+  type ReceiptJob, type ReceiptJobState, type ReceiptMode,
+} from './androidReceiptClient';
 import { kv } from './kv';
 import { parsePendingReceipt, type PendingReceipt } from './receiptDraftFiles';
 
@@ -7,21 +10,31 @@ export type LocalReceiptResult = { id: string; savedAt: number; state: ReceiptJo
 type StoredResult = { savedAt: number; job: ReceiptJob };
 type Listener = () => void;
 type JobRequest = { promise: Promise<ReceiptJob>; controller: AbortController; consumers: number };
+type PendingReceiptStatus = { id: string } & ({ job: ReceiptJob } | { error: unknown });
+type StatusListener = (status: PendingReceiptStatus) => void;
+type ReceiptWatcher = { latest?: PendingReceiptStatus; foreground: () => void; refresh: () => void; stop: () => void };
 
 const validID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const archiveListeners = new Map<string, Set<Listener>>();
 const pendingListeners = new Map<string, Set<Listener>>();
+const statusListeners = new Map<string, Set<StatusListener>>();
+const watchers = new Map<string, ReceiptWatcher>();
 const requests = new Map<string, JobRequest>();
-const missingReceiptGraceMs = 120_000;
+export const missingReceiptGraceMs = 120_000;
 const settlementGraceMs = 15 * 60_000;
+const pollTimes: Record<ReceiptMode, { initial: number; maximum: number; offscreenMaximum: number }> = {
+  standard: { initial: 2_500, maximum: 15_000, offscreenMaximum: 60_000 },
+  background: { initial: 30_000, maximum: 60_000, offscreenMaximum: 5 * 60_000 },
+  batch: { initial: 60_000, maximum: 120_000, offscreenMaximum: 5 * 60_000 },
+};
 
 const pendingKey = (accountId: string) => `dmm.receipt.job.v1.${accountId}`;
 const archiveKey = (accountId: string) => `dmm.receipt.archive.v1.${accountId.length}.${accountId}`;
 const indexKey = (accountId: string) => `${archiveKey(accountId)}.index`;
 const itemKey = (accountId: string, id: string) => `${archiveKey(accountId)}.job.${id}`;
 
-function subscribe(listeners: Map<string, Set<Listener>>, accountId: string, listener: Listener) {
-  const account = listeners.get(accountId) ?? new Set<Listener>();
+function subscribe<T>(listeners: Map<string, Set<T>>, accountId: string, listener: T) {
+  const account = listeners.get(accountId) ?? new Set<T>();
   listeners.set(accountId, account);
   account.add(listener);
   return () => {
@@ -36,6 +49,20 @@ function notify(listeners: Map<string, Set<Listener>>, accountId: string) {
 
 export function subscribeLocalReceiptResults(accountId: string, listener: Listener) {
   return subscribe(archiveListeners, accountId, listener);
+}
+
+export function subscribePendingReceiptStatus(accountId: string, listener: StatusListener) {
+  const unsubscribe = subscribe(statusListeners, accountId, listener);
+  const watcher = watchers.get(accountId);
+  if (watcher && ownsArchive(accountId)) {
+    if (watcher.latest) listener(watcher.latest);
+    watcher.foreground();
+  }
+  return unsubscribe;
+}
+
+export function refreshPendingReceiptStatus(accountId: string) {
+  if (ownsArchive(accountId)) watchers.get(accountId)?.refresh();
 }
 
 function ownsArchive(accountId: string) {
@@ -196,18 +223,32 @@ export async function receivePendingReceiptResult(accountId: string, signal?: Ab
 
 export function watchPendingReceiptResult(accountId: string, signal: AbortSignal) {
   if (signal.aborted) return () => {};
+  watchers.get(accountId)?.stop();
   const receiver = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let busy = false;
-  let delay = 5_000;
   let stopped = false;
   let revision = 0;
   let consecutiveFailures = 0;
-  let slowMode = false;
+  let interval = 0;
+  let scheduledAt = 0;
+  let lastPollAt = 0;
+  let previous: ReceiptJob | undefined;
 
   function schedule(wait: number) {
     clearTimeout(timer);
-    if (!stopped) timer = setTimeout(() => void poll(), wait);
+    if (stopped) return;
+    scheduledAt = Date.now() + wait;
+    timer = setTimeout(() => {
+      scheduledAt = 0;
+      void poll();
+    }, wait);
+  }
+
+  function publish(status: PendingReceiptStatus) {
+    if (stopped || !ownsArchive(accountId)) return;
+    watcher.latest = status;
+    for (const listener of statusListeners.get(accountId) ?? []) listener(status);
   }
 
   async function poll() {
@@ -221,12 +262,21 @@ export function watchPendingReceiptResult(accountId: string, signal: AbortSignal
       pointer = readPendingReceipt(accountId);
       read = true;
       if (!pointer) return;
+      lastPollAt = Date.now();
       const job = await receivePendingReceiptResult(accountId, receiver.signal);
       consecutiveFailures = 0;
-      if (job) slowMode = job.mode === 'background' || job.mode === 'batch';
-      terminal = !!job && (isReceiptJobTerminal(job.state) ||
-        (!!job.deadline && Date.now() - Date.parse(job.deadline) >= settlementGraceMs));
+      if (job) {
+        publish({ id: pointer.id, job });
+        if (revision === observedRevision) {
+          if (job.state !== previous?.state) interval = 0;
+          previous = job;
+        }
+        terminal = isReceiptJobTerminal(job.state) ||
+          (!!job.deadline && Date.now() - Date.parse(job.deadline) >= settlementGraceMs);
+      }
     } catch (error) {
+      if (revision !== observedRevision || stopped) return;
+      if (pointer) publish({ id: pointer.id, error });
       consecutiveFailures += 1;
       const unavailable = error instanceof ReceiptAPIError &&
         (error.status === 401 || error.status === 403 ||
@@ -238,10 +288,8 @@ export function watchPendingReceiptResult(accountId: string, signal: AbortSignal
       if (!stopped) {
         if (revision !== observedRevision) schedule(0);
         else if (!terminal && (pointer || !read)) {
-          const maxDelay = slowMode ? 5 * 60_000 : 60_000;
-          if (slowMode) delay = Math.max(delay, 30_000);
-          schedule(delay);
-          delay = Math.min(delay * 2, maxDelay);
+          schedule(receiptPollDelay(previous, interval, statusListeners.has(accountId)));
+          interval += 1;
         }
       }
     }
@@ -249,9 +297,10 @@ export function watchPendingReceiptResult(accountId: string, signal: AbortSignal
 
   const unsubscribe = subscribe(pendingListeners, accountId, () => {
     revision += 1;
-    delay = 5_000;
+    watcher.latest = undefined;
+    interval = 0;
     consecutiveFailures = 0;
-    slowMode = false;
+    previous = undefined;
     schedule(0);
   });
   const stop = () => {
@@ -260,8 +309,40 @@ export function watchPendingReceiptResult(accountId: string, signal: AbortSignal
     clearTimeout(timer);
     unsubscribe();
     signal.removeEventListener('abort', stop);
+    if (watchers.get(accountId) === watcher) watchers.delete(accountId);
   };
+  const watcher: ReceiptWatcher = {
+    stop,
+    foreground: () => {
+      const maximum = pollTimes[previous?.mode ?? 'standard'].maximum;
+      if (scheduledAt > lastPollAt + maximum) schedule(Math.max(0, lastPollAt + maximum - Date.now()));
+    },
+    refresh: () => {
+      consecutiveFailures = 0;
+      if (!busy) schedule(0);
+    },
+  };
+  watchers.set(accountId, watcher);
   signal.addEventListener('abort', stop, { once: true });
   schedule(0);
   return stop;
+}
+
+function receiptPollDelay(job: ReceiptJob | undefined, interval: number, foreground: boolean) {
+  const timing = pollTimes[job?.mode ?? 'standard'];
+  const initial = foreground ? timing.initial : Math.max(5_000, timing.initial);
+  const maximum = foreground ? timing.maximum : timing.offscreenMaximum;
+  const now = Date.now();
+  const hintedTime = job ? getReceiptNextPollTime(job) : undefined;
+  const hintDelay = Math.min(maximum, Math.max(0, (hintedTime ?? now) - now));
+  const backoff = Math.min(maximum, initial * 2 ** interval);
+  const jitter = Math.random();
+  const jitteredBackoff = Math.round(backoff * (0.9 + 0.2 * jitter));
+  const jitteredHint = Math.round(hintDelay * (1 + 0.1 * jitter));
+  let delay = Math.min(maximum, Math.max(jitteredBackoff, jitteredHint));
+  const deadline = job?.deadline ? Date.parse(job.deadline) : 0;
+  if (deadline > now) delay = Math.min(delay, Math.max(initial, deadline - now));
+  const expiresAt = job?.result_expires_at ? Date.parse(job.result_expires_at) : 0;
+  if (expiresAt > now) delay = Math.min(delay, expiresAt - now);
+  return delay;
 }

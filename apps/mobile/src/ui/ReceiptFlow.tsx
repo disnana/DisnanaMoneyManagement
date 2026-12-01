@@ -22,8 +22,9 @@ import { FormScrollView } from '@/ui/FormScrollView';
 import { ReceiptDiagnosticsPanel } from '@/ui/ReceiptDiagnosticsPanel';
 import { openReceiptCamera, openReceiptGallery, ReceiptImageEditor, type ReceiptImageSource } from '@/ui/ReceiptImageEditor';
 import {
-  deleteLocalReceiptResult, listLocalReceiptResults, readLocalReceiptResult, readPendingReceipt,
-  receivePendingReceiptResult, reservePendingReceipt, subscribeLocalReceiptResults, writePendingReceipt,
+  deleteLocalReceiptResult, listLocalReceiptResults, missingReceiptGraceMs, readLocalReceiptResult, readPendingReceipt,
+  refreshPendingReceiptStatus, reservePendingReceipt, subscribeLocalReceiptResults, subscribePendingReceiptStatus,
+  writePendingReceipt,
 } from '@/lib/receiptLocalResults';
 
 const DOCUMENT_TYPES: Record<string, string> = {
@@ -129,7 +130,6 @@ function ReceiptWorkspace({ accountId, credits, children }: { accountId: string;
   const [configError, setConfigError] = useState('');
   const [configRefresh, setConfigRefresh] = useState(0);
   const [mode, setMode] = useState<ReceiptMode>('standard');
-  const [pollRefresh, setPollRefresh] = useState(0);
   const [groups, setGroups] = useState<ReceiptGroup[]>([]);
   const [sourceTarget, setSourceTarget] = useState<ReceiptSourceTarget>();
   const [editorQueue, setEditorQueue] = useState<ReceiptEditorQueue>();
@@ -187,62 +187,34 @@ function ReceiptWorkspace({ accountId, credits, children }: { accountId: string;
   useEffect(() => {
     if (!pending || pathname !== '/receipt-review/results' || selectedLocalId) return;
     const { id, startedAt } = pending;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
     setNotFound(false);
-    async function poll(delay: number, maxDelay = 15_000) {
-      try {
-        const next = readLocalReceiptResult(accountId, id) ?? await receivePendingReceiptResult(accountId, controller.signal)
-          ?? readLocalReceiptResult(accountId, id);
-        if (controller.signal.aborted) return;
-        if (!next || next.id !== id) {
-          setPending(readPendingReceipt(accountId));
-          return;
-        }
-        setJob(next);
-        setMessage('');
-        if (next.mode === 'batch') {
-          delay = Math.max(delay, 60_000);
-          maxDelay = 120_000;
-        } else if (next.mode === 'background') {
-          delay = Math.max(delay, 30_000);
-          maxDelay = 60_000;
-        }
-        if (isReceiptJobTerminal(next.state)) {
-          void refreshAndroidAccount();
-          return;
-        }
-      } catch (error) {
-        if (controller.signal.aborted) return;
-        if (error instanceof ReceiptAPIError && error.status === 404) {
-          const saved = readLocalReceiptResult(accountId, id);
-          if (saved) {
-            setJob(saved);
-            setMessage('');
-            return;
-          }
-          if (!readPendingReceipt(accountId)) {
-            setPending(undefined);
-            return;
-          }
-          // The server bounds a signed upload to 60 seconds. Leave a grace period before
-          // offering to dismiss a missing ID, including interruption before the POST was sent.
-          if (Date.now() - startedAt >= 120_000) {
-            setNotFound(true);
-            setMessage('受付が見つかりませんでした。状況を再確認するか、新しい受付を作成できます。');
-            return;
-          }
-        }
-        setMessage(requestError(error, true));
-      }
-      timer = setTimeout(() => void poll(Math.min(delay * 2, maxDelay), maxDelay), delay);
-    }
-    void poll(2500);
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
+    const showJob = (next: ReceiptJob) => {
+      setNotFound(false);
+      setJob(next);
+      setMessage('');
+      if (isReceiptJobTerminal(next.state)) void refreshAndroidAccount();
     };
-  }, [pending, accountId, pollRefresh, pathname, selectedLocalId]);
+    const saved = readLocalReceiptResult(accountId, id);
+    if (saved) {
+      showJob(saved);
+      return;
+    }
+    return subscribePendingReceiptStatus(accountId, (status) => {
+      if (status.id !== id) return;
+      if ('job' in status) {
+        showJob(status.job);
+        return;
+      }
+      const { error } = status;
+      // Leave the grace period for an interrupted upload to complete before allowing a new ID.
+      if (error instanceof ReceiptAPIError && error.status === 404 && Date.now() - startedAt >= missingReceiptGraceMs) {
+        setNotFound(true);
+        setMessage('受付が見つかりませんでした。状況を再確認するか、新しい受付を作成できます。');
+        return;
+      }
+      setMessage(requestError(error, true));
+    });
+  }, [pending, accountId, pathname, selectedLocalId]);
 
   const pages = groups.flatMap((group) => group.pages);
   const modes = config ? getReceiptModes(config) : [];
@@ -650,7 +622,11 @@ function ReceiptWorkspace({ accountId, credits, children }: { accountId: string;
           : viewedJob?.result_expires_at ? <Copy>受信期限 {resultDate.format(new Date(viewedJob.result_expires_at))}（日本時間）</Copy> : null}
         {!selectedLocalId && message ? <Notice text={message} /> : null}
         {!selectedLocalId && (!viewedJob || !isReceiptJobTerminal(viewedJob.state))
-          ? <Action label="状況を更新" onPress={() => setPollRefresh((previous) => previous + 1)} /> : null}
+          ? <Action label="状況を更新" onPress={() => {
+            setNotFound(false);
+            setMessage('');
+            refreshPendingReceiptStatus(accountId);
+          }} /> : null}
       </Surface>
       {!selectedLocalId && message ? <ReceiptDiagnosticsPanel /> : null}
       {viewedJob?.groups.map((group, index) => (
