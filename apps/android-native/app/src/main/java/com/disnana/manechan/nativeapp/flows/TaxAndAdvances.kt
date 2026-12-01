@@ -45,9 +45,7 @@ import org.json.JSONObject
 import java.io.Writer
 import java.math.BigDecimal
 import java.text.Normalizer
-import java.text.NumberFormat
 import java.time.LocalDate
-import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.floor
 
@@ -507,14 +505,11 @@ private fun deductible(tx: JSONObject): Double = when (tx.optString("type")) {
     else -> 0.0
 }
 
-private fun roundLikeJs(value: Double): Double {
+internal fun roundLikeJs(value: Double): Double {
     if (!value.isFinite()) return value
     val down = floor(value)
     return if (value - down < 0.5) down else down + 1.0
 }
-
-private fun yen(value: Double): String = (if (value < 0) "-¥" else "¥") +
-    NumberFormat.getIntegerInstance(Locale.JAPAN).format(abs(roundLikeJs(value)))
 
 private val taxCsvHeader = listOf(
     "日付", "種別", "区分(個人/事業)", "タイトル", "カテゴリ", "勘定科目", "取引先・支払元", "出金/入金元口座", "振替先口座",

@@ -74,7 +74,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.disnana.manechan.nativeapp.data.FinanceDomain
-import java.math.RoundingMode
 import java.text.NumberFormat
 import java.time.LocalDate
 import java.time.YearMonth
@@ -104,9 +103,7 @@ internal fun JSONObject.amount(name: String = "amount"): Double = optDouble(name
 internal fun accountTypeName(type: String): String = accountTypes.toMap()[type] ?: "口座"
 internal fun yen(value: Number): String {
     val amount = value.toDouble()
-    val formatted = NumberFormat.getIntegerInstance(japanese).apply {
-        roundingMode = RoundingMode.HALF_UP
-    }.format(kotlin.math.abs(amount))
+    val formatted = NumberFormat.getIntegerInstance(japanese).format(kotlin.math.abs(roundLikeJs(amount)))
     return if (amount < 0) "-¥$formatted" else "¥$formatted"
 }
 internal fun monthLabel(month: YearMonth) = "${month.year}年${month.monthValue}月"
