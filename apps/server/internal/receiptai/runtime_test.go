@@ -110,6 +110,32 @@ func runtimeFixture(t *testing.T) (*Runtime, *memoryPendingQueue, *memoryCredits
 	return runtime, queue, wallet, key, &now, raw, group
 }
 
+func TestPublicJobHintsWhenDeferredGroupsCanNextProgress(t *testing.T) {
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	first := now.Add(time.Minute)
+	later := now.Add(2 * time.Minute)
+	job := ReceiptJob{
+		Accepted: true,
+		Intake:   ReceiptIntake{Mode: ModeBackground, Deadline: now.Add(3 * time.Minute)},
+		Groups: []SavedGroup{
+			{Job: Job{GroupID: "one", State: JobProcessing, NextPollAt: later}},
+			{Job: Job{GroupID: "two", State: JobProcessing, NextPollAt: first}},
+			{Job: Job{GroupID: "three", State: JobSettling}},
+		},
+	}
+	view, err := publicJob(JobKey{Subject: "owner", RequestID: "job"}, job, now)
+	if err != nil || view.NextPollAt == nil || !view.NextPollAt.Equal(first) {
+		t.Fatalf("next poll = %v, error = %v; want %s", view.NextPollAt, err, first)
+	}
+	if at := nextReceiptPoll(job, first); at != nil {
+		t.Fatalf("due provider poll should leave the client on its normal cadence: %s", at)
+	}
+	job.Groups[2].Job.State = JobQueued
+	if at := nextReceiptPoll(job, now); at != nil {
+		t.Fatalf("queued group should leave the client on its normal cadence: %s", at)
+	}
+}
+
 func TestRuntimeRecoversStagedInputAndBindsOriginalQuote(t *testing.T) {
 	ctx := context.Background()
 	runtime, queue, wallet, key, _, raw, _ := runtimeFixture(t)

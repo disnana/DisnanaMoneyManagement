@@ -62,6 +62,7 @@ type JobView struct {
 	MaximumCredit   int64       `json:"maximum_credit"`
 	FinalCredit     *int64      `json:"final_credit"`
 	Deadline        time.Time   `json:"deadline"`
+	NextPollAt      *time.Time  `json:"next_poll_at,omitempty"`
 	ResultExpiresAt *time.Time  `json:"result_expires_at"`
 	ResultExpired   bool        `json:"result_expired"`
 	Groups          []GroupView `json:"groups"`
@@ -291,7 +292,7 @@ func publicJob(key JobKey, job ReceiptJob, now time.Time) (JobView, error) {
 	view := JobView{RequestID: key.RequestID, State: receiptState(job), Accepted: job.Accepted,
 		Settled: job.Settled, PriceVersion: job.Intake.PriceVersion, Mode: receiptMode(job.Intake.Mode),
 		MaximumCredit: job.Intake.MaximumCredit,
-		FinalCredit:   job.FinalCredit, Deadline: job.Intake.Deadline,
+		FinalCredit:   job.FinalCredit, Deadline: job.Intake.Deadline, NextPollAt: nextReceiptPoll(job, now),
 		ResultExpired: job.ResultExpired, Groups: make([]GroupView, 0, len(job.Groups))}
 	if !job.ResultExpiresAt.IsZero() {
 		expires := job.ResultExpiresAt
@@ -310,6 +311,32 @@ func publicJob(key JobKey, job ReceiptJob, now time.Time) (JobView, error) {
 		view.Groups = append(view.Groups, item)
 	}
 	return view, nil
+}
+
+// A deferred provider result can change at the earliest scheduled group poll.
+// Leave the client on its normal cadence whenever other work can make progress sooner.
+func nextReceiptPoll(job ReceiptJob, now time.Time) *time.Time {
+	mode := receiptMode(job.Intake.Mode)
+	if !job.Accepted || job.Settled || (mode != ModeBackground && mode != ModeBatch) {
+		return nil
+	}
+	var earliest time.Time
+	for _, group := range job.Groups {
+		if group.Job.State == JobSettling {
+			continue
+		}
+		at := group.Job.NextPollAt
+		if group.Job.State != JobProcessing || !at.After(now) {
+			return nil
+		}
+		if earliest.IsZero() || at.Before(earliest) {
+			earliest = at
+		}
+	}
+	if earliest.IsZero() || !earliest.Before(job.Intake.Deadline) {
+		return nil
+	}
+	return &earliest
 }
 
 func receiptState(job ReceiptJob) JobState {
