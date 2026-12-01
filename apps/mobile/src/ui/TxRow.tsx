@@ -8,6 +8,7 @@ import { pickOne } from '@/lib/pick';
 import { success } from '@/lib/haptics';
 import { usePalette } from '@/lib/theme';
 import { useFinance } from '@/lib/store';
+import { transactionAttachmentsAvailable } from '@/lib/transactionAttachments';
 import { DeleteDialog } from '@/ui/DeleteDialog';
 import { Row } from '@/ui/kit';
 
@@ -23,9 +24,11 @@ export function TxRow({ tx, showDate, showMemo }: { tx: Transaction; showDate?: 
   const onLongPress = async () => {
     const choice = await pickOne(tx.title, [
       { id: 'edit', label: '編集' },
+      ...(transactionAttachmentsAvailable ? [{ id: 'attachments', label: '添付画像', icon: { ios: 'paperclip' as const, android: 'attach_file' as const } }] : []),
       { id: 'delete', label: '削除', destructive: true },
     ]);
     if (choice === 'edit') router.push({ pathname: '/add', params: { id: tx.id } });
+    if (choice === 'attachments') router.push({ pathname: '/transaction-attachments', params: { id: tx.id } });
     if (choice === 'delete') setDeleteOpen(true);
   };
 

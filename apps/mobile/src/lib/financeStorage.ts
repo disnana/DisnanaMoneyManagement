@@ -2,6 +2,7 @@ import { openDatabaseSync, type SQLiteStatement } from 'expo-sqlite';
 import { legacyFinanceKeys, readLegacyFinanceState, type FinanceStorage } from '@dmm/core/store/finance';
 import { createFinanceDatabase } from '@dmm/core/store/financeDatabase';
 import { kv } from './kv';
+import { reconcileTransactionAttachments } from './transactionAttachments';
 
 let repository: ReturnType<typeof createFinanceDatabase> | undefined;
 function database() {
@@ -29,8 +30,18 @@ function database() {
 }
 
 export const financeStorage: FinanceStorage = {
-  loadState: () => database().load(() => readLegacyFinanceState(kv)),
-  saveState: (state, change) => database().save(state, change),
-  replaceState: (state) => database().replace(state),
+  loadState: () => {
+    const state = database().load(() => readLegacyFinanceState(kv));
+    if (state) reconcileTransactionAttachments(state.transactions, { startup: true });
+    return state;
+  },
+  saveState: (state, change) => {
+    database().save(state, change);
+    reconcileTransactionAttachments(state.transactions, { updatedId: change?.id });
+  },
+  replaceState: (state) => {
+    database().replace(state);
+    reconcileTransactionAttachments(state.transactions);
+  },
   clearLegacyCopies: () => kv.removeItems(legacyFinanceKeys),
 };
