@@ -187,6 +187,17 @@ fun SettingsScreen(
 }
 
 @Composable
+internal fun AccountSettingsScreen(onBack: () -> Unit) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item { SettingsTitle("アカウント", onBack) }
+        item { SettingsCaption("Googleログインは、認証先を設定したAndroidのテストビルドで使えます。") }
+    }
+}
+
+@Composable
 fun CategorySettingsScreen(
     state: JSONObject,
     repository: FinanceRepository,

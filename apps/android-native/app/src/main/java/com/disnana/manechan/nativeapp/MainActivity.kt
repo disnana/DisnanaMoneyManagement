@@ -23,6 +23,7 @@ import com.disnana.manechan.nativeapp.attachments.TransactionAttachmentsScreen
 import com.disnana.manechan.nativeapp.data.FinanceDomain
 import com.disnana.manechan.nativeapp.data.FinanceRepository
 import com.disnana.manechan.nativeapp.flows.AccountEditorScreen
+import com.disnana.manechan.nativeapp.flows.AccountSettingsScreen
 import com.disnana.manechan.nativeapp.flows.AccountDetailScreen
 import com.disnana.manechan.nativeapp.flows.AccountsScreen
 import com.disnana.manechan.nativeapp.flows.AdvancesSettingsScreen
@@ -131,7 +132,7 @@ class ManeContentActivity : FragmentActivity() {
 }
 
 private enum class Page {
-    Tab, Settings, Backup, EditTransaction, AccountDetails, EditAccount, AddCard, Search, Receipt, Categories, Ledgers,
+    Tab, Settings, AccountSettings, Backup, EditTransaction, AccountDetails, EditAccount, AddCard, Search, Receipt, Categories, Ledgers,
     Planning, Attachments, AttachmentCompression, AppIcon, CardStatement, CardPayment, AccountExpense, Tax, Advances,
 }
 
@@ -325,11 +326,13 @@ private fun NativeRoot(
                         onAppearanceChange = onAppearanceChange, onDataManagement = { navigate(Page.Backup) },
                         onCategories = { navigate(Page.Categories) }, onLedgers = { navigate(Page.Ledgers) },
                         onTax = { navigate(Page.Tax) }, onAdvances = { navigate(Page.Advances) },
+                        onAccountSettings = { navigate(Page.AccountSettings) }, accountStatus = "未ログイン",
                         onAttachmentCompression = { navigate(Page.AttachmentCompression) },
                         onAppIcon = { navigate(Page.AppIcon) },
                         haptics = haptics, onHapticsChange = onHapticsChange,
                         reduceMotion = reduceMotion, onReduceMotionChange = onReduceMotionChange,
                         lockEnabled = lockEnabled, lockBusy = lockBusy, onLockChange = onLockChange)
+                    page == Page.AccountSettings -> AccountSettingsScreen(::back)
                     page == Page.Categories -> CategorySettingsScreen(state, repository, ::update, ::back)
                     page == Page.Ledgers -> LedgerSettingsScreen(state, repository, ::update, ::back,
                         onDeleted = { id, destination, next ->
