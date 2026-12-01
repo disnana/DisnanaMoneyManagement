@@ -2,7 +2,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 
-const fs = vi.hoisted(() => ({ files: new Map(), directories: new Set(), write: undefined, failListing: undefined }));
+const fs = vi.hoisted(() => ({ files: new Map(), directories: new Set(), write: undefined, failListing: undefined, listings: 0, reads: 0 }));
+
+vi.mock('@noble/hashes/sha2.js', async (importOriginal) => {
+  const real = await importOriginal();
+  return { ...real, sha256: vi.fn(real.sha256) };
+});
 
 vi.mock('react-native', () => ({ Platform: { OS: 'android' } }));
 vi.mock('expo-file-system', () => {
@@ -19,6 +24,7 @@ vi.mock('expo-file-system', () => {
       fs.directories.add(this.uri);
     }
     list() {
+      fs.listings += 1;
       if (this.uri === fs.failListing) throw new Error('directory unavailable');
       return [
         ...Array.from(fs.directories).filter((uri) => directChild(this.uri, uri)).map((uri) => new Directory(uri)),
@@ -36,7 +42,10 @@ vi.mock('expo-file-system', () => {
     get name() { return this.uri.split('/').at(-1); }
     get exists() { return fs.files.has(this.uri); }
     get size() { return fs.files.get(this.uri)?.length ?? 0; }
-    async bytes() { return fs.files.get(this.uri).slice(); }
+    async bytes() {
+      fs.reads += 1;
+      return fs.files.get(this.uri).slice();
+    }
     async write(bytes) {
       fs.files.set(this.uri, bytes.slice());
       await fs.write?.(this);
@@ -67,7 +76,9 @@ beforeEach(() => {
   fs.directories.add('file:///documents');
   fs.write = undefined;
   fs.failListing = undefined;
-  reconcileTransactionAttachments(['../../different/取引', 'retained', 'deleted', 'other', 'id'].map((id) => ({ id })));
+  fs.listings = 0;
+  fs.reads = 0;
+  reconcileTransactionAttachments(['../../different/取引', 'retained', 'deleted', 'other', 'id'].map((id) => ({ id })), { startup: true });
 });
 
 describe('transaction image attachments', () => {
@@ -200,5 +211,61 @@ describe('transaction image attachments', () => {
     fs.failListing = undefined;
     removeTransactionAttachment('other', second.name);
     expect([...fs.files.keys()]).toEqual([source]);
+  });
+
+  it('indexes large attachment sets and reuses the index without reading images or relisting folders', () => {
+    const transactions = Array.from({ length: 10_000 }, (_, id) => ({ id: `sample-${id}` }));
+    const attached = transactions.slice(-1_000);
+    fs.directories.add(attachmentRoot);
+    for (const { id } of attached) {
+      const directory = legacyDirectory(id);
+      fs.directories.add(directory);
+      const uri = `${directory}/a-1234567890.jpg`;
+      fs.files.set(uri, image);
+      fs.files.set(`${uri}.ready`, new Uint8Array());
+    }
+
+    sha256.mockClear();
+    const first = listTransactionsWithAttachments(transactions);
+    expect(first).toEqual(new Set(attached.map(({ id }) => id)));
+    const initialListings = fs.listings;
+    expect(initialListings).toBe(1_001);
+    expect(sha256).toHaveBeenCalledTimes(10_000);
+    sha256.mockClear();
+    for (let iteration = 0; iteration < 3; iteration++) {
+      expect(listTransactionsWithAttachments(transactions)).toEqual(first);
+    }
+    const freshCandidateList = transactions.filter(({ id }) => id.endsWith('0'));
+    expect(listTransactionsWithAttachments(freshCandidateList).size).toBe(100);
+    expect(fs.listings - initialListings).toBe(0);
+    expect(sha256).not.toHaveBeenCalled();
+    expect(fs.reads).toBe(0);
+  });
+
+  it('keeps a warm index current after shared links change and resets it when the ledger reloads', async () => {
+    const candidates = [{ id: 'retained' }, { id: 'other' }, { id: 'id' }];
+    expect(listTransactionsWithAttachments(candidates)).toEqual(new Set());
+
+    const first = await attachTransactionImage('retained', source, visible);
+    const second = await attachTransactionImage('other', source, visible);
+    let listings = fs.listings;
+    expect(listTransactionsWithAttachments(candidates)).toEqual(new Set(['retained', 'other']));
+    expect(fs.listings).toBe(listings);
+
+    removeTransactionAttachment('retained', first.name);
+    expect(fs.files.has(second.uri)).toBe(true);
+    listings = fs.listings;
+    expect(listTransactionsWithAttachments(candidates)).toEqual(new Set(['other']));
+    expect(fs.listings).toBe(listings);
+
+    const restored = legacyDirectory('id');
+    fs.directories.add(restored);
+    fs.files.set(`${restored}/a-1234567890.jpg`, image);
+    fs.files.set(`${restored}/a-1234567890.jpg.ready`, new Uint8Array());
+    reconcileTransactionAttachments(candidates.filter(({ id }) => id !== 'other'), { startup: true });
+    sha256.mockClear();
+    expect(listTransactionsWithAttachments(candidates)).toEqual(new Set(['id']));
+    expect(sha256).not.toHaveBeenCalled();
+    expect(fs.files.has(second.uri)).toBe(false);
   });
 });
