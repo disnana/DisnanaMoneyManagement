@@ -1,6 +1,6 @@
-import { useDeferredValue, useMemo, useState } from 'react';
+import { useCallback, useDeferredValue, useMemo, useState } from 'react';
 import { Text, TextInput, View } from 'react-native';
-import { Stack } from 'expo-router';
+import { Stack, useFocusEffect } from 'expo-router';
 import { getMonthTransactions } from '@dmm/core/utils/metrics';
 import { createTransactionSearch, normalizeTransactionSearch } from '@dmm/core/utils/transactionSearch';
 import type { Transaction, TransactionType } from '@dmm/core/types/finance';
@@ -8,11 +8,13 @@ import { formatFullDate, formatMonthLabel, getTodayString, shiftMonth } from '@d
 import { pickOne } from '@/lib/pick';
 import { useFinance } from '@/lib/store';
 import { usePalette } from '@/lib/theme';
+import { listTransactionsWithAttachments, transactionAttachmentsAvailable } from '@/lib/transactionAttachments';
 import { Group, Row, Segmented } from '@/ui/kit';
 import { LedgerPicker } from '@/ui/LedgerPicker';
 import { TransactionSearchList } from '@/ui/TransactionSearchList';
 import { CardSurface } from '@/ui/CardSurface';
 import { TransactionDatePicker } from '@/ui/TransactionDatePicker';
+import { SettingsSwitchRow } from '@/ui/SettingsSwitchRow';
 
 const PERIODS = [
   { id: 'all', label: '全期間' },
@@ -28,7 +30,7 @@ const noResults: readonly Transaction[] = [];
 
 export default function SearchTransactions() {
   const p = usePalette();
-  const { visibleState, accountNameMap } = useFinance();
+  const { state, visibleState, accountNameMap } = useFinance();
   const today = getTodayString();
   const month = today.slice(0, 7);
   const [query, setQuery] = useState('');
@@ -36,6 +38,20 @@ export default function SearchTransactions() {
   const [period, setPeriod] = useState<Period>('all');
   const [range, setRange] = useState({ start: `${month}-01`, end: today });
   const [editingDate, setEditingDate] = useState<RangeEnd>();
+  const [attachedOnly, setAttachedOnly] = useState(false);
+  const [attachmentIds, setAttachmentIds] = useState<ReadonlySet<string> | null>();
+  const visibleTransactions = visibleState.transactions;
+  const allTransactions = state.transactions;
+
+  useFocusEffect(useCallback(() => {
+    if (!attachedOnly) return;
+    try {
+      setAttachmentIds(listTransactionsWithAttachments(allTransactions));
+    } catch {
+      setAttachmentIds(null);
+    }
+  }, [attachedOnly, allTransactions]));
+
   const { start, end } = range;
   const from = period === 'custom' ? start : period === 'year' ? `${month.slice(0, 4)}-01-01`
     : period === 'quarter' ? `${shiftMonth(month, -2)}-01` : '';
@@ -49,24 +65,29 @@ export default function SearchTransactions() {
   const searchTerm = normalized ? deferred : '';
   const search = useMemo(() => createTransactionSearch(visibleState.customCategories, accountNameMap),
     [visibleState.customCategories, accountNameMap]);
-  const hasFilters = Boolean(normalized) || type !== 'all' || period !== 'all';
+  const hasFilters = Boolean(normalized) || type !== 'all' || period !== 'all' || attachedOnly;
   const candidates = useMemo(() => {
-    if (!validRange) return noResults;
-    const transactions = monthFilter ? getMonthTransactions(visibleState.transactions, monthFilter) : visibleState.transactions;
-    if (type === 'all' && !from && !through) return transactions;
+    if (!validRange || (attachedOnly && !attachmentIds)) return noResults;
+    const transactions = monthFilter ? getMonthTransactions(visibleTransactions, monthFilter) : visibleTransactions;
+    const attachments = attachedOnly ? attachmentIds : undefined;
+    if (type === 'all' && !from && !through && !attachments) return transactions;
     return transactions.filter((tx) =>
       (type === 'all' || tx.type === type) &&
-      (!from || tx.date >= from) && (!through || tx.date <= through)
+      (!from || tx.date >= from) && (!through || tx.date <= through) &&
+      (!attachments || attachments.has(tx.id))
     );
-  }, [visibleState.transactions, type, monthFilter, from, through, validRange]);
-  const results = validRange && (searchTerm || type !== 'all' || period !== 'all')
+  }, [visibleTransactions, type, monthFilter, from, through, validRange, attachedOnly, attachmentIds]);
+  const results = validRange && (searchTerm || type !== 'all' || period !== 'all' || attachedOnly)
     ? search(candidates, searchTerm) : noResults;
+  const emptyMessage = hasFilters ? '条件に一致する取引はありません' : '検索キーワードや絞り込み条件を指定してください';
+  const attachmentStatus = attachedOnly && !attachmentIds
+    ? (attachmentIds === null ? '添付画像を確認できませんでした' : '添付画像を確認しています') : undefined;
 
   return (
     <>
       <Stack.Screen options={{ title: '取引を検索' }} />
       <TransactionSearchList transactions={results}
-        empty={validRange ? (hasFilters ? '条件に一致する取引はありません' : '検索キーワードや絞り込み条件を指定してください') : undefined}
+        empty={validRange ? attachmentStatus ?? emptyMessage : undefined}
         header={<View style={{ gap: 16 }}>
           <CardSurface><Group>
             <TextInput
@@ -89,6 +110,11 @@ export default function SearchTransactions() {
               }} />
             {period === 'custom' ? <Row title="開始日" right={formatFullDate(start)} chevron onPress={() => setEditingDate('start')} /> : null}
             {period === 'custom' ? <Row title="終了日" right={formatFullDate(end)} chevron onPress={() => setEditingDate('end')} /> : null}
+            {transactionAttachmentsAvailable ? <SettingsSwitchRow title="画像添付あり"
+              icon={{ ios: 'paperclip', android: 'attach_file' }} checked={attachedOnly} onChange={(enabled) => {
+                setAttachmentIds(undefined);
+                setAttachedOnly(enabled);
+              }} /> : null}
           </Group></CardSurface>
           {!validRange ? <Text accessibilityLiveRegion="polite" style={{ color: p.danger }}>終了日は開始日以降を選んでください</Text> : null}
           <LedgerPicker />

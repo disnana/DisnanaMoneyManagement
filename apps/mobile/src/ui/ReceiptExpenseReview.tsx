@@ -5,7 +5,7 @@ import { SymbolView } from 'expo-symbols';
 import { formatJPY } from '@dmm/core/utils/format';
 import type { ReceiptDocument } from '@/lib/androidReceiptClient';
 import { newReceiptID } from '@/lib/receiptDraftFiles';
-import { initialReceiptItems, receiptImportDraft, stageReceiptImport, type ReceiptImportMode, type ReceiptItemEdit } from '@/lib/receiptImport';
+import { initialReceiptItems, receiptImportDraft, stageReceiptImport, type ReceiptImportImages, type ReceiptImportMode, type ReceiptItemEdit } from '@/lib/receiptImport';
 import { metrics, usePalette } from '@/lib/theme';
 import { Segmented } from './kit';
 
@@ -14,7 +14,7 @@ const importModes: { id: ReceiptImportMode; label: string }[] = [
   { id: 'items', label: '商品ごと' },
 ];
 
-export function ReceiptExpenseReview({ document }: { document: ReceiptDocument }) {
+export function ReceiptExpenseReview({ document, images }: { document: ReceiptDocument; images?: ReceiptImportImages }) {
   const p = usePalette();
   const [mode, setMode] = useState<ReceiptImportMode>('merchant');
   const [items, setItems] = useState(() => initialReceiptItems(document));
@@ -31,7 +31,7 @@ export function ReceiptExpenseReview({ document }: { document: ReceiptDocument }
     if (!draft) return;
     Keyboard.dismiss();
     const id = newReceiptID();
-    stageReceiptImport(id, draft);
+    stageReceiptImport(id, { ...draft, images });
     router.push({ pathname: '/add', params: { receiptImportId: id } });
   }
 

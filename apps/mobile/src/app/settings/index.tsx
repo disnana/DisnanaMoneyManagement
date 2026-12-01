@@ -108,6 +108,8 @@ export default function Settings() {
         <Group>
           <Row title="データ管理" icon={{ ios: 'externaldrive', android: 'storage' }}
             subtitle="初期化・サンプルデータ" chevron onPress={() => router.push('/settings/data')} />
+          {Platform.OS === 'android' ? <Row title="添付画像の圧縮" icon={{ ios: 'photo', android: 'image' }}
+            subtitle="保存形式とJPEGの圧縮を設定" chevron onPress={() => router.push('/settings/attachment-compression')} /> : null}
         </Group>
 
         <SectionTitle>外観</SectionTitle>
