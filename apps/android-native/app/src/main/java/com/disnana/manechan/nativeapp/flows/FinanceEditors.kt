@@ -90,9 +90,9 @@ fun TransactionEditorScreen(
     val accountRows = remember(state) { FinanceDomain.rows(state, "accounts") }
     val ledgers = remember(state) { FinanceDomain.ledgers(state) }
     val opened = rememberSaveable(transactionId) {
-        FinanceDomain.rows(state, "transactions").find { transactionId != null && it.field("id") == transactionId }?.toString()
+        FinanceDomain.rows(state, "transactions").find { transactionId != null && it.field("id") == transactionId }?.toString().orEmpty()
     }
-    val existing = remember(opened) { opened?.let { JSONObject(it) } }
+    val existing: JSONObject? = remember(opened) { opened.takeIf(String::isNotEmpty)?.let { JSONObject(it) } }
     if (transactionId != null && existing == null) {
         FinanceEditorPage("取引を編集", onBack) { Text("取引が見つかりません") }
         return
@@ -123,6 +123,7 @@ fun TransactionEditorScreen(
     var confirmDelete by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var refreshedConflict by remember { mutableStateOf(false) }
 
     val transferAccounts = remember(accountRows) { accountRows.filter { it.field("type") != "debit" } }
     val from = accountRows.find { it.field("id") == accountId }
@@ -183,6 +184,7 @@ fun TransactionEditorScreen(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (conflict: FinanceConflictException) {
+                refreshedConflict = refreshAfterConflict(repository, onChanged)
                 error = conflict.message
             } catch (_: Exception) {
                 error = "取引を保存できませんでした。入力内容と端末の空き容量を確認してください。"
@@ -308,13 +310,17 @@ fun TransactionEditorScreen(
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (conflict: FinanceConflictException) {
+                        refreshedConflict = refreshAfterConflict(repository, onChanged)
                         error = conflict.message
                     } catch (_: Exception) { error = "取引を削除できませんでした。"
                     } finally { busy = false }
                 }
             }
         })
-    FinanceError(error) { error = null }
+    FinanceError(error) {
+        error = null
+        if (refreshedConflict) onBack()
+    }
 }
 
 @Composable
@@ -327,9 +333,9 @@ fun AccountEditorScreen(
     createCard: Boolean = false,
 ) {
     val opened = rememberSaveable(accountId) {
-        FinanceDomain.rows(state, "accounts").find { accountId != null && it.field("id") == accountId }?.toString()
+        FinanceDomain.rows(state, "accounts").find { accountId != null && it.field("id") == accountId }?.toString().orEmpty()
     }
-    val existing = remember(opened) { opened?.let { JSONObject(it) } }
+    val existing: JSONObject? = remember(opened) { opened.takeIf(String::isNotEmpty)?.let { JSONObject(it) } }
     if (accountId != null && existing == null) {
         FinanceEditorPage("口座の設定", onBack) { Text("口座が見つかりません") }
         return
@@ -362,6 +368,7 @@ fun AccountEditorScreen(
     var confirmDelete by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var refreshedConflict by remember { mutableStateOf(false) }
     val isCard = kind == "credit" || kind == "debit"
     BackHandler(enabled = busy) {}
 
@@ -410,6 +417,7 @@ fun AccountEditorScreen(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (conflict: FinanceConflictException) {
+                refreshedConflict = refreshAfterConflict(repository, onChanged)
                 error = conflict.message
             } catch (_: Exception) { error = "口座を保存できませんでした。入力内容と端末の空き容量を確認してください。"
             } finally { busy = false }
@@ -483,14 +491,29 @@ fun AccountEditorScreen(
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (conflict: FinanceConflictException) {
+                        refreshedConflict = refreshAfterConflict(repository, onChanged)
                         error = conflict.message
                     } catch (_: Exception) { error = "口座を削除できませんでした。"
                     } finally { busy = false }
                 }
             }
         })
-    FinanceError(error) { error = null }
+    FinanceError(error) {
+        error = null
+        if (refreshedConflict) onBack()
+    }
 }
+
+private suspend fun refreshAfterConflict(repository: FinanceRepository, onChanged: (JSONObject) -> Unit): Boolean =
+    try {
+        val current = withContext(Dispatchers.IO) { repository.load() }
+        onChanged(current)
+        true
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        false
+    }
 
 @Composable
 private fun FinanceEditorPage(

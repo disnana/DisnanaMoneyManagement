@@ -134,7 +134,7 @@ class FinanceRepository(context: Context) : Closeable {
         checked
     }
 
-    /** History remains readable after deleting the account that originally owned a row. */
+    /** The UI check is advisory. Protect both ends of a transfer inside the write transaction. */
     @Synchronized
     fun deleteAccount(id: String, expected: JSONObject? = null): JSONObject = transaction { db ->
         val previous = loadOrCreate(db)
@@ -142,6 +142,9 @@ class FinanceRepository(context: Context) : Closeable {
         if (expected != null && !sameJson(accounts.firstOrNull { it.getString("id") == id }, expected)) {
             throw FinanceConflictException()
         }
+        require(previous.transactions.none { row ->
+            row.data.getString("accountId") == id || FinanceDomain.string(row.data, "toAccountId") == id
+        }) { "取引が記録されている口座は削除できません。" }
         val remaining = accounts.filter { it.getString("id") != id }
         val state = JSONObject(previous.state.toString()).put("accounts", JSONArray(remaining))
         writeMetadataAndReindex(db, previous, state)
@@ -152,10 +155,10 @@ class FinanceRepository(context: Context) : Closeable {
     fun listTransactions(from: String, until: String, ledgerId: String? = null): List<JSONObject> = transaction { db ->
         ensureInitialized(db)
         if (ledgerId == null) queryRows(db,
-            "SELECT data FROM finance_transactions WHERE date >= ? AND date < ? ORDER BY date DESC, position",
+            "SELECT id, $inlineTransaction FROM finance_transactions WHERE date >= ? AND date < ? ORDER BY date DESC, position",
             arrayOf(from, until),
         ) else queryRows(db,
-            "SELECT data FROM finance_transactions WHERE ledger_id = ? AND date >= ? AND date < ? ORDER BY date DESC, position",
+            "SELECT id, $inlineTransaction FROM finance_transactions WHERE ledger_id = ? AND date >= ? AND date < ? ORDER BY date DESC, position",
             arrayOf(ledgerId, from, until),
         )
     }
@@ -164,10 +167,10 @@ class FinanceRepository(context: Context) : Closeable {
     fun listByAccount(accountId: String, from: String, until: String): List<JSONObject> = transaction { db ->
         ensureInitialized(db)
         queryRows(db, """
-            SELECT data FROM (
-                SELECT data, date, position FROM finance_transactions WHERE account_id = ? AND date >= ? AND date < ?
+            SELECT id, $inlineTransaction FROM (
+                SELECT id, data, date, position FROM finance_transactions WHERE account_id = ? AND date >= ? AND date < ?
                 UNION ALL
-                SELECT data, date, position FROM finance_transactions
+                SELECT id, data, date, position FROM finance_transactions
                   WHERE destination_id = ? AND date >= ? AND date < ? AND account_id <> ?
             ) ORDER BY date DESC, position
         """.trimIndent(), arrayOf(accountId, from, until, accountId, from, until, accountId))
@@ -178,7 +181,9 @@ class FinanceRepository(context: Context) : Closeable {
         val state = load()
         val document = JSONObject().put("format", backupFormat).put("version", schemaVersion)
             .put("createdAt", Instant.now().toString()).put("state", state)
-        destination.write(document.toString().toByteArray(Charsets.UTF_8))
+        val encoded = document.toString().toByteArray(Charsets.UTF_8)
+        require(encoded.size <= maxBackupBytes) { backupTooLarge }
+        destination.write(encoded)
         destination.flush()
     }
 
@@ -209,20 +214,13 @@ class FinanceRepository(context: Context) : Closeable {
     private fun legacySnapshot(): JSONObject? {
         val file = File(directory, "ExpoSQLiteStorage")
         if (!file.exists()) return null
-        val options = SQLiteDatabase.OpenParams.Builder().addOpenFlags(SQLiteDatabase.OPEN_READONLY)
-            .setErrorHandler(preserveCorruptFile).build()
-        return SQLiteDatabase.openDatabase(file, options).use { db ->
+        return SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY, preserveCorruptFile).use { db ->
             val hasStorage = db.rawQuery("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'storage'", null)
                 .use { it.moveToFirst() }
             if (!hasStorage) return@use null
             for (key in legacyKeys) {
-                db.rawQuery("SELECT value FROM storage WHERE key = ?", arrayOf(key)).use { cursor ->
-                    if (cursor.moveToFirst()) {
-                        check(!cursor.isNull(0)) { corrupt }
-                        val value = parseJsonObject(cursor.getString(0))
-                        return@use FinanceDomain.normalizeState(value)
-                    }
-                }
+                val value = readStoredText(db, "storage", "value", "key", key) ?: continue
+                return@use FinanceDomain.normalizeState(parseJsonObject(value))
             }
             null
         }
@@ -240,24 +238,33 @@ class FinanceRepository(context: Context) : Closeable {
     }
 
     private fun readSnapshot(db: SQLiteDatabase): Snapshot? {
-        val metadata = db.rawQuery("SELECT singleton, data FROM finance_snapshot LIMIT 2", null).use { cursor ->
-            if (!cursor.moveToFirst()) null else {
-                check(cursor.getInt(0) == 1) { corrupt }
-                val state = parseJsonObject(cursor.getString(1))
-                check(!cursor.moveToNext() && !state.has("transactions")) { corrupt }
-                FinanceDomain.normalizeState(state.put("transactions", JSONArray()))
+        val hasMetadata = db.rawQuery("SELECT singleton FROM finance_snapshot LIMIT 2", null).use { cursor ->
+            if (!cursor.moveToFirst()) false else {
+                check(cursor.getInt(0) == 1 && !cursor.moveToNext()) { corrupt }
+                true
             }
         }
-        val rows = db.rawQuery("SELECT id, date, ledger_id, account_id, destination_id, position, data FROM finance_transactions ORDER BY position", null)
+        val metadata = if (hasMetadata) {
+            val value = readStoredText(db, "finance_snapshot", "data", "singleton", "1") ?: error(corrupt)
+            val state = parseJsonObject(value)
+            check(!state.has("transactions")) { corrupt }
+            FinanceDomain.normalizeState(state.put("transactions", JSONArray()))
+        } else null
+        val rows = db.rawQuery(
+            "SELECT id, date, ledger_id, account_id, destination_id, position, $inlineTransaction FROM finance_transactions ORDER BY position",
+            null,
+        )
             .use { cursor ->
-                val entries = ArrayList<Row>(cursor.count)
+                val entries = ArrayList<Row>()
                 val ids = hashSetOf<String>()
                 val accountMap = metadata?.let(::accounts).orEmpty()
                 val ledgers = metadata?.let(FinanceDomain::ledgers).orEmpty()
                 var previousPosition: Double? = null
                 while (cursor.moveToNext()) {
                     check(metadata != null) { corrupt }
-                    val row = parseJsonObject(cursor.getString(6))
+                    val id = cursor.getString(0)
+                    val value = if (cursor.isNull(6)) readStoredText(db, "finance_transactions", "data", "id", id) else cursor.getString(6)
+                    val row = parseJsonObject(value ?: error(corrupt))
                     FinanceDomain.requireStoredTransaction(row)
                     val position = cursor.getDouble(5)
                     val ledgerId = cursor.getString(2)
@@ -305,20 +312,20 @@ class FinanceRepository(context: Context) : Closeable {
         val metadata = merged(JSONObject(), state, excluded = "transactions")
         val values = ContentValues().apply {
             put("singleton", 1)
-            put("data", metadata.toString())
+            put("data", boundedJson(metadata))
         }
         check(db.insertWithOnConflict("finance_snapshot", null, values, SQLiteDatabase.CONFLICT_REPLACE) != -1L) { corrupt }
     }
 
     private fun writeTransaction(db: SQLiteDatabase, row: JSONObject, ledgerId: String, position: Double) {
         val values = ContentValues().apply {
-            put("id", row.getString("id"))
-            put("date", row.getString("date"))
-            put("ledger_id", ledgerId)
-            put("account_id", row.getString("accountId"))
-            put("destination_id", FinanceDomain.string(row, "toAccountId"))
+            put("id", boundedIndexText(row.getString("id")))
+            put("date", boundedIndexText(row.getString("date")))
+            put("ledger_id", boundedIndexText(ledgerId))
+            put("account_id", boundedIndexText(row.getString("accountId")))
+            put("destination_id", boundedIndexText(FinanceDomain.string(row, "toAccountId")))
             put("position", position)
-            put("data", row.toString())
+            put("data", boundedJson(row))
         }
         check(db.insertWithOnConflict("finance_transactions", null, values, SQLiteDatabase.CONFLICT_REPLACE) != -1L) { corrupt }
     }
@@ -326,7 +333,12 @@ class FinanceRepository(context: Context) : Closeable {
     private fun queryRows(db: SQLiteDatabase, query: String, args: Array<String>): List<JSONObject> =
         db.rawQuery(query, args).use { cursor ->
             buildList {
-                while (cursor.moveToNext()) add(parseJsonObject(cursor.getString(0)).also(FinanceDomain::requireStoredTransaction))
+                while (cursor.moveToNext()) {
+                    val value = if (cursor.isNull(1)) {
+                        readStoredText(db, "finance_transactions", "data", "id", cursor.getString(0))
+                    } else cursor.getString(1)
+                    add(parseJsonObject(value ?: error(corrupt)).also(FinanceDomain::requireStoredTransaction))
+                }
             }
         }
 
@@ -365,6 +377,9 @@ class FinanceRepository(context: Context) : Closeable {
         private const val schemaVersion = 1
         private const val backupFormat = "dmm-finance-backup"
         private const val maxBackupBytes = 64 * 1024 * 1024
+        private const val storedTextChunkBytes = 128 * 1024
+        private const val inlineTransaction = "CASE WHEN length(CAST(data AS BLOB)) <= $storedTextChunkBytes THEN data END"
+        private const val backupTooLarge = "バックアップが64 MiBを超えています。"
         private const val corrupt = "保存されている家計データを読み取れません。"
         private const val unsupported = "このバージョンの家計データを開けません。"
         private val legacyKeys = listOf("kakeibo_finance_state_v3", "kakeibo_finance_state_v2", "kakeibo_finance_state_v1")
@@ -452,18 +467,61 @@ class FinanceRepository(context: Context) : Closeable {
             return FinanceDomain.normalizeState(document.optJSONObject("state") ?: throw IllegalArgumentException(FinanceDomain.invalidData))
         }
 
+        /** CursorWindow cannot load a multi-MiB row. Read UTF-8 as bounded BLOB pieces. */
+        private fun readStoredText(
+            db: SQLiteDatabase, table: String, column: String, idColumn: String, id: String,
+        ): String? {
+            val length = db.rawQuery("SELECT length(CAST($column AS BLOB)) FROM $table WHERE $idColumn = ?", arrayOf(id))
+                .use { cursor ->
+                    if (!cursor.moveToFirst()) return null
+                    check(!cursor.isNull(0)) { corrupt }
+                    cursor.getLong(0)
+                }
+            require(length in 0..maxBackupBytes.toLong()) { backupTooLarge }
+            if (length <= storedTextChunkBytes) {
+                return db.rawQuery("SELECT $column FROM $table WHERE $idColumn = ?", arrayOf(id))
+                    .use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else error(corrupt) }
+            }
+            val bytes = ByteArray(length.toInt())
+            var offset = 0
+            while (offset < bytes.size) {
+                val expected = minOf(storedTextChunkBytes, bytes.size - offset)
+                db.rawQuery(
+                    "SELECT substr(CAST($column AS BLOB), ?, ?) FROM $table WHERE $idColumn = ?",
+                    arrayOf((offset + 1).toString(), expected.toString(), id),
+                ).use { cursor ->
+                    check(cursor.moveToFirst() && !cursor.isNull(0)) { corrupt }
+                    val chunk = cursor.getBlob(0)
+                    check(chunk.size == expected) { corrupt }
+                    chunk.copyInto(bytes, offset)
+                }
+                offset += expected
+            }
+            return decodeUtf8(bytes)
+        }
+
+        private fun boundedJson(value: JSONObject): String = value.toString().also { json ->
+            if (json.length > maxBackupBytes / 4) require(json.toByteArray(Charsets.UTF_8).size <= maxBackupBytes) { backupTooLarge }
+        }
+
+        private fun boundedIndexText(text: String?): String? = text.also {
+            require(it == null || it.length <= 16 * 1024) { FinanceDomain.invalidData }
+        }
+
+        private fun decodeUtf8(bytes: ByteArray): String = Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(bytes)).toString()
+
         private fun readBounded(source: InputStream): String {
             val data = ByteArrayOutputStream()
             val bytes = ByteArray(64 * 1024)
             while (true) {
                 val read = source.read(bytes)
                 if (read < 0) break
-                require(read <= maxBackupBytes - data.size()) { "バックアップが64 MiBを超えています。" }
+                require(read <= maxBackupBytes - data.size()) { backupTooLarge }
                 if (read > 0) data.write(bytes, 0, read)
             }
-            return Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(data.toByteArray())).toString()
-                .removePrefix("\uFEFF")
+            return decodeUtf8(data.toByteArray()).removePrefix("\uFEFF")
         }
     }
 }

@@ -3,6 +3,7 @@ package com.disnana.manechan.nativeapp.data
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
+import kotlin.math.floor
 
 /**
  * Compatibility boundary for the Expo FinanceState document. The JSON record remains
@@ -17,6 +18,7 @@ object FinanceDomain {
         "pointUsed", "transferFee", "withholdingTax", "foreignGrossAmount", "fxRate",
         "platformTransferFee", "fxConversionFee", "netJpyAmount", "businessRatio",
     )
+    private const val maxSafeInteger = 9_007_199_254_740_991.0
 
     fun emptyState(): JSONObject = JSONObject()
         .put("accounts", JSONArray().put(JSONObject()
@@ -232,15 +234,22 @@ object FinanceDomain {
             val amount = purchase.opt("amount")
             val month = string(purchase, "month")
             require(purchase.opt("title") is String && purchase.opt("categoryId") is String && actualNumber(amount) &&
-                (amount as Number).toDouble() in 1.0..9_007_199_254_740_991.0 && amount.toDouble() % 1 == 0.0 &&
+                (amount as Number).toDouble() in 1.0..maxSafeInteger && amount.toDouble() % 1 == 0.0 &&
                 month != null && Regex("\\d{4}-(0[1-9]|1[0-2])").matches(month)) { invalidData }
-            if (purchase.has("foreignPrice")) {
+            if (!purchase.isNull("foreignPrice")) {
                 val price = purchase.optJSONObject("foreignPrice") ?: throw IllegalArgumentException(invalidData)
                 require(string(price, "currency") in setOf("USD", "EUR", "GBP", "AUD")) { invalidData }
                 require(listOf("amount", "yenPerUnit", "feeJPY").all { actualNumber(price.opt(it)) }) { invalidData }
-                require(price.getDouble("amount") > 0 && price.getDouble("yenPerUnit") > 0 && price.getDouble("feeJPY") >= 0) {
-                    invalidData
-                }
+                val units = price.getDouble("amount")
+                val rate = price.getDouble("yenPerUnit")
+                val fee = price.getDouble("feeJPY")
+                require(units > 0 && rate > 0 && fee in 0.0..maxSafeInteger && fee % 1 == 0.0) { invalidData }
+                val subtotal = units * rate
+                val whole = floor(subtotal)
+                val rounded = whole + if (subtotal - whole >= 0.5) 1.0 else 0.0
+                val total = rounded + fee
+                require(total in 1.0..maxSafeInteger && total % 1 == 0.0) { invalidData }
+                purchase.put("amount", total.toLong())
             }
         }
         return state
