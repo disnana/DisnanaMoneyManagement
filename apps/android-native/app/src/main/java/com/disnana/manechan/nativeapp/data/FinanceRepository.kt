@@ -428,6 +428,33 @@ class FinanceRepository(context: Context) : Closeable {
     fun attachmentGeneration(): String? = transaction(work = ::readAttachmentGeneration)
 
     @Synchronized
+    internal fun retiredAttachmentGenerations(): List<String> = transaction { db ->
+        val active = readAttachmentGeneration(db)
+        if (active == null || !hasAttachmentRetirementQueue(db)) return@transaction emptyList()
+        db.rawQuery(
+            "SELECT generation FROM native_attachment_retirement WHERE generation <> ? ORDER BY rowid LIMIT 4",
+            arrayOf(active),
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) add(cursor.getString(0).also { check(generationPattern.matches(it)) { corrupt } })
+            }
+        }
+    }
+
+    @Synchronized
+    internal fun canReclaimAttachments(generation: String): Boolean = transaction { db ->
+        canReclaimAttachments(db, generation)
+    }
+
+    @Synchronized
+    internal fun finishAttachmentReclamation(generation: String, removed: Boolean): Unit = transaction { db ->
+        if (canReclaimAttachments(db, generation)) {
+            db.delete("native_attachment_retirement", "generation = ?", arrayOf(generation))
+            if (!removed) db.execSQL("INSERT INTO native_attachment_retirement VALUES (?)", arrayOf(generation))
+        }
+    }
+
+    @Synchronized
     fun <T> withAttachmentOwner(expectedGeneration: String?, transactionId: String, block: () -> T): T =
         transaction { db ->
             if (readAttachmentGeneration(db) != expectedGeneration) throw FinanceConflictException()
@@ -522,13 +549,34 @@ class FinanceRepository(context: Context) : Closeable {
     }
 
     private fun rotateAttachmentGeneration(db: SQLiteDatabase) {
+        val previous = readAttachmentGeneration(db)
         db.execSQL("""
             CREATE TABLE IF NOT EXISTS native_attachment_generation (
                 singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
                 generation TEXT NOT NULL
             )
         """.trimIndent())
-        db.execSQL("INSERT OR REPLACE INTO native_attachment_generation VALUES (1, ?)", arrayOf(UUID.randomUUID().toString()))
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS native_attachment_retirement (generation TEXT NOT NULL UNIQUE)
+        """.trimIndent())
+        val next = generateSequence { UUID.randomUUID().toString() }.take(8)
+            .first { it != previous && !attachmentRetirementContains(db, it) }
+        if (previous != null) db.execSQL("INSERT INTO native_attachment_retirement VALUES (?)", arrayOf(previous))
+        db.execSQL("INSERT OR REPLACE INTO native_attachment_generation VALUES (1, ?)", arrayOf(next))
+    }
+
+    private fun hasAttachmentRetirementQueue(db: SQLiteDatabase): Boolean = db.rawQuery(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'native_attachment_retirement'", null,
+    ).use { it.moveToFirst() }
+
+    private fun attachmentRetirementContains(db: SQLiteDatabase, generation: String): Boolean = db.rawQuery(
+        "SELECT 1 FROM native_attachment_retirement WHERE generation = ?", arrayOf(generation),
+    ).use { it.moveToFirst() }
+
+    private fun canReclaimAttachments(db: SQLiteDatabase, generation: String): Boolean {
+        if (!generationPattern.matches(generation)) return false
+        val active = readAttachmentGeneration(db) ?: return false
+        return active != generation && hasAttachmentRetirementQueue(db) && attachmentRetirementContains(db, generation)
     }
 
     private fun readSnapshot(db: SQLiteDatabase): Snapshot? {

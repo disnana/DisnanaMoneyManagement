@@ -13,10 +13,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.fragment.app.FragmentActivity
 import com.disnana.manechan.nativeapp.attachments.AttachmentCompressionSettingsScreen
+import com.disnana.manechan.nativeapp.attachments.AttachmentRetirement
 import com.disnana.manechan.nativeapp.attachments.TransactionAttachmentsScreen
 import com.disnana.manechan.nativeapp.data.FinanceDomain
 import com.disnana.manechan.nativeapp.data.FinanceRepository
@@ -143,6 +145,7 @@ private fun NativeRoot(
     haptics: Boolean, onHapticsChange: (Boolean) -> Unit,
     reduceMotion: Boolean, onReduceMotionChange: (Boolean) -> Unit,
 ) {
+    val application = LocalContext.current.applicationContext
     var snapshot by remember { mutableStateOf<JSONObject?>(null) }
     var attachmentOwner by remember { mutableStateOf<AttachmentOwner?>(null) }
     var attachmentOwnerError by remember { mutableStateOf<JSONObject?>(null) }
@@ -210,7 +213,9 @@ private fun NativeRoot(
 
     LaunchedEffect(loadAttempt) {
         loadError = false
-        val result = withContext(Dispatchers.IO) { runCatching { repository.load() } }
+        val result = withContext(Dispatchers.IO) {
+            runCatching { repository.load() }.also { AttachmentRetirement.start(application, repository, it.isSuccess) }
+        }
         result.onSuccess(::update).onFailure { loadError = true }
     }
     LaunchedEffect(snapshot) {

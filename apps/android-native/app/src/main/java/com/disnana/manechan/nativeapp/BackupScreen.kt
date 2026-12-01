@@ -157,7 +157,7 @@ internal fun BackupScreen(
             text = {
                 val accounts = data.optJSONArray("accounts")?.length() ?: 0
                 val transactions = data.optJSONArray("transactions")?.length() ?: 0
-                Text("口座 ${accounts}件 · 取引 ${transactions}件\n保存先の家計データを、選んだファイルの内容で置き換えます。添付も引き継ぐ場合は、先に画像を書き出してください。")
+                Text("口座 ${accounts}件 · 取引 ${transactions}件\n選んだファイルで家計データを置き換えます。現在の添付画像は消えるため、引き継ぐ場合は先に画像を書き出してください。")
             },
             confirmButton = {
                 TextButton(enabled = !busy, onClick = {
@@ -218,7 +218,7 @@ internal fun BackupScreen(
             text = {
                 val accounts = state?.let { FinanceDomain.rows(it, "accounts").size } ?: 0
                 val transactions = state?.let { FinanceDomain.rows(it, "transactions").size } ?: 0
-                Text("口座 ${accounts}件 · 取引 ${transactions}件\n現在の口座・取引・予算・貯金目標などが消えます。この操作は元に戻せません。添付を引き継ぐ場合は、先に画像を書き出してください。")
+                Text("口座 ${accounts}件 · 取引 ${transactions}件\n現在の口座・取引・予算・貯金目標・添付画像などが消えます。必要な画像は先に書き出してください。この操作は元に戻せません。")
             },
             confirmButton = { TextButton(enabled = !busy, onClick = {
                 replacement = null

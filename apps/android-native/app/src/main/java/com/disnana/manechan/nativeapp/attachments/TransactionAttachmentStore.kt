@@ -15,7 +15,7 @@ internal data class TransactionAttachment(val name: String, val file: File, val 
 internal class TransactionAttachmentStore(context: Context, generation: String? = null) {
     private val application = context.applicationContext
     private val root = if (generation == null) File(application.noBackupFilesDir, "transaction-attachments-v1")
-    else File(File(application.noBackupFilesDir, "transaction-attachment-generations"), checkedGeneration(generation))
+    else File(File(application.noBackupFilesDir, attachmentGenerationDirectory), checkedGeneration(generation))
     private val links = File(root, "links")
     private val images = File(root, "images")
 
