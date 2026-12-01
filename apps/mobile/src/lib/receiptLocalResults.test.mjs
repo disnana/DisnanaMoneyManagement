@@ -15,7 +15,8 @@ vi.mock('./androidReceiptClient', async (importOriginal) => ({ ...(await importO
 
 import {
   deleteLocalReceiptResult, listLocalReceiptResults, readLocalReceiptResult, readPendingReceipt, receivePendingReceiptResult,
-  reservePendingReceipt, saveLocalReceiptResult, subscribeLocalReceiptResults, watchPendingReceiptResult, writePendingReceipt,
+  refreshPendingReceiptStatus, reservePendingReceipt, saveLocalReceiptResult, subscribeLocalReceiptResults,
+  subscribePendingReceiptStatus, watchPendingReceiptResult, writePendingReceipt,
 } from './receiptLocalResults';
 import { ReceiptAPIError } from './androidReceiptClient';
 
@@ -45,6 +46,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 describe('local Android receipt results', () => {
@@ -188,19 +190,86 @@ describe('local Android receipt results', () => {
 
   it('backs off batch polling and stops absent status polling without clearing the pointer', async () => {
     vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
     const controller = new AbortController();
     const pointer = { id: 'job-1', startedAt: Date.now() };
     writePendingReceipt(accountA, pointer);
     mocks.getJob.mockResolvedValue({ id: pointer.id, mode: 'batch', state: 'PROCESSING', settled: false });
     watchPendingReceiptResult(accountA, controller.signal);
-    await vi.advanceTimersByTimeAsync(29_000);
+    await vi.advanceTimersByTimeAsync(59_999);
     expect(mocks.getJob).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(1_100);
+    await vi.advanceTimersByTimeAsync(1);
     expect(mocks.getJob).toHaveBeenCalledTimes(2);
     mocks.getJob.mockRejectedValue(new ReceiptAPIError(404, 'receipt_not_found'));
     await vi.advanceTimersByTimeAsync(600_000);
-    expect(mocks.getJob).toHaveBeenCalledTimes(4);
+    expect(mocks.getJob).toHaveBeenCalledTimes(3);
     expect(readPendingReceipt(accountA)).toEqual(pointer);
+    controller.abort();
+  });
+
+  it('shares status and refreshes across result screens without requesting in parallel', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    const controller = new AbortController();
+    const pointer = { id: 'job-1', startedAt: Date.now() };
+    writePendingReceipt(accountA, pointer);
+    let finish;
+    mocks.getJob.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    watchPendingReceiptResult(accountA, controller.signal);
+    const action = vi.fn();
+    const unlink = subscribePendingReceiptStatus(accountA, action);
+    await vi.advanceTimersByTimeAsync(1);
+    refreshPendingReceiptStatus(accountA);
+    await vi.advanceTimersByTimeAsync(30);
+    expect(mocks.getJob).toHaveBeenCalledTimes(1);
+    const job = { id: pointer.id, mode: 'standard', state: 'PROCESSING', settled: false };
+    finish(job);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(action).toHaveBeenCalledWith({ id: pointer.id, job });
+    const later = vi.fn();
+    const unlinkLater = subscribePendingReceiptStatus(accountA, later);
+    expect(later).toHaveBeenCalledWith({ id: pointer.id, job });
+    mocks.getJob.mockResolvedValueOnce(completed(pointer.id));
+    refreshPendingReceiptStatus(accountA);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(mocks.getJob).toHaveBeenCalledTimes(2);
+    expect(readPendingReceipt(accountA)).toBeUndefined();
+    expect(readLocalReceiptResult(accountA, pointer.id)).toEqual(completed(pointer.id));
+    expect(later).toHaveBeenLastCalledWith({ id: pointer.id, job: completed(pointer.id) });
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(mocks.getJob).toHaveBeenCalledTimes(2);
+    unlinkLater();
+    unlink();
+  });
+
+  it('uses a valid server hint, bounds distant estimates, and uses jittered polling for an invalid hint', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0.75);
+    const controller = new AbortController();
+    const pointer = { id: 'job-1', startedAt: Date.now() };
+    writePendingReceipt(accountA, pointer);
+    const job = { id: pointer.id, mode: 'background', state: 'PROCESSING', settled: false };
+    mocks.getJob.mockResolvedValueOnce({ ...job, next_poll_at: new Date(Date.now() + 45_000).toISOString() })
+      .mockResolvedValueOnce({ ...job, next_poll_at: new Date(Date.now() + 900_000).toISOString() })
+      .mockResolvedValueOnce({ ...job, state: 'SETTLING', next_poll_at: 'tomorrow' })
+      .mockResolvedValueOnce(completed(pointer.id));
+    const unlink = subscribePendingReceiptStatus(accountA, vi.fn());
+    watchPendingReceiptResult(accountA, controller.signal);
+    await vi.advanceTimersByTimeAsync(48_374);
+    expect(mocks.getJob).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(mocks.getJob).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(mocks.getJob).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(mocks.getJob).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(31_499);
+    expect(mocks.getJob).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(mocks.getJob).toHaveBeenCalledTimes(4);
+    expect(readPendingReceipt(accountA)).toBeUndefined();
+    unlink();
     controller.abort();
   });
 });

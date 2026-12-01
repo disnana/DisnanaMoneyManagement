@@ -72,6 +72,7 @@ export type ReceiptJob = {
   maximum_credit: number;
   final_credit: number | null;
   deadline?: string;
+  next_poll_at?: unknown;
   result_expires_at?: string | null;
   result_expired?: boolean;
   groups: {
@@ -165,9 +166,15 @@ function money(value: unknown) {
   return value === null || typeof value === 'number' && Number.isSafeInteger(value);
 }
 
-function timestamp(value: unknown) {
+function timestamp(value: unknown): value is string {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(value) &&
     Number.isFinite(Date.parse(value));
+}
+
+// An optional scheduling hint must never make an otherwise valid result unavailable.
+export function getReceiptNextPollTime(job: ReceiptJob) {
+  const value = job.next_poll_at;
+  return timestamp(value) ? Date.parse(value) : undefined;
 }
 
 function isReceiptDocument(value: unknown): value is ReceiptDocument {
