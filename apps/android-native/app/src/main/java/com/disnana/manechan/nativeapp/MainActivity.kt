@@ -37,13 +37,14 @@ import com.disnana.manechan.nativeapp.flows.TransactionEditorScreen
 import com.disnana.manechan.nativeapp.flows.TransactionsScreen
 import com.disnana.manechan.nativeapp.flows.finishNativeGuide
 import com.disnana.manechan.nativeapp.flows.shouldShowNativeGuide
+import com.disnana.manechan.nativeapp.receipt.ReceiptFinanceTarget
 import com.disnana.manechan.nativeapp.receipt.ReceiptScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.time.YearMonth
 
-class MainActivity : ComponentActivity() {
+class ManeContentActivity : ComponentActivity() {
     private val repository by lazy { FinanceRepository(applicationContext) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,6 +53,9 @@ class MainActivity : ComponentActivity() {
         val preferences = getSharedPreferences("mane-native-preferences", MODE_PRIVATE)
         val storedAppearance = preferences.getString("appearance", "system") ?: "system"
         setContent {
+            LaunchedEffect(Unit) {
+                withContext(Dispatchers.IO) { runCatching { NativeLauncherIcons(applicationContext).recover() } }
+            }
             var appearance by rememberSaveable { mutableStateOf(storedAppearance) }
             var haptics by rememberSaveable { mutableStateOf(preferences.getBoolean("haptics", true)) }
             var reduceMotion by rememberSaveable { mutableStateOf(preferences.getBoolean("reduceMotion", false)) }
@@ -83,7 +87,7 @@ class MainActivity : ComponentActivity() {
 
 private enum class Page {
     Tab, Settings, Backup, EditTransaction, AccountDetails, EditAccount, AddCard, Search, Receipt, Categories, Ledgers,
-    Planning, Attachments, AttachmentCompression, CardStatement, CardPayment, AccountExpense, Tax, Advances,
+    Planning, Attachments, AttachmentCompression, AppIcon, CardStatement, CardPayment, AccountExpense, Tax, Advances,
 }
 
 private data class AttachmentOwner(val state: JSONObject, val generation: String?)
@@ -245,6 +249,7 @@ private fun NativeRoot(
                         onCategories = { navigate(Page.Categories) }, onLedgers = { navigate(Page.Ledgers) },
                         onTax = { navigate(Page.Tax) }, onAdvances = { navigate(Page.Advances) },
                         onAttachmentCompression = { navigate(Page.AttachmentCompression) },
+                        onAppIcon = { navigate(Page.AppIcon) },
                         haptics = haptics, onHapticsChange = onHapticsChange,
                         reduceMotion = reduceMotion, onReduceMotionChange = onReduceMotionChange)
                     page == Page.Categories -> CategorySettingsScreen(state, repository, ::update, ::back)
@@ -273,10 +278,14 @@ private fun NativeRoot(
                         }
                     }
                     page == Page.AttachmentCompression -> AttachmentCompressionSettingsScreen(::back)
+                    page == Page.AppIcon -> LauncherIconSettings(::back)
                     page == Page.Search -> pageStates.SaveableStateProvider(Page.Search.name) {
                         TransactionSearchScreen(state, activeLedgerId, ::selectLedger, { navigate(Page.EditTransaction, it) }, ::back)
                     }
-                    page == Page.Receipt -> ReceiptScreen(client = null, onBack = ::back)
+                    page == Page.Receipt -> ReceiptScreen(
+                        client = null, accountId = null,
+                        finance = ReceiptFinanceTarget(state, repository, activeLedgerId, ::update), onBack = ::back,
+                    )
                 }
             }
             if (state != null && page == Page.Tab && !showGuide) {

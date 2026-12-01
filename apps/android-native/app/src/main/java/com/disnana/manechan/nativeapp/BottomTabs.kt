@@ -11,8 +11,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.List
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -22,9 +20,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -92,25 +95,37 @@ internal fun BottomTabs(selected: MainTab, reducedMotion: Boolean, vibration: Bo
 
 @Composable
 private fun TabIcon(tab: MainTab, tint: Color) {
-    when (tab) {
-        MainTab.Home -> Icon(Icons.Default.Home, null, Modifier.size(21.dp), tint = tint)
-        MainTab.Transactions -> Icon(Icons.Default.List, null, Modifier.size(21.dp), tint = tint)
-        MainTab.Analytics -> Canvas(Modifier.size(21.dp)) {
-            val inset = size.width * 0.10f
-            val diameter = size.width - inset * 2
-            val bounds = Size(diameter, diameter)
-            val origin = Offset(inset, inset)
-            drawArc(tint, 0f, 268f, true, origin, bounds)
-            drawArc(tint, 273f, 82f, true, origin + Offset(size.width * 0.06f, -size.width * 0.06f), bounds)
+    Canvas(Modifier.size(21.dp)) {
+        val unit = size.minDimension / 24f
+        val outline = Stroke(2f * unit, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        fun point(x: Float, y: Float) = Offset(x * unit, y * unit)
+        fun shape(vararg vertices: Pair<Int, Int>) = Path().apply {
+            vertices.forEachIndexed { index, (x, y) ->
+                if (index == 0) moveTo(x * unit, y * unit) else lineTo(x * unit, y * unit)
+            }
+            close()
         }
-        MainTab.Accounts -> Canvas(Modifier.size(21.dp)) {
-            val w = size.width
-            val h = size.height
-            drawRoundRect(tint, Offset(w * .08f, h * .23f), Size(w * .84f, h * .62f),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * .08f))
-            drawLine(tint, Offset(w * .18f, h * .23f), Offset(w * .79f, h * .10f), strokeWidth = w * .085f)
-            drawCircle(color = tint.copy(alpha = .4f), radius = w * .074f, center = Offset(w * .73f, h * .54f),
-                blendMode = androidx.compose.ui.graphics.BlendMode.DstOut)
+        fun line(x: Int, y: Int, x2: Int, y2: Int) =
+            drawLine(tint, point(x.toFloat(), y.toFloat()), point(x2.toFloat(), y2.toFloat()), outline.width, cap = StrokeCap.Round)
+        when (tab) {
+            MainTab.Home -> drawPath(shape(4 to 10, 12 to 3, 20 to 10, 20 to 21, 14 to 21,
+                14 to 14, 10 to 14, 10 to 21, 4 to 21), tint, style = outline)
+            MainTab.Transactions -> {
+                drawPath(shape(5 to 4, 7 to 6, 9 to 4, 11 to 6, 13 to 4, 15 to 6, 17 to 4, 19 to 6, 21 to 4,
+                    21 to 20, 19 to 21, 4 to 21, 4 to 18, 5 to 18), tint, style = outline)
+                line(8, 9, 15, 9); line(8, 12, 15, 12); line(8, 15, 13, 15)
+            }
+            MainTab.Analytics -> {
+                drawCircle(tint, radius = 9 * unit, center = point(12f, 12f), style = outline)
+                line(12, 3, 12, 21); line(12, 12, 21, 12)
+            }
+            MainTab.Accounts -> {
+                drawRoundRect(tint, topLeft = point(3f, 4f), size = Size(17 * unit, 16 * unit),
+                    cornerRadius = CornerRadius(1.5f * unit), style = outline)
+                drawRoundRect(tint, topLeft = point(13f, 8f), size = Size(9 * unit, 8 * unit),
+                    cornerRadius = CornerRadius(1.5f * unit), style = outline)
+                drawCircle(tint, radius = 1.1f * unit, center = point(17f, 12f))
+            }
         }
     }
 }

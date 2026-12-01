@@ -295,14 +295,7 @@ private fun AnalyticsCategoryScreen(
 
 @Composable
 internal fun AnalyticsMonthRow(month: YearMonth, onMonthChange: (String) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        TextButton(onClick = { onMonthChange(month.minusMonths(1).toString()) }) { Text("前月") }
-        Text(analyticsMonthLabel(month), style = MaterialTheme.typography.titleMedium)
-        TextButton(onClick = { onMonthChange(month.plusMonths(1).toString()) }) { Text("翌月") }
-    }
+    FinanceMonthHeader(month, onChange = { onMonthChange(it.toString()) }, plainSurface = true)
 }
 
 @Composable

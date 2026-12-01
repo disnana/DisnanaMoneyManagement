@@ -1,10 +1,83 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application android:allowBackup="false" android:icon="@drawable/mane_icon" android:label="マネーちゃん Native（実験版）" android:theme="@style/Theme.ManeChan">
-        <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
+    <application android:allowBackup="false" android:icon="@mipmap/mane_launcher_smile_mint" android:roundIcon="@mipmap/mane_launcher_smile_mint"
+        android:label="マネーちゃん Native（実験版）" android:theme="@style/Theme.ManeChan">
+        <activity android:name=".ManeContentActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".MainActivity" android:exported="true" android:excludeFromRecents="true"
+            android:taskAffinity="" android:theme="@android:style/Theme.NoDisplay">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".LauncherEntryActivity" android:exported="false" android:excludeFromRecents="true"
+            android:taskAffinity="" android:theme="@android:style/Theme.NoDisplay" />
+        <receiver android:name=".LauncherUpdateReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <activity-alias android:name="${applicationId}.LauncherIcon_smile_teal" android:targetActivity=".LauncherEntryActivity"
+            android:exported="true" android:enabled="false" android:icon="@mipmap/mane_launcher_smile_teal">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name="${applicationId}.LauncherIcon_smile_auto" android:targetActivity=".LauncherEntryActivity"
+            android:exported="true" android:enabled="false" android:icon="@mipmap/mane_launcher_smile_auto">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name="${applicationId}.LauncherIcon_smirk_mint" android:targetActivity=".LauncherEntryActivity"
+            android:exported="true" android:enabled="false" android:icon="@mipmap/mane_launcher_smirk_mint">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name="${applicationId}.LauncherIcon_smirk_teal" android:targetActivity=".LauncherEntryActivity"
+            android:exported="true" android:enabled="false" android:icon="@mipmap/mane_launcher_smirk_teal">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name="${applicationId}.LauncherIcon_smirk_auto" android:targetActivity=".LauncherEntryActivity"
+            android:exported="true" android:enabled="false" android:icon="@mipmap/mane_launcher_smirk_auto">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name="${applicationId}.LauncherIcon_ledger_mint" android:targetActivity=".LauncherEntryActivity"
+            android:exported="true" android:enabled="false" android:icon="@mipmap/mane_launcher_ledger_mint">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name="${applicationId}.LauncherIcon_ledger_teal" android:targetActivity=".LauncherEntryActivity"
+            android:exported="true" android:enabled="false" android:icon="@mipmap/mane_launcher_ledger_teal">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name="${applicationId}.LauncherIcon_ledger_auto" android:targetActivity=".LauncherEntryActivity"
+            android:exported="true" android:enabled="false" android:icon="@mipmap/mane_launcher_ledger_auto">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name="${applicationId}.LauncherIcon_classic" android:targetActivity=".LauncherEntryActivity"
+            android:exported="true" android:enabled="false" android:icon="@mipmap/mane_launcher_classic">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
     </application>
 </manifest>

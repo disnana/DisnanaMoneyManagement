@@ -67,6 +67,39 @@ class FinanceRepository(context: Context) : Closeable {
     @Synchronized
     fun upsertTransactions(transactions: List<JSONObject>): JSONObject = applyTransactions(transactions)
 
+    @Synchronized
+    internal fun postReceiptExpenses(
+        rows: List<JSONObject>,
+        sourceId: String,
+        expectedAccount: JSONObject,
+        expectedLedger: JSONObject,
+        expectedCategories: List<JSONObject>,
+    ): JSONObject = transaction { db ->
+        val snapshot = loadOrCreate(db)
+        val accountId = expectedAccount.getString("id")
+        val ledgerId = expectedLedger.getString("id")
+        val categories = FinanceDomain.categories(snapshot.state, "expense").associateBy { it.getString("id") }
+        val categoryIds = expectedCategories.map { it.getString("id") }.toSet()
+        val accounts = accounts(snapshot.state)
+        val account = accounts[accountId]
+        val ledger = FinanceDomain.ledgers(snapshot.state).firstOrNull { it.getString("id") == ledgerId }
+        if (snapshot.transactions.any { it.data.getString("id").startsWith("${sourceId}_") }) {
+            throw ReceiptExpenseAlreadyPostedException()
+        }
+        if (!sameJson(account, expectedAccount) || !sameJson(ledger, expectedLedger) ||
+            expectedCategories.any { !sameJson(categories[it.getString("id")], it) }
+        ) throw FinanceConflictException()
+        if (account?.optString("type") == "debit" &&
+            accounts[account.optString("linkedBankAccountId")]?.optString("type") != "bank"
+        ) throw FinanceConflictException()
+        require(rows.isNotEmpty() && rows.withIndex().all { (index, row) ->
+            row.getString("id") == "${sourceId}_$index" && row.getString("type") == "expense" &&
+                row.getString("accountId") == accountId && row.getString("ledgerId") == ledgerId &&
+                row.getString("categoryId") in categoryIds
+        }) { FinanceDomain.invalidData }
+        writeTransactionChanges(db, snapshot, rows)
+    }
+
     private fun applyTransactions(transactions: List<JSONObject>, expected: JSONObject? = null): JSONObject = transaction { db ->
         writeTransactionChanges(db, loadOrCreate(db), transactions, expected)
     }
@@ -781,3 +814,5 @@ class FinanceRepository(context: Context) : Closeable {
         }
     }
 }
+
+internal class ReceiptExpenseAlreadyPostedException : IllegalStateException()

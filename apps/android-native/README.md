@@ -16,7 +16,7 @@ RustをGradleとは別にビルドする場合は `./build-rust-android.sh /path
 
 ```sh
 adb install -r app/build/outputs/apk/debug/app-debug.apk
-adb shell am start -n com.disnana.mane_chan.native/com.disnana.manechan.nativeapp.MainActivity
+adb shell am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p com.disnana.mane_chan.native
 cargo test --manifest-path rust/Cargo.toml --locked
 cargo run --release --manifest-path rust/Cargo.toml --example large_ledger
 ```

@@ -6,20 +6,27 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -33,28 +40,40 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.disnana.manechan.nativeapp.data.FinanceDomain
-import org.json.JSONArray
-import org.json.JSONObject
 import java.math.RoundingMode
 import java.text.NumberFormat
 import java.time.LocalDate
@@ -65,10 +84,13 @@ import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+import org.json.JSONArray
+import org.json.JSONObject
 
 internal val FinanceCardShape = RoundedCornerShape(20.dp)
 private val japanese = Locale.JAPAN
 private val dayLabel = DateTimeFormatter.ofPattern("M月d日（E）", japanese)
+private val homeDayLabel = DateTimeFormatter.ofPattern("M/d (E)", japanese)
 internal val transactionTypes = listOf("income" to "収入", "expense" to "支出", "transfer" to "振替")
 internal val accountTypes = listOf(
     "bank" to "銀行口座", "cash" to "現金・財布", "emoney" to "電子マネー・QR",
@@ -175,75 +197,104 @@ fun HomeScreen(
     val total = shownAccounts.sumOf { balances[accountId(it)] ?: 0.0 }
     val recent = monthTransactions.sortedByDescending { it.field("date") }.take(6)
 
-    FinanceList("ホーム", actions = {
-        if (onPlanning != null) FinanceIconAction("予算・計画", Glyph.Plan, onPlanning)
-        FinanceIconAction("設定", Glyph.Settings, onSettings)
+    FinanceList("ホーム", homeStyle = true, actions = {
+        if (onPlanning != null) HomeHeaderAction("予算・計画", settings = false, onClick = onPlanning)
+        HomeHeaderAction("設定", settings = true, onClick = onSettings)
     }) {
         item {
-            FinanceCard(border = true, fill = palette.primary.copy(alpha = 0.04f).over(palette.surface)) {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 18.dp, end = 12.dp, top = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                        Text("現在の総資産", Modifier.semantics { heading() }, fontWeight = FontWeight.Bold)
-                        FinanceIconAction(
-                            if (hidden) "総資産を表示" else "総資産を隠す", Glyph.Visibility, { hidden = !hidden },
-                            outlined = false,
-                        )
+            FinanceCard(border = true, homeStyle = true, fill = palette.primary.copy(alpha = 0.04f).over(palette.surface)) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val fontScale = LocalDensity.current.fontScale
+                        val title: @Composable () -> Unit = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("現在の総資産", Modifier.semantics { heading() }, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                IconButton(onClick = { hidden = !hidden }, modifier = Modifier.size(48.dp).semantics {
+                                    contentDescription = if (hidden) "総資産を表示" else "総資産を隠す"
+                                }) {
+                                    FinanceGlyph(if (hidden) Glyph.VisibilityOff else Glyph.Visibility, palette.onSurfaceVariant, Modifier.size(17.dp))
+                                }
+                            }
+                        }
+                        if (maxWidth < 250.dp || fontScale >= 1.4f) {
+                            Column(horizontalAlignment = Alignment.Start) {
+                                title()
+                                LedgerControl(state, ledger, homeStyle = true) { onActiveLedgerChange(it.takeIf(String::isNotBlank)) }
+                            }
+                        } else {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                title()
+                                LedgerControl(state, ledger, homeStyle = true) { onActiveLedgerChange(it.takeIf(String::isNotBlank)) }
+                            }
+                        }
                     }
-                    LedgerControl(state, ledger) { onActiveLedgerChange(it.takeIf(String::isNotBlank)) }
+                    Text(
+                        if (hidden) "¥・・・・・・" else yen(total),
+                        modifier = Modifier.fillMaxWidth().semantics {
+                            if (hidden) contentDescription = "総資産は非表示"
+                        },
+                        color = if (hidden) palette.onSurface else amountColor(total),
+                        fontSize = 37.sp, lineHeight = 47.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, style = TextStyle(fontFeatureSettings = "tnum"),
+                    )
                 }
-                Text(
-                    if (hidden) "¥・・・・・・" else yen(total),
-                    Modifier.padding(start = 18.dp, end = 18.dp, bottom = 16.dp),
-                    color = if (hidden) palette.onSurface else amountColor(total),
-                    fontSize = 36.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
         }
-        item { FinanceSection("月の収支") }
-        item { CashFlowCard(month, monthTransactions, onMonthChange) }
-        item { FinanceSection("口座別残高", "口座を見る", onAccounts) }
         item {
-            FinanceCard(border = true) {
-                val visible = if (revealAll) ordinaryAccounts else ordinaryAccounts.take(4)
-                if (visible.isEmpty()) EmptyFinanceRow("この家計グループに表示する口座がありません")
-                visible.forEachIndexed { index, account ->
-                    if (index > 0) FinanceDivider()
-                    FinanceAccountRow(account, balances[accountId(account)] ?: 0.0) { onOpenAccount(accountId(account)) }
-                }
-                if (ordinaryAccounts.size > 4) {
-                    FinanceDivider()
-                    TextButton(onClick = { revealAll = !revealAll }, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (revealAll) "口座を折りたたむ" else "残りの${ordinaryAccounts.size - 4}件を表示")
-                    }
-                }
+            Column(Modifier.padding(top = 16.dp)) {
+                HomeSectionTitle("月の収支")
+                Spacer(Modifier.height(8.dp))
+                CashFlowCard(month, monthTransactions, onMonthChange, homeStyle = true)
             }
         }
-        if (cards.isNotEmpty()) {
-            item { FinanceSection("カードの支払い") }
-            item {
-                FinanceCard(border = true) {
-                    cards.forEachIndexed { index, account ->
+        item {
+            Column {
+                HomeSectionTitle("口座別残高", "口座を見る", onAccounts)
+                FinanceCard(border = true, homeStyle = true) {
+                    val visible = if (revealAll) ordinaryAccounts else ordinaryAccounts.take(4)
+                    if (visible.isEmpty()) EmptyFinanceRow("この家計グループに表示する口座がありません")
+                    visible.forEachIndexed { index, account ->
                         if (index > 0) FinanceDivider()
-                        val statement = statements.getValue(accountId(account))
-                        val warning = paymentWarning(account, month, statement.remaining, today) ?:
-                            paymentWarning(account, month.plusMonths(1), statement.nextRemaining, today)
-                        FinanceAccountRow(account, -statement.remaining, "${monthLabel(month)}分の残額", warning) {
+                        FinanceAccountRow(account, balances[accountId(account)] ?: 0.0, homeStyle = true) {
                             onOpenAccount(accountId(account))
+                        }
+                    }
+                    if (ordinaryAccounts.size > 4) {
+                        FinanceDivider()
+                        TextButton(onClick = { revealAll = !revealAll }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                            Text(if (revealAll) "口座を折りたたむ" else "残りの${ordinaryAccounts.size - 4}件を表示")
                         }
                     }
                 }
             }
         }
-        item { FinanceSection("最近の取引", "すべて見る", onTransactions) }
+        if (cards.isNotEmpty()) {
+            item {
+                Column(Modifier.padding(top = 16.dp)) {
+                    HomeSectionTitle("カードの支払い")
+                    Spacer(Modifier.height(8.dp))
+                    FinanceCard(border = true, homeStyle = true) {
+                        cards.forEachIndexed { index, account ->
+                            if (index > 0) FinanceDivider()
+                            val statement = statements.getValue(accountId(account))
+                            val warning = paymentWarning(account, month, statement.remaining, today) ?:
+                                paymentWarning(account, month.plusMonths(1), statement.nextRemaining, today)
+                            FinanceAccountRow(account, -statement.remaining, "${monthLabel(month)}分の残額", warning, homeStyle = true) {
+                                onOpenAccount(accountId(account))
+                            }
+                        }
+                    }
+                }
+            }
+        }
         item {
-            FinanceCard {
-                if (recent.isEmpty()) EmptyFinanceRow("この月の取引はまだありません")
-                recent.forEach { tx -> FinanceTransactionRow(state, tx, true, false) { onEdit(tx.field("id")) } }
+            Column {
+                HomeSectionTitle("最近の取引", "すべて見る", onTransactions)
+                FinanceCard {
+                    if (recent.isEmpty()) EmptyFinanceRow("この月の取引はまだありません")
+                    recent.forEach { tx -> FinanceTransactionRow(state, tx, true, false, homeStyle = true) { onEdit(tx.field("id")) } }
+                }
             }
         }
     }
@@ -733,19 +784,25 @@ internal fun bankCardWithdrawals(
 
 @Composable
 private fun FinanceAccountRow(
-    account: JSONObject, balance: Double, valueLabel: String? = null, warning: String? = null, onClick: () -> Unit,
+    account: JSONObject, balance: Double, valueLabel: String? = null, warning: String? = null,
+    homeStyle: Boolean = false, onClick: () -> Unit,
 ) {
     val type = account.field("type")
     val detail = listOf(accountTypeName(type), account.field("institution"), valueLabel.orEmpty())
         .filter { it.isNotBlank() }.joinToString(" · ") + warning?.let { "\n$it" }.orEmpty()
     FinanceValueRow(account.field("name"), detail, yen(balance), amountColor(balance),
         if (paymentCard(account)) Glyph.Card else if (type == "bank" || type == "foreign_bank") Glyph.Bank else Glyph.Wallet,
-        onClick)
+        onClick, homeStyle = homeStyle, badgeTone = if (homeStyle) when (type) {
+            "credit" -> Color(0xFF8167BF)
+            "bank", "foreign_bank" -> MaterialTheme.colorScheme.secondary
+            else -> MaterialTheme.colorScheme.primary
+        } else MaterialTheme.colorScheme.primary)
 }
 
 @Composable
 internal fun FinanceTransactionRow(
-    state: JSONObject, tx: JSONObject, showDate: Boolean, showMemo: Boolean, onClick: () -> Unit,
+    state: JSONObject, tx: JSONObject, showDate: Boolean, showMemo: Boolean,
+    homeStyle: Boolean = false, onClick: () -> Unit,
 ) {
     val accounts = remember(state) { FinanceDomain.rows(state, "accounts").associateBy { it.field("id") } }
     val category = FinanceDomain.category(state, tx.field("categoryId"))
@@ -753,8 +810,12 @@ internal fun FinanceTransactionRow(
     val account = accounts[tx.field("accountId")]?.field("name").orEmpty()
     val other = accounts[tx.field("toAccountId")]?.field("name").orEmpty()
     val amount = tx.amount()
-    val subtitle = if (type == "transfer") "$account → $other" else "$account · ${category.field("name")}"
-    val date = if (showDate) dateOf(tx)?.format(dayLabel)?.plus(" · ").orEmpty() else ""
+    val subtitle = when {
+        type == "transfer" -> "$account → $other"
+        homeStyle -> "${category.field("name")} · $account"
+        else -> "$account · ${category.field("name")}"
+    }
+    val date = if (showDate) dateOf(tx)?.format(if (homeStyle) homeDayLabel else dayLabel)?.plus(" · ").orEmpty() else ""
     val memo = if (showMemo && tx.field("memo").isNotBlank()) "\n${tx.field("memo")}" else ""
     val points = tx.amount("pointUsed")
     val pointsLabel = if (points > 0) "\nポイント充当 ${yen(points)} · 実支払 ${yen((amount - points).coerceAtLeast(0.0))}" else ""
@@ -769,45 +830,84 @@ internal fun FinanceTransactionRow(
         display,
         if (type == "expense") MaterialTheme.colorScheme.error else if (type == "income") amountColor(amount)
             else MaterialTheme.colorScheme.onSurface,
-        if (type == "transfer") Glyph.Transfer else if (tx.field("categoryId") == "food") Glyph.Food else Glyph.Receipt,
-        onClick,
+        when {
+            type == "transfer" -> Glyph.Transfer
+            tx.field("categoryId") == "food" -> Glyph.Food
+            homeStyle && type == "income" -> Glyph.Money
+            else -> Glyph.Receipt
+        },
+        onClick, homeStyle = homeStyle, transactionStyle = homeStyle,
+        badgeTone = if (homeStyle) runCatching { Color(android.graphics.Color.parseColor(category.field("color"))) }
+            .getOrDefault(MaterialTheme.colorScheme.primary) else MaterialTheme.colorScheme.primary,
     )
 }
 
 @Composable
-private fun FinanceValueRow(title: String, subtitle: String, value: String, valueColor: Color, glyph: Glyph, onClick: () -> Unit) {
+private fun FinanceValueRow(
+    title: String, subtitle: String, value: String, valueColor: Color, glyph: Glyph, onClick: () -> Unit,
+    homeStyle: Boolean = false, transactionStyle: Boolean = false, badgeTone: Color = MaterialTheme.colorScheme.primary,
+) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 62.dp).padding(horizontal = 12.dp, vertical = 9.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
+        Modifier.fillMaxWidth().clickable(role = if (homeStyle) Role.Button else null, onClick = onClick)
+            .heightIn(min = if (transactionStyle) 64.dp else if (homeStyle) 60.dp else 62.dp)
+            .padding(horizontal = if (transactionStyle) 16.dp else 12.dp, vertical = if (homeStyle) 8.dp else 9.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (transactionStyle) 12.dp else if (homeStyle) 9.dp else 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        FinanceBadge(glyph)
+        if (homeStyle) {
+            val filled = transactionStyle && MaterialTheme.colorScheme.background.luminance() < 0.5f
+            val size = if (transactionStyle) 40.dp else 36.dp
+            val ink = if (!filled) badgeTone else if (badgeTone.luminance() > 0.179f) Color.Black else Color.White
+            Box(Modifier.size(size).background(if (filled) badgeTone else badgeTone.copy(alpha = 0.14f), CircleShape),
+                contentAlignment = Alignment.Center) { FinanceGlyph(glyph, ink, Modifier.size(size * 0.48f)) }
+        } else FinanceBadge(glyph)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (subtitle.isNotEmpty()) Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            if (homeStyle) Text(title, fontSize = if (transactionStyle) 16.sp else 15.sp,
+                fontWeight = if (transactionStyle) FontWeight.SemiBold else FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            else Text(title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (subtitle.isNotEmpty()) Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = if (transactionStyle) 13.sp else 12.sp, maxLines = if (homeStyle) 2 else Int.MAX_VALUE)
         }
-        Text(value, color = valueColor, fontWeight = FontWeight.Bold, maxLines = 1)
-        FinanceGlyph(Glyph.Right, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(12.dp))
+        if (homeStyle) Text(value, color = valueColor, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+            style = TextStyle(fontFeatureSettings = "tnum"))
+        else Text(value, color = valueColor, fontWeight = FontWeight.Bold, maxLines = 1)
+        if (!transactionStyle) FinanceGlyph(Glyph.Right, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(12.dp))
     }
 }
 
 @Composable
-private fun CashFlowCard(month: YearMonth, rows: List<JSONObject>, onChange: (YearMonth) -> Unit, showNetSign: Boolean = true) {
+private fun CashFlowCard(
+    month: YearMonth, rows: List<JSONObject>, onChange: (YearMonth) -> Unit,
+    showNetSign: Boolean = true, homeStyle: Boolean = false,
+) {
     val stats = remember(rows) { cashFlow(rows) }
-    FinanceCard(border = true) {
-        FinanceMonthHeader(month, onChange)
-        Row(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
-            FinanceMoneyStat("収入", stats.income, stats.income)
-            FinanceMoneyStat("支出", stats.expense, -stats.expense)
-            FinanceMoneyStat("収支", stats.net, stats.net, plus = showNetSign && stats.net > 0)
+    FinanceCard(border = true, homeStyle = homeStyle) {
+        FinanceMonthHeader(month, onChange, homeStyle = homeStyle)
+        Row(Modifier.fillMaxWidth().padding(horizontal = if (homeStyle) 8.dp else 0.dp, vertical = if (homeStyle) 11.dp else 10.dp)) {
+            FinanceMoneyStat("収入", stats.income, stats.income, homeStyle = homeStyle)
+            FinanceMoneyStat("支出", stats.expense, -stats.expense, homeStyle = homeStyle)
+            FinanceMoneyStat("収支", stats.net, stats.net, plus = showNetSign && stats.net > 0, homeStyle = homeStyle)
         }
     }
 }
 
 @Composable
-private fun FinanceMonthHeader(month: YearMonth, onChange: ((YearMonth) -> Unit)?) {
-    var picker by remember { mutableStateOf(false) }
-    Row(
-        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant),
+internal fun FinanceMonthHeader(
+    month: YearMonth,
+    onChange: ((YearMonth) -> Unit)?,
+    homeStyle: Boolean = false,
+    plainSurface: Boolean = false,
+) {
+    var picker by rememberSaveable { mutableStateOf(false) }
+    if (homeStyle && onChange != null) {
+        Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primaryContainer)) {
+            HomeMonthActions(month, onChange) { picker = true }
+            HorizontalDivider(thickness = Dp.Hairline, color = MaterialTheme.colorScheme.outline)
+        }
+    } else Row(
+        Modifier.fillMaxWidth().then(
+            if (plainSurface) Modifier else Modifier.background(MaterialTheme.colorScheme.surfaceVariant),
+        ),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
     ) {
         if (onChange != null) FinanceIconAction("前の月", Glyph.Left, { onChange(month.minusMonths(1)) }, outlined = false)
@@ -817,19 +917,118 @@ private fun FinanceMonthHeader(month: YearMonth, onChange: ((YearMonth) -> Unit)
         if (onChange != null) FinanceIconAction("次の月", Glyph.Right, { onChange(month.plusMonths(1)) }, outlined = false)
     }
     if (picker && onChange != null) {
-        val months = (-12L..12L).map { month.plusMonths(it) }
-        FinanceChoices("月を選ぶ", months.map { it.toString() to monthLabel(it) }, month.toString(), { picker = false }) {
-            onChange(YearMonth.parse(it))
+        FinanceMonthPicker(month, onCancel = { picker = false }) { selected ->
+            picker = false
+            onChange(selected)
         }
     }
 }
 
 @Composable
-private fun androidx.compose.foundation.layout.RowScope.FinanceMoneyStat(label: String, amount: Double, colorAmount: Double, plus: Boolean = false) {
-    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(1.dp)) {
-        Text(label, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text((if (plus) "+" else "") + yen(amount), color = amountColor(colorAmount), fontSize = 15.sp,
-            fontWeight = FontWeight.Bold, maxLines = 1)
+private fun FinanceMonthPicker(month: YearMonth, onCancel: () -> Unit, onApply: (YearMonth) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    var year by rememberSaveable { mutableIntStateOf(month.year) }
+    var selectedMonth by rememberSaveable { mutableIntStateOf(month.monthValue) }
+    var yearPage by rememberSaveable { mutableStateOf<Int?>(null) }
+    val firstYear = yearPage
+    val choosingYear = firstYear != null
+    val caption = if (firstYear == null) "${year}年" else "$firstYear〜${firstYear + 11}年"
+
+    fun step(direction: Int) {
+        if (firstYear == null) year = (year + direction).coerceIn(1, 9999)
+        else yearPage = (firstYear + direction * 12).coerceIn(1, 9988)
+    }
+
+    Dialog(onDismissRequest = onCancel) {
+        Surface(shape = RoundedCornerShape(28.dp), color = colors.surface, modifier = Modifier.widthIn(max = 360.dp)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text("年月を選ぶ", Modifier.semantics { heading() }, fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold, color = colors.onSurfaceVariant)
+                    Text(monthLabel(YearMonth.of(year, selectedMonth)), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.ExtraBold, style = TextStyle(fontFeatureSettings = "tnum"))
+                    Row(
+                        Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        MonthPickerStep(if (choosingYear) "前の12年" else "前年", Glyph.Left,
+                            enabled = (firstYear ?: year) > 1, onClick = { step(-1) })
+                        Row(
+                            Modifier.weight(1f).heightIn(min = 48.dp)
+                                .clickable(role = Role.Button) { yearPage = if (choosingYear) null else (year - 10).coerceIn(1, 9988) }
+                                .semantics {
+                                    contentDescription = if (choosingYear) "月の選択に戻る" else "${year}年。年を変更"
+                                    stateDescription = if (choosingYear) "年を選択中" else "月を選択中"
+                                },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                        ) {
+                            Text(caption, Modifier.clearAndSetSemantics {}, fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            FinanceGlyph(Glyph.Down, colors.primary, Modifier.size(12.dp).rotate(if (choosingYear) 180f else 0f))
+                        }
+                        MonthPickerStep(if (choosingYear) "次の12年" else "翌年", Glyph.Right,
+                            enabled = if (firstYear == null) year < 9999 else firstYear < 9988, onClick = { step(1) })
+                    }
+                    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        repeat(3) { row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                repeat(4) { column ->
+                                    val offset = row * 4 + column
+                                    val value = (firstYear ?: 1) + offset
+                                    val selected = if (choosingYear) value == year else value == selectedMonth
+                                    Box(
+                                        Modifier.weight(1f).heightIn(min = 48.dp)
+                                            .background(if (selected) colors.primary else Color.Transparent, CircleShape)
+                                            .selectable(selected = selected, role = Role.Button, onClick = {
+                                                if (choosingYear) {
+                                                    year = value
+                                                    yearPage = null
+                                                } else selectedMonth = value
+                                            }),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text("$value${if (choosingYear) "年" else "月"}", fontSize = 15.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) colors.onPrimary else colors.onSurface)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                    TextButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("キャンセル") }
+                    Button(onClick = { onApply(YearMonth.of(year, selectedMonth)) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("適用") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonthPickerStep(label: String, glyph: Glyph, enabled: Boolean, onClick: () -> Unit) {
+    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(48.dp).semantics { contentDescription = label }) {
+        val colors = MaterialTheme.colorScheme
+        FinanceGlyph(glyph, if (enabled) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.38f), Modifier.size(17.dp))
+    }
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.FinanceMoneyStat(
+    label: String, amount: Double, colorAmount: Double, plus: Boolean = false, homeStyle: Boolean = false,
+) {
+    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(if (homeStyle) 3.dp else 1.dp)) {
+        Text(label, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = if (homeStyle) FontWeight.SemiBold else FontWeight.Normal)
+        val value = (if (plus) "+" else "") + yen(amount)
+        if (homeStyle) Text(value, color = amountColor(colorAmount), fontSize = 16.sp,
+            fontWeight = FontWeight.Bold, maxLines = 1, style = TextStyle(fontFeatureSettings = "tnum"))
+        else Text(value, color = amountColor(colorAmount), fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
 
@@ -867,10 +1066,28 @@ private fun FinanceMonthCalendar(month: YearMonth, rows: List<JSONObject>, selec
 }
 
 @Composable
-private fun LedgerControl(state: JSONObject, ledger: String, onChange: (String) -> Unit) {
+private fun LedgerControl(state: JSONObject, ledger: String, homeStyle: Boolean = false, onChange: (String) -> Unit) {
     var selecting by remember { mutableStateOf(false) }
     val choices = remember(state) { listOf("" to "すべて") + FinanceDomain.ledgers(state).map { it.field("id") to it.field("name") } }
-    Surface(modifier = Modifier.heightIn(min = 36.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant,
+    if (homeStyle) {
+        val palette = MaterialTheme.colorScheme
+        val label = choices.firstOrNull { it.first == ledger }?.second ?: "すべて"
+        Box(
+            Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) { selecting = true }
+                .semantics { contentDescription = "家計グループ: $label" },
+            contentAlignment = Alignment.Center,
+        ) {
+            Surface(Modifier.heightIn(min = 32.dp), shape = CircleShape, color = palette.surfaceVariant) {
+                Row(Modifier.padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FinanceGlyph(Glyph.Group, palette.primary, Modifier.size(13.dp))
+                    Text(label, Modifier.widthIn(max = 120.dp), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                    FinanceGlyph(Glyph.Down, palette.onSurfaceVariant, Modifier.size(10.dp))
+                }
+            }
+        }
+    } else Surface(modifier = Modifier.heightIn(min = 36.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant,
         onClick = { selecting = true }) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -888,14 +1105,16 @@ internal fun FinanceList(
     title: String,
     onBack: (() -> Unit)? = null,
     actions: @Composable () -> Unit = {},
+    homeStyle: Boolean = false,
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
         FinanceToolbar(title, onBack, actions)
         LazyColumn(
             modifier = Modifier.fillMaxWidth().weight(1f),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp,
+                top = if (homeStyle) 16.dp else 8.dp, bottom = if (homeStyle) 48.dp else 16.dp),
+            verticalArrangement = Arrangement.spacedBy(if (homeStyle) 0.dp else 10.dp),
             content = content,
         )
     }
@@ -927,10 +1146,11 @@ internal fun FinanceSection(title: String, action: String? = null, onAction: (()
 internal fun FinanceCard(
     border: Boolean = false,
     fill: Color = MaterialTheme.colorScheme.surface,
+    homeStyle: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Surface(modifier = Modifier.fillMaxWidth(), shape = FinanceCardShape, color = fill,
-        border = if (border) BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline) else null) {
+        border = if (border) BorderStroke(if (homeStyle) Dp.Hairline else 0.5.dp, MaterialTheme.colorScheme.outline) else null) {
         Column(content = content)
     }
 }
@@ -1015,7 +1235,7 @@ private fun Color.over(background: Color): Color = Color(
 )
 
 internal enum class Glyph { Back, Left, Right, Down, Check, Delete, Settings, Search, Calendar, List, Receipt,
-    Wallet, Bank, Card, Visibility, Food, Transfer, Group, Plan, Text, Yen, Attachment }
+    Wallet, Bank, Card, Visibility, VisibilityOff, Food, Money, Transfer, Group, Plan, Text, Yen, Attachment }
 
 @Composable
 internal fun FinanceBadge(glyph: Glyph) {
@@ -1090,9 +1310,15 @@ internal fun FinanceGlyph(glyph: Glyph, tint: Color, modifier: Modifier = Modifi
                 rect(3, 6, 18, 13)
                 if (glyph == Glyph.Wallet) rect(14, 10, 7, 5) else line(4, 10, 20, 10)
             }
-            Glyph.Visibility -> {
+            Glyph.Visibility, Glyph.VisibilityOff -> {
                 drawOval(tint, point(2f, 6f), Size(20 * unit, 12 * unit), style = Stroke(1.6f * unit))
                 drawCircle(tint, 2.6f * unit, point(12f, 12f), style = Stroke(1.6f * unit))
+                if (glyph == Glyph.VisibilityOff) line(3, 3, 21, 21)
+            }
+            Glyph.Money -> {
+                rect(6, 5, 15, 11, 1f)
+                drawCircle(tint, 2.5f * unit, point(13.5f, 10.5f))
+                line(3, 9, 3, 19); line(3, 19, 18, 19)
             }
             Glyph.Food -> { line(7, 4, 7, 21); line(4, 4, 4, 10); line(10, 4, 10, 10); line(4, 10, 10, 10); line(16, 4, 16, 21) }
             Glyph.Transfer -> { line(3, 8, 21, 8); line(17, 4, 21, 8); line(21, 16, 3, 16); line(3, 16, 7, 20) }
@@ -1103,6 +1329,104 @@ internal fun FinanceGlyph(glyph: Glyph, tint: Color, modifier: Modifier = Modifi
                 line(7, 7, 7, 17); line(17, 7, 17, 17); line(12, 7, 12, 17)
             }
             Glyph.Yen -> { line(6, 4, 12, 11); line(18, 4, 12, 11); line(6, 11, 18, 11); line(6, 15, 18, 15); line(12, 11, 12, 21) }
+        }
+    }
+}
+
+@Composable
+private fun HomeHeaderAction(label: String, settings: Boolean, onClick: () -> Unit) {
+    val palette = MaterialTheme.colorScheme
+    IconButton(onClick = onClick, modifier = Modifier.size(48.dp).semantics { contentDescription = label }) {
+        Surface(
+            modifier = Modifier.size(44.dp), shape = CircleShape,
+            color = palette.surfaceVariant, border = BorderStroke(1.dp, palette.outline),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Canvas(Modifier.size(21.dp)) {
+                    val unit = size.minDimension / 24
+                    val stroke = Stroke(2.15f * unit, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    fun point(x: Float, y: Float) = Offset(x * unit, y * unit)
+                    if (settings) {
+                        val gear = Path()
+                        for (i in 0 until 32) {
+                            val angle = 2 * PI * i / 32 - PI / 16
+                            val radius = if (i % 4 in 1..2) 10.3f else 7.8f
+                            val p = point(12f + radius * cos(angle).toFloat(), 12f + radius * sin(angle).toFloat())
+                            if (i == 0) gear.moveTo(p.x, p.y) else gear.lineTo(p.x, p.y)
+                        }
+                        gear.close()
+                        drawPath(gear, palette.primary, style = stroke)
+                        drawCircle(palette.primary, radius = 3.2f * unit, center = point(12f, 12f), style = stroke)
+                    } else {
+                        val clip = Path().apply {
+                            moveTo(8f * unit, 4f * unit)
+                            lineTo(8f * unit, 7f * unit)
+                            lineTo(16f * unit, 7f * unit)
+                            lineTo(16f * unit, 4f * unit)
+                        }
+                        drawRoundRect(palette.primary, topLeft = point(4f, 4f), size = Size(16 * unit, 17 * unit), style = stroke)
+                        drawPath(clip, palette.primary, style = stroke)
+                        drawLine(palette.primary, point(8f, 12f), point(16f, 12f), stroke.width, StrokeCap.Round)
+                        drawLine(palette.primary, point(8f, 16f), point(14f, 16f), stroke.width, StrokeCap.Round)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeSectionTitle(title: String, action: String? = null, onAction: (() -> Unit)? = null) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            title, Modifier.weight(1f).semantics { heading() },
+            fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold,
+        )
+        if (action != null && onAction != null) {
+            Box(
+                Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).clickable(role = Role.Button, onClick = onAction),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                Text(action, color = MaterialTheme.colorScheme.primary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeMonthActions(month: YearMonth, onChange: (YearMonth) -> Unit, open: () -> Unit) {
+    val palette = MaterialTheme.colorScheme
+    val largeText = LocalDensity.current.fontScale >= 1.3f
+    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val centerWidth = (maxWidth - 96.dp).coerceIn(0.dp, if (largeText) 218.dp else 150.dp)
+        Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+                onClick = { onChange(month.minusMonths(1)) },
+                modifier = Modifier.size(48.dp).semantics { contentDescription = "前月" },
+            ) {
+                FinanceGlyph(Glyph.Left, palette.primary, Modifier.size(15.dp))
+            }
+            val title = monthLabel(month)
+            Row(
+                Modifier.width(centerWidth).heightIn(min = 48.dp)
+                    .clickable(role = Role.Button, onClick = open).padding(horizontal = 5.dp)
+                    .semantics { contentDescription = "年月を選ぶ $title" },
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(title, Modifier.clearAndSetSemantics {}, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = if (largeText) 2 else 1,
+                    overflow = TextOverflow.Ellipsis, style = TextStyle(fontFeatureSettings = "tnum"))
+                FinanceGlyph(Glyph.Down, palette.primary, Modifier.size(11.dp))
+            }
+            IconButton(
+                onClick = { onChange(month.plusMonths(1)) },
+                modifier = Modifier.size(48.dp).semantics { contentDescription = "翌月" },
+            ) {
+                FinanceGlyph(Glyph.Right, palette.primary, Modifier.size(15.dp))
+            }
         }
     }
 }

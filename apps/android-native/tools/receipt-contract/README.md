@@ -30,3 +30,26 @@ java -cp /tmp/mane-receipt-workflow.jar:/path/to/json-20250107.jar \
 ```
 
 実機の Android ストレージ、画像選択画面、通信実装はこの確認の対象外です。
+
+## 支出への変換と端末保存用の結果
+
+Expo版の金額・明細マッピングをKotlinで再現し、金額の上限、日付、カテゴリ選択も確認します。端末保存用の合成結果をクライアントと同じパーサーで読み直し、支払い情報が含まれないことと受付IDの照合を確認します。
+
+```sh
+cd apps/android-native
+native=app/src/main/java/com/disnana/manechan/nativeapp
+sdk=/path/to/android-sdk/platforms/android-36/android.jar
+json=/path/to/json-20250107.jar
+kotlinc -classpath "$sdk" \
+  "$native"/data/*.kt \
+  "$native/receipt/ReceiptClient.kt" "$native/receipt/ReceiptJson.kt" "$native/receipt/ReceiptModels.kt" \
+  "$native/receipt/ReceiptExpenseImport.kt" "$native/receipt/LocalReceiptResultStore.kt" \
+  tools/receipt-contract/ReceiptExpenseImportFixture.kt tools/receipt-contract/LocalReceiptResultFixture.kt \
+  -include-runtime -d /tmp/mane-receipt-import-checks.jar
+java -cp "/tmp/mane-receipt-import-checks.jar:$json" \
+  com.disnana.manechan.nativeapp.receipt.ReceiptExpenseImportFixtureKt
+java -cp "/tmp/mane-receipt-import-checks.jar:$json" \
+  com.disnana.manechan.nativeapp.receipt.LocalReceiptResultFixtureKt
+```
+
+Android SDKのスタブはコンパイルに使います。Composeでの操作、実際のSQLite書き込み、Androidの `AtomicFile` と認証は実機確認が必要です。

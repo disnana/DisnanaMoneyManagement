@@ -68,6 +68,7 @@ fun SettingsScreen(
     onAccountSettings: (() -> Unit)? = null,
     onDataManagement: (() -> Unit)? = null,
     onAttachmentCompression: (() -> Unit)? = null,
+    onAppIcon: (() -> Unit)? = null,
     onCategories: (() -> Unit)? = null,
     onLedgers: (() -> Unit)? = null,
     onAdvances: (() -> Unit)? = null,
@@ -148,6 +149,10 @@ fun SettingsScreen(
                 }
             }
             SettingsCaption("「自動」は端末の設定に合わせます。")
+        }
+
+        if (onAppIcon != null) {
+            item { SettingsGroup { SettingsRow("アプリアイコン", onClick = onAppIcon) } }
         }
 
         item { SettingsSection("情報") }

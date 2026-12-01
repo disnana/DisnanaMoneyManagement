@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item type="mipmap" name="mane_launcher_smile_auto">@mipmap/mane_launcher_smile_teal</item>
+    <item type="mipmap" name="mane_launcher_smirk_auto">@mipmap/mane_launcher_smirk_teal</item>
+    <item type="mipmap" name="mane_launcher_ledger_auto">@mipmap/mane_launcher_ledger_teal</item>
+</resources>

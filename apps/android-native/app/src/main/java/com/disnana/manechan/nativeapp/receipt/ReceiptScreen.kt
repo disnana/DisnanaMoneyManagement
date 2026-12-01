@@ -30,6 +30,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.disnana.manechan.nativeapp.data.FinanceConflictException
+import com.disnana.manechan.nativeapp.data.ReceiptExpenseAlreadyPostedException
 import java.io.IOException
 import java.text.NumberFormat
 import java.util.Locale
@@ -45,7 +47,11 @@ fun ReceiptScreen(client: ReceiptClient?, onBack: () -> Unit) = ReceiptScreen(cl
 
 /** The account ID must come from the verified session represented by the injected client. */
 @Composable
-fun ReceiptScreen(client: ReceiptClient?, accountId: String?, onBack: () -> Unit) {
+fun ReceiptScreen(client: ReceiptClient?, accountId: String?, onBack: () -> Unit) =
+    ReceiptScreen(client, accountId, null, onBack)
+
+@Composable
+internal fun ReceiptScreen(client: ReceiptClient?, accountId: String?, finance: ReceiptFinanceTarget?, onBack: () -> Unit) {
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -55,13 +61,13 @@ fun ReceiptScreen(client: ReceiptClient?, accountId: String?, onBack: () -> Unit
             Text("このネイティブ版では、レシートを送信するためのアカウント接続を利用できません。")
             OutlinedButton(onClick = onBack) { Text("戻る") }
         } else {
-            ConnectedReceipt(client, accountId, onBack)
+            ConnectedReceipt(client, accountId, finance, onBack)
         }
     }
 }
 
 @Composable
-private fun ConnectedReceipt(client: ReceiptClient, accountId: String?, onBack: () -> Unit) {
+private fun ConnectedReceipt(client: ReceiptClient, accountId: String?, finance: ReceiptFinanceTarget?, onBack: () -> Unit) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val workflow = remember(client, accountId) {
@@ -69,6 +75,10 @@ private fun ConnectedReceipt(client: ReceiptClient, accountId: String?, onBack: 
             ReceiptWorkflow(client, LocalReceiptPendingStore(context), it)
         }
     }
+    val localResults = remember(workflow) { if (workflow == null || accountId == null) null else LocalReceiptResultStore(context, accountId) }
+    var localJob by remember(localResults) { mutableStateOf<ReceiptJob?>(null) }
+    var showLocalJob by remember(localResults) { mutableStateOf(false) }
+    var confirmDeleteLocal by remember(localResults) { mutableStateOf(false) }
     var config by remember(client, accountId) { mutableStateOf<ReceiptConfig?>(null) }
     var configLoading by remember(client, accountId) { mutableStateOf(true) }
     var configError by remember(client, accountId) { mutableStateOf<String?>(null) }
@@ -98,6 +108,14 @@ private fun ConnectedReceipt(client: ReceiptClient, accountId: String?, onBack: 
             configError = messageFor(error)
         } finally {
             configLoading = false
+        }
+    }
+
+    LaunchedEffect(localResults) {
+        try {
+            localJob = withContext(Dispatchers.IO) { localResults?.read() }
+        } catch (_: IOException) {
+            message = "端末に保存したレシートを読み込めませんでした。"
         }
     }
 
@@ -184,6 +202,41 @@ private fun ConnectedReceipt(client: ReceiptClient, accountId: String?, onBack: 
     message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     if (busy) CircularProgressIndicator()
 
+    if (localJob != null && !showLocalJob) {
+        OutlinedButton(enabled = !busy, onClick = { showLocalJob = true }) { Text("端末に保存した結果を見る") }
+    }
+    if (showLocalJob) {
+        val saved = localJob
+        if (saved != null && accountId != null) {
+            ReceiptJobReview(saved, accountId, finance, busy) { busy = it }
+            OutlinedButton(enabled = !busy, onClick = { showLocalJob = false }) { Text("受付画面に戻る") }
+            TextButton(enabled = !busy, onClick = { confirmDeleteLocal = true }) { Text("この結果を端末から削除") }
+            if (confirmDeleteLocal) AlertDialog(
+                onDismissRequest = { confirmDeleteLocal = false },
+                title = { Text("端末の解析結果を削除しますか？") },
+                text = { Text("登録した支出は家計簿に残ります。") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmDeleteLocal = false
+                        if (busy) return@TextButton
+                        busy = true
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { localResults?.delete(saved.id) }
+                                localJob = null
+                                showLocalJob = false
+                            } catch (_: IOException) {
+                                message = "端末から結果を削除できませんでした。"
+                            } finally { busy = false }
+                        }
+                    }) { Text("削除する") }
+                },
+                dismissButton = { TextButton(onClick = { confirmDeleteLocal = false }) { Text("戻る") } },
+            )
+        }
+        return
+    }
+
     val currentPending = pending
     if (currentPending != null && workflow != null) {
         val current = progress?.takeIf { it.pending == currentPending }
@@ -191,7 +244,7 @@ private fun ConnectedReceipt(client: ReceiptClient, accountId: String?, onBack: 
         when (current) {
             null, is ReceiptProgress.Awaiting -> Text("受付の結果を確認しています。同じ画像を送信し直す必要はありません。")
             is ReceiptProgress.Absent -> Text("サーバーで受付を確認できませんでした。再確認するか、この受付を閉じます。")
-            is ReceiptProgress.Observed -> ReceiptJobReview(current.job)
+            is ReceiptProgress.Observed -> ReceiptJobReview(current.job, accountId, finance, busy) { busy = it }
         }
         OutlinedButton(onClick = { recheck += 1 }, enabled = !busy) { Text("受付状況を再確認") }
         if (current != null && (current is ReceiptProgress.Absent ||
@@ -207,7 +260,7 @@ private fun ConnectedReceipt(client: ReceiptClient, accountId: String?, onBack: 
                     Text(if (confirmed is ReceiptProgress.Absent) {
                         "サーバーで受付を確認できなかったため、この受付番号の確認を終了します。"
                     } else {
-                        "閉じた結果はこのネイティブ版の画面から再表示できません。"
+                        "確認できる解析結果を端末に保存します。端末に以前の結果がある場合は上書きします。"
                     })
                 },
                 confirmButton = {
@@ -217,7 +270,12 @@ private fun ConnectedReceipt(client: ReceiptClient, accountId: String?, onBack: 
                         busy = true
                         scope.launch {
                             try {
-                                if (withContext(Dispatchers.IO) { workflow.finish(confirmed) }) {
+                                val finished = withContext(Dispatchers.IO) {
+                                    if (confirmed is ReceiptProgress.Observed) localResults?.save(confirmed.job)
+                                    workflow.finish(confirmed)
+                                }
+                                if (finished) {
+                                    localJob = withContext(Dispatchers.IO) { localResults?.read() }
                                     pending = null
                                     progress = null
                                     message = null
@@ -361,7 +419,13 @@ private fun ConnectedReceipt(client: ReceiptClient, accountId: String?, onBack: 
 }
 
 @Composable
-private fun ReceiptJobReview(job: ReceiptJob) {
+private fun ReceiptJobReview(
+    job: ReceiptJob,
+    accountId: String?,
+    finance: ReceiptFinanceTarget?,
+    busy: Boolean,
+    onPosting: (Boolean) -> Unit,
+) {
     Text(when (job.state) {
         ReceiptJobState.COMPLETED -> "解析が完了しました。"
         ReceiptJobState.PARTIAL -> "一部の画像を解析できました。"
@@ -370,12 +434,19 @@ private fun ReceiptJobReview(job: ReceiptJob) {
     })
     Text(if (job.finalCredit == null) "最大 ${job.maximumCredit} CR" else "使用 ${job.finalCredit} CR")
     if (job.resultExpired) Text("結果を取得できる期間が終了しました。")
-    var expanded by remember(job.id) { mutableStateOf<Pair<Int, Int>?>(null) }
+    var expanded by remember(job.id) { mutableStateOf<Pair<String, Int>?>(null) }
+    var edits by remember(job.id, job.groups) { mutableStateOf<Map<Pair<String, Int>, ReceiptReviewEdits>>(emptyMap()) }
+    var posting by remember(job.id) { mutableStateOf(false) }
+    var posted by remember(job.id) { mutableStateOf<Set<Pair<String, Int>>>(emptySet()) }
+    var postError by remember(job.id) { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    BackHandler(enabled = posting) {}
+    postError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     for ((index, group) in job.groups.withIndex()) {
         val documents = group.documents ?: continue
         Text("レシート ${index + 1}", style = MaterialTheme.typography.titleMedium)
         for ((documentIndex, document) in documents.withIndex()) {
-            val key = index to documentIndex
+            val key = group.id to documentIndex
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(document.merchant ?: "店名を読み取れませんでした。")
@@ -384,13 +455,57 @@ private fun ReceiptJobReview(job: ReceiptJob) {
                     if (document.status == ReceiptDocumentStatus.Partial) Text("読み取れなかった項目があります。")
                     if (document.status == ReceiptDocumentStatus.Unreadable) Text("この画像は読み取れませんでした。")
                     if (document.status == ReceiptDocumentStatus.OutOfScope) Text("対象のレシートではありませんでした。")
-                    if (document.items.isNotEmpty() || document.payments.isNotEmpty()) {
-                        TextButton(onClick = { expanded = if (expanded == key) null else key }) {
+                    val canPost = finance != null && accountId != null && job.state.terminal && job.settled && !job.resultExpired &&
+                        canImportReceipt(document) && (document.items.isNotEmpty() || document.totalMinor?.let { it > 0 } == true)
+                    if (canPost || document.items.isNotEmpty() || document.payments.isNotEmpty()) {
+                        TextButton(enabled = !busy, onClick = { expanded = if (expanded == key) null else key }) {
                             Text(if (expanded == key) "明細を閉じる" else "明細を表示")
                         }
                     }
                     if (expanded == key) {
-                        for (item in document.items) Text("${item.name.orEmpty()}　${receiptAmount(document.currency, item.amountMinor)}")
+                        if (canPost && finance != null && accountId != null) {
+                            if (key in posted) Text("登録済みです。") else androidx.compose.runtime.key(key, document) {
+                                ReceiptExpenseReview(
+                                    document, finance, edits[key] ?: ReceiptReviewEdits(initialReceiptItems(document)),
+                                    onEdits = { edits = edits + (key to it) }, busy = busy || posting,
+                                ) { rows, selectedAccount, ledger, categories ->
+                                    if (posting) return@ReceiptExpenseReview
+                                    posting = true
+                                    onPosting(true)
+                                    postError = null
+                                    val importId = "tx_receipt_${receiptOwnerKey("$accountId\n${job.id}\n${group.id}\n$documentIndex")}"
+                                    rows.forEachIndexed { rowIndex, row -> row.put("id", "${importId}_$rowIndex") }
+                                    scope.launch {
+                                        try {
+                                            val changed = withContext(Dispatchers.IO) {
+                                                finance.repository.postReceiptExpenses(rows, importId, selectedAccount, ledger, categories)
+                                            }
+                                            finance.onChanged(changed)
+                                            edits = edits - key
+                                            posted = posted + key
+                                        } catch (_: ReceiptExpenseAlreadyPostedException) {
+                                            posted = posted + key
+                                        } catch (_: FinanceConflictException) {
+                                            postError = "口座やカテゴリが変更されました。選択を確認してください。"
+                                            try {
+                                                finance.onChanged(withContext(Dispatchers.IO) { finance.repository.load() })
+                                            } catch (_: android.database.sqlite.SQLiteException) {
+                                                postError = "家計データを読み込み直せませんでした。"
+                                            }
+                                        } catch (_: IllegalArgumentException) {
+                                            postError = "登録内容を確認してください。"
+                                        } catch (_: android.database.sqlite.SQLiteException) {
+                                            postError = "支出を保存できませんでした。もう一度お試しください。"
+                                        } finally {
+                                            posting = false
+                                            onPosting(false)
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            for (item in document.items) Text("${item.name.orEmpty()}　${receiptAmount(document.currency, item.amountMinor)}")
+                        }
                         for (payment in document.payments) {
                             val lastFour = payment.lastFour?.takeIf { it.matches(Regex("[0-9]{4}")) }
                             Text(listOfNotNull(payment.label ?: payment.method, lastFour?.let { "末尾 $it" },
