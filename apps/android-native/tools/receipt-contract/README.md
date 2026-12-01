@@ -69,3 +69,18 @@ kotlinc -classpath "$json" \
 java -cp "$qa_dir/history.jar:$json" com.disnana.manechan.nativeapp.receipt.HistoryFixtureKt
 java -cp "$qa_dir/history.jar:$json" com.disnana.manechan.nativeapp.receipt.DestinationFixtureKt
 ```
+
+## 保存済み結果からの復旧
+
+画面で受付を確認すると、取得済みの結果を先に探し、保存が確定した場合にだけ該当する受付を解除します。合成結果で保存や解除を故意に失敗させ、リトライで同じジョブを再送信せず復旧することを確認します。
+
+```sh
+qa_dir=$(mktemp -d)
+trap 'rm -r -- "$qa_dir"' EXIT
+client=app/src/main/java/com/disnana/manechan/nativeapp/receipt
+json=/path/to/json-20250107.jar
+kotlinc -classpath "$json" \
+  "$client/ReceiptClient.kt" "$client/ReceiptModels.kt" "$client/ReceiptJson.kt" \
+  "$client/ReceiptWorkflow.kt" tools/receipt-contract/RecoveryFixture.kt -include-runtime -d "$qa_dir/recovery.jar"
+java -cp "$qa_dir/recovery.jar:$json" com.disnana.manechan.nativeapp.receipt.RecoveryFixtureKt
+```

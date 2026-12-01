@@ -31,4 +31,4 @@ adb shell am start -n dev.dmm.attachmentretirementqa/.AndroidProbeActivity --es 
 adb logcat -d -s ManeRetirementProbe
 ```
 
-専用の空のエミュレーターで実行し、各段階のログに `PASS prepare` と `PASS verify` が出るまで待ちます。SQLiteを故意に失敗させて、家計の置き換えと世代の変更が共にロールバックすることも検証します。
+専用の空のエミュレーターで実行し、各段階のログに `PASS prepare` と `PASS verify` が出るまで待ちます。SQLiteを故意に失敗させて、置き換えが失敗したとき旧世代と回収一覧が変化しないことも確認します。
