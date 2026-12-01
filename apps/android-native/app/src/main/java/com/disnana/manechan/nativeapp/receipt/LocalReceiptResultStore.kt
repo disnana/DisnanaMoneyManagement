@@ -34,9 +34,6 @@ private fun receiptMerchant(value: String): String = value.replace(merchantContr
 private fun documents(job: ReceiptJob): Sequence<ReceiptDocument> =
     job.groups.asSequence().flatMap { it.documents.orEmpty().asSequence() }
 
-private fun downloadable(job: ReceiptJob): Boolean =
-    job.state.terminal && job.settled && !job.resultExpired && documents(job).any()
-
 private fun summarize(job: ReceiptJob, savedAt: Long): LocalReceiptSummary = LocalReceiptSummary(
     job.id, savedAt, job.state, documents(job).count(),
     documents(job).mapNotNull { it.merchant?.let(::receiptMerchant) }.firstOrNull(String::isNotEmpty),
@@ -45,9 +42,9 @@ private fun summarize(job: ReceiptJob, savedAt: Long): LocalReceiptSummary = Loc
 /** Downloaded results are immutable, individually deletable, and outside Android device backup. */
 internal class LocalReceiptResultStore(
     context: Context,
-    accountId: String,
+    override val accountId: String,
     private val clock: () -> Long = System::currentTimeMillis,
-) {
+) : ReceiptRecoveryArchive {
     private val ownerKey = receiptOwnerKey(accountId)
     private val directory = File(File(context.noBackupFilesDir, "receipt-results-v2"), ownerKey)
     private val legacy = AtomicFile(File(File(context.noBackupFilesDir, "receipt-results-v1"), ownerKey))
@@ -73,12 +70,23 @@ internal class LocalReceiptResultStore(
         previous?.job?.takeIf { it.id == id } ?: readJob(id)
     }
 
+    override fun readForRecovery(id: String): ReceiptJob? = try {
+        read(id)
+    } catch (_: IOException) {
+        // A retained file must parse before it can replace a pending GET. A fresh GET can repair it.
+        null
+    }
+
+    override fun retainThen(job: ReceiptJob, advance: () -> Boolean): Boolean = synchronized(lock) {
+        save(job) && advance()
+    }
+
     fun save(job: ReceiptJob): Boolean = synchronized(lock) {
         require(receiptIdentifier.matches(job.id))
         if (migrateLegacy()?.job?.id == job.id) return true
         val existing = try { readJob(job.id) } catch (_: IOException) { null }
         if (existing != null) return true
-        if (!downloadable(job)) return false
+        if (!job.hasArchivableResult()) return false
         write(job, clock())
         true
     }
@@ -179,7 +187,7 @@ internal class LocalReceiptResultStore(
 
     private fun decodeJob(id: String, body: ByteArray): ReceiptJob = try {
         if (!receiptIdentifier.matches(id)) throw IOException("Receipt result is unreadable")
-        ReceiptJson.parseJob(body, id).takeIf(::downloadable) ?: throw IOException("Receipt result is unreadable")
+        ReceiptJson.parseJob(body, id).takeIf(ReceiptJob::hasArchivableResult) ?: throw IOException("Receipt result is unreadable")
     } catch (_: Exception) {
         throw IOException("Receipt result is unreadable")
     }

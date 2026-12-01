@@ -109,6 +109,19 @@ data class ReceiptJob(
     val groups: List<ReceiptGroupResult>,
 )
 
+internal fun ReceiptJob.hasArchivableResult(): Boolean = state.terminal && settled && !resultExpired &&
+    groups.any { !it.documents.isNullOrEmpty() }
+
+internal interface ReceiptRecoveryArchive {
+    val accountId: String
+
+    /** Only return an intact archived result for this account and job. */
+    fun readForRecovery(id: String): ReceiptJob?
+
+    /** Verify durable retention before advancing the matching pending pointer under the archive's write lock. */
+    fun retainThen(job: ReceiptJob, advance: () -> Boolean): Boolean
+}
+
 data class ReceiptGroupResult(
     val id: String,
     val state: ReceiptJobState,

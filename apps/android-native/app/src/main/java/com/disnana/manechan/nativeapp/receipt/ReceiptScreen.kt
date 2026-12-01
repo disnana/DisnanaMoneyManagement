@@ -31,6 +31,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import com.disnana.manechan.nativeapp.data.FinanceConflictException
 import com.disnana.manechan.nativeapp.data.ReceiptExpenseAlreadyPostedException
 import com.disnana.manechan.nativeapp.lock.rememberOpenManeDocument
@@ -83,6 +86,8 @@ private fun ConnectedReceipt(
     client: ReceiptClient, accountId: String?, ownerKey: String?, finance: ReceiptFinanceTarget?, onBack: () -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val foreground = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
     val scope = rememberCoroutineScope()
     val workflow = remember(client, accountId) {
         accountId?.takeIf { it.isNotBlank() && it.length <= 255 }?.let {
@@ -138,16 +143,27 @@ private fun ConnectedReceipt(
         }
     }
 
-    LaunchedEffect(workflow, pending?.id, recheck) {
-        if (workflow == null || pending == null) return@LaunchedEffect
+    LaunchedEffect(workflow, pending, recheck, foreground) {
+        if (!foreground || workflow == null || localResults == null || pending == null) return@LaunchedEffect
         var interval = 2_500L
         var maximum = 15_000L
         var failures = 0
         while (isActive) {
             try {
-                val next = withContext(Dispatchers.IO) { workflow.poll() }
-                if (next == null) {
+                val recovery = withContext(Dispatchers.IO) { workflow.recover(localResults) { isActive } }
+                if (recovery == null) {
                     pending = withContext(Dispatchers.IO) { workflow.pending() }
+                    return@LaunchedEffect
+                }
+                val next = recovery.progress
+                if (recovery.archived) {
+                    if (LocalReceiptDestination.decode(savedDestination, ownerKey) == null) {
+                        openLocal(LocalReceiptDestination.Result(next.pending.id))
+                    }
+                    pending = withContext(Dispatchers.IO) { workflow.pending() }
+                    progress = null
+                    message = null
+                    reload += 1
                     return@LaunchedEffect
                 }
                 progress = next
@@ -204,15 +220,21 @@ private fun ConnectedReceipt(
         when (val destination = LocalReceiptDestination.decode(savedDestination, ownerKey)) {
             LocalReceiptDestination.History -> {
                 routeState.SaveableStateProvider("history") {
-                    LocalReceiptHistoryScreen(localResults, onBack = { openLocal(null) }) { id ->
+                    LocalReceiptHistoryScreen(localResults, revision = reload, onBack = { openLocal(null) }) { id ->
                         openLocal(LocalReceiptDestination.Result(id))
                     }
                 }
                 return
             }
             is LocalReceiptDestination.Result -> {
-                LocalReceiptJobScreen(localResults, destination.id, accountId, finance,
-                    onBack = { openLocal(LocalReceiptDestination.History) })
+                LocalReceiptJobScreen(
+                    localResults, destination, accountId, finance,
+                    onOpenDocument = { openLocal(destination.copy(document = it)) },
+                    onBack = {
+                        openLocal(if (destination.document == null) LocalReceiptDestination.History
+                            else destination.copy(document = null))
+                    },
+                )
                 return
             }
             null -> Unit
@@ -270,8 +292,7 @@ private fun ConnectedReceipt(
                             scope.launch {
                                 try {
                                     val finished = withContext(Dispatchers.IO) {
-                                        if (confirmed is ReceiptProgress.Observed) localResults?.save(confirmed.job)
-                                        workflow.finish(confirmed)
+                                        workflow.finish(confirmed, localResults)
                                     }
                                     if (finished) {
                                         pending = null
@@ -418,13 +439,7 @@ private fun ConnectedReceipt(
 }
 
 @Composable
-internal fun ReceiptJobReview(
-    job: ReceiptJob,
-    accountId: String?,
-    finance: ReceiptFinanceTarget?,
-    busy: Boolean,
-    onPosting: (Boolean) -> Unit,
-) {
+internal fun ReceiptJobSummary(job: ReceiptJob) {
     Text(when (job.state) {
         ReceiptJobState.COMPLETED -> "解析が完了しました。"
         ReceiptJobState.PARTIAL -> "一部の画像を解析できました。"
@@ -433,6 +448,18 @@ internal fun ReceiptJobReview(
     })
     Text(if (job.finalCredit == null) "最大 ${job.maximumCredit} CR" else "使用 ${job.finalCredit} CR")
     if (job.resultExpired) Text("結果を取得できる期間が終了しました。")
+}
+
+@Composable
+internal fun ReceiptJobReview(
+    job: ReceiptJob,
+    accountId: String?,
+    finance: ReceiptFinanceTarget?,
+    busy: Boolean,
+    selectedDocument: ReceiptDocumentSelection? = null,
+    onPosting: (Boolean) -> Unit,
+) {
+    if (selectedDocument == null) ReceiptJobSummary(job)
     var expanded by remember(job.id) { mutableStateOf<Pair<String, Int>?>(null) }
     var edits by remember(job.id, job.groups) { mutableStateOf<Map<Pair<String, Int>, ReceiptReviewEdits>>(emptyMap()) }
     var posting by remember(job.id) { mutableStateOf(false) }
@@ -442,9 +469,11 @@ internal fun ReceiptJobReview(
     BackHandler(enabled = posting) {}
     postError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     for ((index, group) in job.groups.withIndex()) {
+        if (selectedDocument != null && selectedDocument.groupId != group.id) continue
         val documents = group.documents ?: continue
-        Text("レシート ${index + 1}", style = MaterialTheme.typography.titleMedium)
+        if (selectedDocument == null) Text("レシート ${index + 1}", style = MaterialTheme.typography.titleMedium)
         for ((documentIndex, document) in documents.withIndex()) {
+            if (selectedDocument != null && selectedDocument.index != documentIndex) continue
             val key = group.id to documentIndex
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -456,12 +485,12 @@ internal fun ReceiptJobReview(
                     if (document.status == ReceiptDocumentStatus.OutOfScope) Text("対象のレシートではありませんでした。")
                     val canPost = finance != null && accountId != null && job.state.terminal && job.settled && !job.resultExpired &&
                         canImportReceipt(document) && (document.items.isNotEmpty() || document.totalMinor?.let { it > 0 } == true)
-                    if (canPost || document.items.isNotEmpty() || document.payments.isNotEmpty()) {
+                    if (selectedDocument == null && (canPost || document.items.isNotEmpty() || document.payments.isNotEmpty())) {
                         TextButton(enabled = !busy, onClick = { expanded = if (expanded == key) null else key }) {
                             Text(if (expanded == key) "明細を閉じる" else "明細を表示")
                         }
                     }
-                    if (expanded == key) {
+                    if (selectedDocument != null || expanded == key) {
                         if (canPost && finance != null && accountId != null) {
                             if (key in posted) Text("登録済みです。") else androidx.compose.runtime.key(key, document) {
                                 ReceiptExpenseReview(
@@ -515,10 +544,10 @@ internal fun ReceiptJobReview(
             }
         }
     }
-    if (job.state.terminal) Text("この画面で結果を確認できます。取引は自動で登録されません。")
+    if (selectedDocument == null && job.state.terminal) Text("この画面で結果を確認できます。取引は自動で登録されません。")
 }
 
-private fun receiptAmount(currency: String?, amount: Long?): String = when {
+internal fun receiptAmount(currency: String?, amount: Long?): String = when {
     amount == null || currency.isNullOrEmpty() -> "不明"
     currency == "JPY" -> "¥" + NumberFormat.getIntegerInstance(Locale.JAPAN).format(amount)
     else -> "日本円以外"

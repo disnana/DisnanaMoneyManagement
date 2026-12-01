@@ -11,7 +11,7 @@ import org.json.JSONTokener
 
 private val timestampPattern =
     Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})")
-private const val maxResultDocuments = 16
+internal const val maxResultDocuments = 16
 private const val maxResultItems = 200
 private const val maxResultPayments = 20
 

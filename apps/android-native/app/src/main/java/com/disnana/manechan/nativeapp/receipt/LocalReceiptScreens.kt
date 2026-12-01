@@ -24,6 +24,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -45,11 +46,16 @@ private val savedDateFormat = DateTimeFormatter.ofPattern("uuuu/MM/dd HH:mm", Lo
     .withZone(ZoneId.of("Asia/Tokyo"))
 
 @Composable
-internal fun LocalReceiptHistoryScreen(store: LocalReceiptResultStore, onBack: () -> Unit, onOpen: (String) -> Unit) {
+internal fun LocalReceiptHistoryScreen(
+    store: LocalReceiptResultStore,
+    revision: Int,
+    onBack: () -> Unit,
+    onOpen: (String) -> Unit,
+) {
     var entries by remember(store) { mutableStateOf<List<LocalReceiptSummary>?>(null) }
     var error by remember(store) { mutableStateOf(false) }
     var retry by remember(store) { mutableIntStateOf(0) }
-    LaunchedEffect(store, retry) {
+    LaunchedEffect(store, retry, revision) {
         error = false
         entries = null
         try {
@@ -109,8 +115,16 @@ internal fun LocalReceiptHistoryScreen(store: LocalReceiptResultStore, onBack: (
 
 @Composable
 internal fun LocalReceiptJobScreen(
-    store: LocalReceiptResultStore, id: String, accountId: String, finance: ReceiptFinanceTarget?, onBack: () -> Unit,
+    store: LocalReceiptResultStore,
+    destination: LocalReceiptDestination.Result,
+    accountId: String,
+    finance: ReceiptFinanceTarget?,
+    onOpenDocument: (ReceiptDocumentSelection) -> Unit,
+    onBack: () -> Unit,
 ) {
+    val id = destination.id
+    val selection = destination.document
+    val scrollStates = rememberSaveableStateHolder()
     var result by remember(store, id) { mutableStateOf<ReceiptJob?>(null) }
     var loading by remember(store, id) { mutableStateOf(true) }
     var busy by remember(store, id) { mutableStateOf(false) }
@@ -133,26 +147,37 @@ internal fun LocalReceiptJobScreen(
     }
 
     BackHandler { if (!busy) onBack() }
-    ReceiptPage("解析結果") {
-        OutlinedButton(onClick = onBack, enabled = !busy) { Text("履歴に戻る") }
-        val saved = result
-        when {
-            loading -> CircularProgressIndicator()
-            loadError -> {
-                LocalReceiptError("端末に保存した結果を読み込めませんでした。")
-                TextButton(onClick = { retry++ }) { Text("もう一度読み込む") }
+    val pageKey = selection?.let { "document-${it.groupId}-${it.index}" } ?: "result"
+    scrollStates.SaveableStateProvider(pageKey) {
+        ReceiptPage(if (selection == null) "解析結果" else "書類の詳細") {
+            OutlinedButton(onClick = onBack, enabled = !busy) {
+                Text(if (selection == null) "履歴に戻る" else "解析結果に戻る")
             }
-            saved == null -> Text("この結果は端末に見つかりませんでした。")
-            else -> {
-                Text("端末に保存済み", style = MaterialTheme.typography.bodyMedium)
-                ReceiptJobReview(saved, accountId, finance, busy) { busy = it }
-                TextButton(enabled = !busy, onClick = { confirmDelete = true }) { Text("この結果を端末から削除") }
+            val saved = result
+            when {
+                loading -> CircularProgressIndicator()
+                loadError -> {
+                    LocalReceiptError("端末に保存した結果を読み込めませんでした。")
+                    TextButton(onClick = { retry++ }) { Text("もう一度読み込む") }
+                }
+                saved == null -> Text("この結果は端末に見つかりませんでした。")
+                selection == null -> {
+                    Text("端末に保存済み", style = MaterialTheme.typography.bodyMedium)
+                    ReceiptJobSummary(saved)
+                    LocalReceiptDocumentList(saved, onOpenDocument)
+                    TextButton(enabled = !busy, onClick = { confirmDelete = true }) { Text("この結果を端末から削除") }
+                }
+                selection.resolve(saved) == null -> Text("この書類は端末に見つかりませんでした。")
+                else -> {
+                    Text("支出を登録する前に、元の書類と見比べてください。")
+                    ReceiptJobReview(saved, accountId, finance, busy, selectedDocument = selection) { busy = it }
+                }
             }
+            if (deletionError && selection == null) LocalReceiptError("端末から結果を削除できませんでした。")
         }
-        if (deletionError) LocalReceiptError("端末から結果を削除できませんでした。")
     }
 
-    if (confirmDelete) AlertDialog(
+    if (confirmDelete && selection == null) AlertDialog(
         onDismissRequest = { confirmDelete = false },
         title = { Text("端末の解析結果を削除しますか？") },
         text = { Text("登録した支出は家計簿に残ります。") },
@@ -174,6 +199,43 @@ internal fun LocalReceiptJobScreen(
         },
         dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("戻る") } },
     )
+}
+
+@Composable
+private fun LocalReceiptDocumentList(job: ReceiptJob, onOpen: (ReceiptDocumentSelection) -> Unit) {
+    for ((groupIndex, group) in job.groups.withIndex()) {
+        Text("書類 ${groupIndex + 1}", style = MaterialTheme.typography.titleMedium)
+        val documents = group.documents.orEmpty()
+        if (documents.isEmpty()) {
+            Text(historyStatus(group.state), style = MaterialTheme.typography.bodySmall)
+            continue
+        }
+        for ((index, document) in documents.withIndex()) {
+            val status = when (document.status) {
+                ReceiptDocumentStatus.Success -> "読み取り完了"
+                ReceiptDocumentStatus.Partial -> "一部を読み取り"
+                ReceiptDocumentStatus.OutOfScope -> "対象外"
+                ReceiptDocumentStatus.Unreadable -> "読み取り不可"
+            }
+            val title = document.merchant?.takeIf(String::isNotBlank) ?: documentTypeName(document.documentType)
+            val amount = document.totalMinor?.let { receiptAmount(document.currency, it) }
+            ListItem(
+                modifier = Modifier.clickable(role = Role.Button) { onOpen(ReceiptDocumentSelection(group.id, index)) },
+                headlineContent = { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                supportingContent = { Text(listOfNotNull(status, document.date, amount).joinToString(" · ")) },
+            )
+            HorizontalDivider()
+        }
+    }
+}
+
+private fun documentTypeName(type: String): String = when (type) {
+    "itemized_receipt" -> "レシート"
+    "payment_receipt" -> "領収書"
+    "invoice" -> "請求書"
+    "card_sales_slip" -> "カード売上票"
+    "atm_statement" -> "ATM明細"
+    else -> "読み取り結果"
 }
 
 @Composable

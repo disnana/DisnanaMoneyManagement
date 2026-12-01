@@ -27,6 +27,8 @@ sealed interface ReceiptProgress {
     data class Absent(override val pending: PendingReceipt) : ReceiptProgress
 }
 
+internal data class ReceiptRecovery(val progress: ReceiptProgress, val archived: Boolean)
+
 class ReceiptWorkflow(
     private val client: ReceiptClient,
     private val store: ReceiptPendingStore,
@@ -64,14 +66,34 @@ class ReceiptWorkflow(
 
     suspend fun poll(): ReceiptProgress? = exclusive {
         val pending = store.read(accountId) ?: return@exclusive null
-        val next = try {
-            ReceiptProgress.Observed(pending, client.getJob(pending.id, accountId))
-        } catch (error: ReceiptApiException) {
-            if (error.status != 404) throw error
-            if (clockMillis() - pending.startedAtMillis >= missingGraceMillis) ReceiptProgress.Absent(pending)
-            else ReceiptProgress.Awaiting(pending)
+        observe(pending).takeIf { store.read(accountId) == pending }.also { latestProgress = it }
+    }
+
+    /** A foreground caller can recover a job without resubmitting it or losing a saved result after a restart. */
+    internal suspend fun recover(archive: ReceiptRecoveryArchive, stillAuthorized: () -> Boolean): ReceiptRecovery? = exclusive {
+        require(archive.accountId == accountId)
+        if (!stillAuthorized()) return@exclusive null
+        val pending = store.read(accountId) ?: return@exclusive null
+        val saved = archive.readForRecovery(pending.id)?.takeIf { it.id == pending.id && it.hasArchivableResult() }
+        if (!stillAuthorized() || store.read(accountId) != pending) return@exclusive null
+        val next = if (saved != null) ReceiptProgress.Observed(pending, saved) else observe(pending)
+        if (!stillAuthorized() || store.read(accountId) != pending) return@exclusive null
+        latestProgress = next
+        val job = (next as? ReceiptProgress.Observed)?.job
+        val archived = job != null && job.hasArchivableResult() && archive.retainThen(job) {
+            stillAuthorized() && store.clear(accountId, pending)
         }
-        next.takeIf { store.read(accountId) == pending }.also { latestProgress = it }
+        if (archived) latestProgress = null
+        if (!stillAuthorized() || (!archived && store.read(accountId) != pending)) return@exclusive null
+        ReceiptRecovery(next, archived)
+    }
+
+    private suspend fun observe(pending: PendingReceipt): ReceiptProgress = try {
+        ReceiptProgress.Observed(pending, client.getJob(pending.id, accountId))
+    } catch (error: ReceiptApiException) {
+        if (error.status != 404) throw error
+        if (clockMillis() - pending.startedAtMillis >= missingGraceMillis) ReceiptProgress.Absent(pending)
+        else ReceiptProgress.Awaiting(pending)
     }
 
     fun needsPolling(progress: ReceiptProgress): Boolean = when (progress) {
@@ -81,8 +103,11 @@ class ReceiptWorkflow(
             (progress.job.deadline?.toEpochMilli()?.let { clockMillis() - it < settlementGraceMillis } ?: true)
     }
 
-    /** Use only after the user has reviewed the terminal result or confirmed a missing receipt. */
-    fun finish(progress: ReceiptProgress): Boolean {
+    /** Explicitly close a missing or terminal job that does not have a downloadable document. */
+    fun finish(progress: ReceiptProgress): Boolean = finish(progress, null)
+
+    internal fun finish(progress: ReceiptProgress, archive: ReceiptRecoveryArchive?): Boolean {
+        require(archive == null || archive.accountId == accountId)
         if (!inFlight.compareAndSet(false, true)) return false
         return try {
             if (latestProgress !== progress) return false
@@ -92,7 +117,15 @@ class ReceiptWorkflow(
                 is ReceiptProgress.Awaiting -> false
                 is ReceiptProgress.Observed -> progress.job.state.terminal && progress.job.settled
             }
-            (mayFinish && store.clear(accountId, progress.pending)).also { if (it) latestProgress = null }
+            if (!mayFinish || store.read(accountId) != progress.pending) return false
+            val job = (progress as? ReceiptProgress.Observed)?.job
+            val finished = if (job != null && job.hasArchivableResult()) {
+                archive?.retainThen(job) { store.clear(accountId, progress.pending) } == true
+            } else {
+                store.clear(accountId, progress.pending)
+            }
+            if (finished) latestProgress = null
+            finished
         } finally {
             inFlight.set(false)
         }

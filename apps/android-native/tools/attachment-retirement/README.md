@@ -18,10 +18,11 @@ java -jar "$qa_dir/check.jar"
 
 ## Android 10のSQLiteとファイル操作
 
-(a=) のようなシェル変数は不要です。Android SDK 36、JDK 21、Kotlinを含むGradleの `lib`、ローカル検証向け標準デバッグキーストアを使います。
+Android SDK 36、JDK 21、Kotlinを含むGradleの `lib`、ローカル検証向け標準デバッグキーストアを使います。
 
 ```sh
-bash tools/attachment-retirement/build-android-probe.sh   /path/to/android-sdk /path/to/gradle/lib /path/to/debug.keystore /tmp/retirement-probe.apk
+bash tools/attachment-retirement/build-android-probe.sh \
+  /path/to/android-sdk /path/to/gradle/lib /path/to/debug.keystore /tmp/retirement-probe.apk
 adb install /tmp/retirement-probe.apk
 adb shell am start -n dev.dmm.attachmentretirementqa/.AndroidProbeActivity --es phase prepare
 adb logcat -d -s ManeRetirementProbe
