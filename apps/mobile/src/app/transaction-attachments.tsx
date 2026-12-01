@@ -8,6 +8,7 @@ import { formatShortDate } from '@dmm/core/utils/format';
 import { removeCachedImage } from '@/lib/localImageFiles';
 import { useFinance } from '@/lib/store';
 import { metrics, usePalette } from '@/lib/theme';
+import { compressTransactionAttachment, transactionAttachmentSourceLimitMB } from '@/lib/transactionAttachmentCompression';
 import {
   attachTransactionImage, listTransactionAttachments, removeTransactionAttachment,
   transactionAttachmentLimit, transactionAttachmentsAvailable, type TransactionAttachment,
@@ -59,6 +60,7 @@ function TransactionImages({ id, title, date }: { id: string; title: string; dat
     setBusy(true);
     setError('');
     let uri: string | undefined;
+    let compressed: string | undefined;
     try {
       const result = await DocumentPicker.getDocumentAsync({
         type: ['image/jpeg', 'image/png'], multiple: false, copyToCacheDirectory: true, base64: false,
@@ -66,11 +68,14 @@ function TransactionImages({ id, title, date }: { id: string; title: string; dat
       if (result.canceled) return;
       uri = result.assets[0]?.uri;
       if (!uri || !visible.current) return;
-      await attachTransactionImage(id, uri, () => visible.current);
+      compressed = await compressTransactionAttachment(uri, () => visible.current);
+      if (!compressed || !visible.current) return;
+      await attachTransactionImage(id, compressed, () => visible.current);
       if (visible.current) setImages(listTransactionAttachments(id));
     } catch {
-      if (visible.current) setError('画像を保存できませんでした。JPEGまたはPNGの8 MB以下の画像を選んでください。');
+      if (visible.current) setError(`画像を保存できませんでした。JPEGまたはPNGの${transactionAttachmentSourceLimitMB} MB以下の画像を選んでください。`);
     } finally {
+      if (compressed) removeCachedImage(compressed);
       if (uri) removeCachedImage(uri);
       picking.current = false;
       if (visible.current) setBusy(false);
@@ -96,7 +101,7 @@ function TransactionImages({ id, title, date }: { id: string; title: string; dat
       <Text style={{ color: p.textSecondary, fontSize: 14 }}>{formatShortDate(date)}</Text>
     </View>
     <Group>
-      <Row title="画像を添付" subtitle={`JPEG・PNG / 8 MB以下 / 1取引につき${transactionAttachmentLimit}枚まで`}
+      <Row title="画像を添付" subtitle={`JPEG・PNG / ${transactionAttachmentSourceLimitMB} MB以下 / 1取引につき${transactionAttachmentLimit}枚まで`}
         icon={{ ios: 'paperclip', android: 'attach_file' }} chevron={!busy && images.length < transactionAttachmentLimit}
         onPress={!busy && images.length < transactionAttachmentLimit ? () => void chooseImage() : undefined} />
     </Group>
