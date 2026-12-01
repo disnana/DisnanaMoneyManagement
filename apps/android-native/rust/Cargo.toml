@@ -1,0 +1,21 @@
+[package]
+name = "mane_finance"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+publish = false
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+jni = { version = "0.21.1", default-features = false }
+unicode-normalization = "0.1.24"
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.release]
+lto = "thin"
+strip = "symbols"

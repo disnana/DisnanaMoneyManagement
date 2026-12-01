@@ -1,0 +1,589 @@
+package com.disnana.manechan.nativeapp.flows
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.disnana.manechan.nativeapp.data.FinanceConflictException
+import com.disnana.manechan.nativeapp.data.FinanceDomain
+import com.disnana.manechan.nativeapp.data.FinanceRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.text.Normalizer
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.UUID
+
+private val editorDateLabel = DateTimeFormatter.ofPattern("yyyy年M月d日（E）", Locale.JAPAN)
+private val maxExactYen = 9_007_199_254_740_991L
+private fun digits(value: String) = Normalizer.normalize(value, Normalizer.Form.NFKC)
+    .filter { it in '0'..'9' }.take(15)
+private fun JSONObject.putOrRemove(key: String, value: String) {
+    put(key, if (value.isBlank()) JSONObject.NULL else value)
+}
+private fun JSONObject.putAmountOrRemove(key: String, value: Number?) {
+    put(key, if (value == null || value.toDouble() == 0.0) JSONObject.NULL else value)
+}
+private fun JSONObject.previousAmount(key: String): String = (opt(key) as? Number)
+    ?.toString()?.toBigDecimalOrNull()?.stripTrailingZeros()?.toPlainString().orEmpty()
+private fun enteredAmount(text: String, initial: JSONObject?, key: String): Number? =
+    if (initial != null && text == initial.previousAmount(key)) initial.opt(key) as? Number else text.toLongOrNull()
+
+@Composable
+fun TransactionEditorScreen(
+    state: JSONObject,
+    repository: FinanceRepository,
+    transactionId: String?,
+    onChanged: (JSONObject) -> Unit,
+    onBack: () -> Unit,
+    onAttachments: ((String) -> Unit)? = null,
+) {
+    val accountRows = remember(state) { FinanceDomain.rows(state, "accounts") }
+    val ledgers = remember(state) { FinanceDomain.ledgers(state) }
+    val opened = rememberSaveable(transactionId) {
+        FinanceDomain.rows(state, "transactions").find { transactionId != null && it.field("id") == transactionId }?.toString()
+    }
+    val existing = remember(opened) { opened?.let { JSONObject(it) } }
+    if (transactionId != null && existing == null) {
+        FinanceEditorPage("取引を編集", onBack) { Text("取引が見つかりません") }
+        return
+    }
+    val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
+    var draftId by rememberSaveable(transactionId) { mutableStateOf(transactionId ?: "tx_${UUID.randomUUID()}") }
+    var kind by rememberSaveable(transactionId) { mutableStateOf(existing?.field("type")?.ifBlank { "expense" } ?: "expense") }
+    var dateText by rememberSaveable(transactionId) { mutableStateOf(existing?.field("date")?.ifBlank { LocalDate.now().toString() } ?: LocalDate.now().toString()) }
+    val date = runCatching { LocalDate.parse(dateText) }.getOrElse { LocalDate.now() }
+    var category by rememberSaveable(transactionId) { mutableStateOf(existing?.field("categoryId").orEmpty()) }
+    var accountId by rememberSaveable(transactionId) { mutableStateOf(existing?.field("accountId") ?: accountRows.firstOrNull()?.field("id").orEmpty()) }
+    var toAccount by rememberSaveable(transactionId) { mutableStateOf(existing?.field("toAccountId").orEmpty()) }
+    val initialLedger = remember(existing, accountRows, ledgers) {
+        if (existing == null) ledgers.firstOrNull()?.field("id").orEmpty()
+        else FinanceDomain.transactionLedger(existing, accountRows.associateBy { it.field("id") }, ledgers).field("id")
+    }
+    var ledgerId by rememberSaveable(transactionId) { mutableStateOf(initialLedger) }
+    var amount by rememberSaveable(transactionId) { mutableStateOf(existing?.previousAmount("amount").orEmpty()) }
+    var points by rememberSaveable(transactionId) { mutableStateOf(existing?.previousAmount("pointUsed").orEmpty()) }
+    var transferFee by rememberSaveable(transactionId) { mutableStateOf(existing?.previousAmount("transferFee").orEmpty()) }
+    var title by rememberSaveable(transactionId) { mutableStateOf(existing?.field("title").orEmpty()) }
+    var memo by rememberSaveable(transactionId) { mutableStateOf(existing?.field("memo").orEmpty()) }
+    var usage by rememberSaveable(transactionId) { mutableStateOf(existing?.field("scope")?.ifBlank { "personal" } ?: "personal") }
+    var advance by rememberSaveable(transactionId) { mutableStateOf(existing?.optJSONObject("advance") != null) }
+    var advanceFor by rememberSaveable(transactionId) { mutableStateOf(existing?.optJSONObject("advance")?.field("for").orEmpty()) }
+    var choosing by remember { mutableStateOf<String?>(null) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    val transferAccounts = remember(accountRows) { accountRows.filter { it.field("type") != "debit" } }
+    val from = accountRows.find { it.field("id") == accountId }
+    val to = accountRows.find { it.field("id") == toAccount }
+    val ledger = ledgers.find { it.field("id") == ledgerId }
+    val categories = FinanceDomain.categories(state, kind)
+    val categoryName = category.takeIf { it.isNotBlank() }?.let { FinanceDomain.category(state, it).field("name") }
+    val enteredPoints = enteredAmount(points, existing, "pointUsed")
+    val paidPoints = enteredPoints?.toDouble() ?: 0.0
+    val showPoints = kind == "expense" || kind == "transfer" && to?.field("type") == "credit"
+    val typeName = transactionTypes.toMap()[kind] ?: "支出"
+    BackHandler(enabled = busy) {}
+
+    fun save(keepEditing: Boolean) {
+        if (busy) return
+        val entered = enteredAmount(amount, existing, "amount")
+        val value = entered?.toDouble()
+        val fee = enteredAmount(transferFee, existing, "transferFee")
+        val problem = when {
+            from == null -> "口座を選択してください"
+            from.field("type") == "debit" && accountRows.none { it.field("id") == from.field("linkedBankAccountId") } ->
+                "デビットカードの引落口座を設定してください"
+            kind == "transfer" && (to == null || accountId == toAccount || from.field("type") == "debit" || to.field("type") == "debit") ->
+                "出金元と異なる入金先を選択してください"
+            kind != "transfer" && category.isBlank() -> "カテゴリを選んでください"
+            value == null || !value.isFinite() || value <= 0 || value > maxExactYen -> "金額を入力してください"
+            showPoints && paidPoints > value -> "ポイント充当額は合計金額以下で入力してください"
+            else -> null
+        }
+        if (problem != null) { error = problem; return }
+
+        val selected = if (kind == "transfer") "transfer" else category
+        val fallbackTitle = FinanceDomain.category(state, selected).field("name").ifBlank { typeName }
+        val record = existing?.let { JSONObject(it.toString()) } ?: JSONObject()
+        record.put("id", draftId).put("type", kind).put("amount", entered).put("date", dateText).put("categoryId", selected)
+            .put("accountId", accountId).put("title", title.trim().ifBlank { fallbackTitle })
+        record.putOrRemove("memo", memo.trim())
+        record.putOrRemove("ledgerId", ledgerId)
+        record.putOrRemove("toAccountId", if (kind == "transfer") toAccount else "")
+        record.putAmountOrRemove("transferFee", if (kind == "transfer") fee else null)
+        record.putAmountOrRemove("pointUsed", if (showPoints) enteredPoints else null)
+        record.putOrRemove("scope", if (kind == "expense" && advance) "personal" else usage)
+        if (kind == "expense" && advance) {
+            val data = record.optJSONObject("advance") ?: JSONObject()
+            data.put("for", advanceFor.trim().ifBlank { "未設定" })
+            record.put("advance", data)
+        } else record.put("advance", JSONObject.NULL)
+        focus.clearFocus()
+        busy = true
+        scope.launch {
+            try {
+                val saved = withContext(Dispatchers.IO) { repository.upsertTransaction(record, expected = existing) }
+                onChanged(saved)
+                if (keepEditing) {
+                    draftId = "tx_${UUID.randomUUID()}"
+                    amount = ""; points = ""; transferFee = ""; title = ""; memo = ""; advanceFor = ""; advance = false
+                } else onBack()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (conflict: FinanceConflictException) {
+                error = conflict.message
+            } catch (_: Exception) {
+                error = "取引を保存できませんでした。入力内容と端末の空き容量を確認してください。"
+            } finally { busy = false }
+        }
+    }
+
+    FinanceEditorPage("${typeName}を${if (existing == null) "記録" else "編集"}", { if (!busy) onBack() }, {
+        if (existing != null) FinanceIconAction("取引を削除", Glyph.Delete, { if (!busy) confirmDelete = true })
+        FinanceIconAction(if (existing == null) "取引を登録" else "取引を保存", Glyph.Check, { save(false) })
+    }) {
+        FinanceSegment(transactionTypes, kind) { next ->
+            if (kind != next) {
+                kind = next
+                category = FinanceDomain.categories(state, next).firstOrNull()?.field("id").orEmpty()
+                if (next == "transfer") {
+                    val fromId = transferAccounts.find { it.field("id") == accountId }?.field("id")
+                        ?: transferAccounts.firstOrNull()?.field("id").orEmpty()
+                    accountId = fromId
+                    if (toAccount == fromId || transferAccounts.none { it.field("id") == toAccount }) {
+                        toAccount = transferAccounts.firstOrNull { it.field("id") != fromId }?.field("id").orEmpty()
+                    }
+                } else toAccount = ""
+            }
+        }
+        FinanceCard {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                FinanceIconAction("前の日", Glyph.Left, { dateText = date.minusDays(1).toString() }, outlined = false)
+                TextButton(onClick = {
+                    focus.clearFocus()
+                    choosing = "date"
+                }, modifier = Modifier.weight(1f)) { Text(date.format(editorDateLabel), fontWeight = FontWeight.SemiBold) }
+                FinanceIconAction("次の日", Glyph.Right, { dateText = date.plusDays(1).toString() }, outlined = false)
+            }
+        }
+        FinanceCard {
+            if (kind != "transfer") FinanceField("カテゴリ", categoryName ?: "選択", Glyph.Receipt, onClick = { choosing = "category" })
+            FinanceField(
+                when (kind) { "income" -> "入金先"; "transfer" -> "出金元"; else -> "支払い方法" },
+                from?.field("name") ?: "選択", Glyph.Wallet, from?.let { accountTypeName(it.field("type")) },
+                { choosing = "from" },
+            )
+            if (kind == "transfer") FinanceField("入金先", to?.field("name") ?: "選択", Glyph.Bank,
+                to?.let { accountTypeName(it.field("type")) }, { choosing = "to" })
+            FinanceField("家計グループ", ledger?.field("name") ?: "選択", Glyph.Group, onClick = { choosing = "ledger" })
+            if (kind == "expense" && from != null && from.field("type") == "credit") {
+                val billed = cardBillingMonth(from, date)
+                Text("${billed.year}年${billed.monthValue}月分の請求", Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+            }
+        }
+        FinanceCard {
+            FinanceInput("金額", amount, { amount = digits(it) }, Glyph.Yen, "0", numeric = true, amountStyle = true)
+            if (showPoints) {
+                FinanceInput("うちポイント充当（任意）", points, { points = digits(it) }, Glyph.Yen, "0", "円", numeric = true)
+                if (paidPoints > 0) {
+                    val remaining = (enteredAmount(amount, existing, "amount")?.toDouble() ?: 0.0) - paidPoints
+                    val guidance = if (remaining < 0) "ポイント充当額は合計金額以下で入力してください"
+                    else "${if (kind == "transfer") "口座からの出金額" else "実支払額"} ${yen(remaining)}"
+                    Text(guidance, Modifier.padding(horizontal = 16.dp), color = if (remaining < 0) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                }
+            }
+            if (kind == "transfer") FinanceInput("振替手数料（任意）", transferFee, { transferFee = digits(it) }, Glyph.Yen, "0", "円", numeric = true)
+            FinanceInput("取引内容（任意）", title, { title = it }, Glyph.Text, "取引の名前")
+            FinanceInput("メモ（任意）", memo, { memo = it }, Glyph.Text, "補足があれば入力", oneLine = false)
+        }
+        if (kind != "transfer") FinanceCard {
+            Box(Modifier.padding(8.dp)) { FinanceSegment(listOf("personal" to "個人", "business" to "事業"), usage) { usage = it } }
+        }
+        if (kind == "expense") FinanceCard {
+            FinanceSwitch("立て替え（あとで回収）", advance) { advance = it }
+            if (advance) FinanceInput("立て替えた相手（任意）", advanceFor, { advanceFor = it }, Glyph.Text, "例：田中さん")
+        }
+        if (existing != null && onAttachments != null) FinanceCard {
+            FinanceField("添付画像", "確認・追加", Glyph.Attachment, onClick = {
+                if (!busy) {
+                    val changed = kind != existing.field("type") || dateText != existing.field("date") ||
+                        category != existing.field("categoryId") || accountId != existing.field("accountId") ||
+                        toAccount != existing.field("toAccountId") || ledgerId != initialLedger ||
+                        amount != existing.previousAmount("amount") || points != existing.previousAmount("pointUsed") ||
+                        transferFee != existing.previousAmount("transferFee") || title != existing.field("title") ||
+                        memo != existing.field("memo") || usage != existing.field("scope").ifBlank { "personal" } ||
+                        advance != (existing.optJSONObject("advance") != null) ||
+                        advanceFor != existing.optJSONObject("advance")?.field("for").orEmpty()
+                    if (changed) error = "変更を保存してから、添付画像を開いてください。"
+                    else onAttachments(existing.field("id"))
+                }
+            })
+        }
+        if (existing == null) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = { save(false) }, enabled = !busy, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) { Text("登録") }
+                OutlinedButton(onClick = { save(true) }, enabled = !busy, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) {
+                    Text("続けて登録", maxLines = 1)
+                }
+            }
+        }
+    }
+
+    fun closePicker() { choosing = null }
+    fun chooseAccount(rows: List<JSONObject>) = rows.map { it.field("id") to it.field("name") }
+    when (choosing) {
+        "date" -> FinanceDateDialog(date, ::closePicker) { dateText = it.toString() }
+        "category" -> FinanceChoices("カテゴリ", categories.map { it.field("id") to it.field("name") }, category, ::closePicker) { category = it }
+        "from" -> FinanceChoices("口座を選ぶ", chooseAccount(if (kind == "transfer") transferAccounts.filter { it.field("id") != toAccount } else accountRows),
+            accountId, ::closePicker) { accountId = it }
+        "to" -> FinanceChoices("入金先", chooseAccount(transferAccounts.filter { it.field("id") != accountId }),
+            toAccount, ::closePicker) { toAccount = it }
+        "ledger" -> FinanceChoices("家計グループ", chooseAccount(ledgers), ledgerId, ::closePicker) {
+            ledgerId = it
+            usage = if (ledgers.find { row -> row.field("id") == it }?.field("kind") == "business") "business" else "personal"
+        }
+    }
+    if (confirmDelete && existing != null) FinanceConfirm("取引を削除しますか？", existing.field("title"),
+        { confirmDelete = false }, {
+            if (!busy) {
+                confirmDelete = false; busy = true
+                scope.launch {
+                    try {
+                        onChanged(withContext(Dispatchers.IO) { repository.deleteTransaction(existing.field("id"), expected = existing) })
+                        onBack()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (conflict: FinanceConflictException) {
+                        error = conflict.message
+                    } catch (_: Exception) { error = "取引を削除できませんでした。"
+                    } finally { busy = false }
+                }
+            }
+        })
+    FinanceError(error) { error = null }
+}
+
+@Composable
+fun AccountEditorScreen(
+    state: JSONObject,
+    repository: FinanceRepository,
+    accountId: String?,
+    onChanged: (JSONObject) -> Unit,
+    onBack: () -> Unit,
+    createCard: Boolean = false,
+) {
+    val opened = rememberSaveable(accountId) {
+        FinanceDomain.rows(state, "accounts").find { accountId != null && it.field("id") == accountId }?.toString()
+    }
+    val existing = remember(opened) { opened?.let { JSONObject(it) } }
+    if (accountId != null && existing == null) {
+        FinanceEditorPage("口座の設定", onBack) { Text("口座が見つかりません") }
+        return
+    }
+    val banks = remember(state) { FinanceDomain.rows(state, "accounts").filter { it.field("type") == "bank" } }
+    val ledgers = remember(state) { FinanceDomain.ledgers(state) }
+    val used = remember(state, accountId) {
+        accountId != null && FinanceDomain.rows(state, "transactions").any {
+            it.field("accountId") == accountId || it.field("toAccountId") == accountId
+        }
+    }
+    val scope = rememberCoroutineScope()
+    val draftId = rememberSaveable(accountId, createCard) { accountId ?: "acc_${UUID.randomUUID()}" }
+    var kind by rememberSaveable(accountId, createCard) { mutableStateOf(existing?.field("type") ?: if (createCard) "credit" else "bank") }
+    var name by rememberSaveable(accountId) { mutableStateOf(existing?.field("name").orEmpty()) }
+    var institution by rememberSaveable(accountId) { mutableStateOf(existing?.field("institution").orEmpty()) }
+    var balance by rememberSaveable(accountId) { mutableStateOf(existing?.previousAmount("initialBalance")?.removePrefix("-").orEmpty()) }
+    var debt by rememberSaveable(accountId) { mutableStateOf((existing?.amount("initialBalance") ?: 0.0) < 0) }
+    var ledgerId by rememberSaveable(accountId) {
+        mutableStateOf(existing?.let { FinanceDomain.accountLedger(it, ledgers).field("id") } ?: ledgers.firstOrNull()?.field("id").orEmpty())
+    }
+    var linkedBank by rememberSaveable(accountId) { mutableStateOf(existing?.field("linkedBankAccountId").orEmpty()) }
+    var closingDay by rememberSaveable(accountId) { mutableStateOf(existing?.previousAmount("closingDay").orEmpty()) }
+    var paymentDay by rememberSaveable(accountId) { mutableStateOf(existing?.previousAmount("paymentDay").orEmpty()) }
+    var paymentOffset by rememberSaveable(accountId) { mutableStateOf(existing?.previousAmount("paymentMonthOffset")?.ifBlank { "1" } ?: "1") }
+    var limit by rememberSaveable(accountId) { mutableStateOf(existing?.previousAmount("creditLimit").orEmpty()) }
+    var currency by rememberSaveable(accountId) { mutableStateOf(existing?.field("currency")?.ifBlank { "JPY" } ?: "JPY") }
+    var rate by rememberSaveable(accountId) { mutableStateOf(existing?.takeIf { it.has("fxRateToJpy") }?.field("fxRateToJpy").orEmpty()) }
+    var choosing by remember { mutableStateOf<String?>(null) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val isCard = kind == "credit" || kind == "debit"
+    BackHandler(enabled = busy) {}
+
+    fun save() {
+        if (busy) return
+        val initial = existing?.opt("initialBalance") as? Number
+        val initialText = existing?.previousAmount("initialBalance")?.removePrefix("-")
+        val starting: Number = if (initial != null && balance == initialText) {
+            if (debt == (initial.toDouble() < 0)) initial else -initial.toDouble()
+        } else {
+            val digitsOnly = balance.toLongOrNull() ?: 0L
+            if (debt) -digitsOnly else digitsOnly
+        }
+        val exchangeRate = rate.toDoubleOrNull()
+        val issue = when {
+            name.isBlank() -> "口座名を入力してください"
+            !starting.toDouble().isFinite() || kotlin.math.abs(starting.toDouble()) > maxExactYen -> "開始残高を確認してください"
+            kind == "credit" && closingDay.isNotBlank() && (closingDay.toIntOrNull() ?: 0) !in 1..31 -> "締め日は1日から31日で入力してください"
+            kind == "credit" && paymentDay.isNotBlank() && (paymentDay.toIntOrNull() ?: 0) !in 1..31 -> "支払日は1日から31日で入力してください"
+            kind == "foreign_bank" && currency != "JPY" && rate.isNotBlank() &&
+                (exchangeRate == null || !exchangeRate.isFinite() || exchangeRate <= 0) -> "円換算レートを確認してください"
+            else -> null
+        }
+        if (issue != null) { error = issue; return }
+        val record = existing?.let { JSONObject(it.toString()) } ?: JSONObject()
+        record.put("id", draftId).put("name", name.trim()).put("type", kind).put("initialBalance", starting)
+        record.putOrRemove("institution", institution.trim())
+        record.putOrRemove("ledgerId", ledgerId)
+        if (isCard) record.putOrRemove("linkedBankAccountId", linkedBank)
+        if (kind == "credit") {
+            record.putAmountOrRemove("closingDay", closingDay.toLongOrNull())
+            record.putAmountOrRemove("paymentDay", paymentDay.toLongOrNull())
+            record.put("paymentMonthOffset", paymentOffset.toInt())
+            record.putAmountOrRemove("creditLimit", enteredAmount(limit, existing, "creditLimit"))
+        }
+        if (kind == "foreign_bank") {
+            record.put("currency", currency)
+            if (currency == "JPY" || exchangeRate == null) record.put("fxRateToJpy", JSONObject.NULL)
+            else record.put("fxRateToJpy", exchangeRate)
+        }
+        busy = true
+        scope.launch {
+            try {
+                onChanged(withContext(Dispatchers.IO) { repository.upsertAccount(record, expected = existing) })
+                onBack()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (conflict: FinanceConflictException) {
+                error = conflict.message
+            } catch (_: Exception) { error = "口座を保存できませんでした。入力内容と端末の空き容量を確認してください。"
+            } finally { busy = false }
+        }
+    }
+
+    FinanceEditorPage(
+        if (existing != null) if (isCard) "カードの設定" else "口座の設定" else if (isCard) "カードを追加" else "口座を追加",
+        { if (!busy) onBack() }, { FinanceIconAction("保存", Glyph.Check, ::save) },
+    ) {
+        FinanceCard {
+            FinanceField("種類", accountTypeName(kind), if (isCard) Glyph.Card else Glyph.Bank,
+                onClick = if (existing == null) ({ choosing = "type" }) else null)
+            FinanceInput(if (isCard) "カード名" else "口座名", name, { name = it }, Glyph.Text, "例：生活費口座")
+            FinanceInput("金融機関（任意）", institution, { institution = it }, Glyph.Bank, "金融機関・サービス名")
+            FinanceInput("開始残高", balance, { balance = digits(it).take(13) }, Glyph.Yen, "0", "円", numeric = true)
+            FinanceSwitch("マイナス残高", debt) { debt = it }
+            FinanceField("家計グループ", ledgers.find { it.field("id") == ledgerId }?.field("name") ?: "選択", Glyph.Group,
+                onClick = { choosing = "ledger" })
+        }
+        Text("開始残高は、記録を付け始める時点の残高です。以降の収支で増減します。",
+            Modifier.padding(horizontal = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+        if (isCard) FinanceCard {
+            FinanceField("引落口座", banks.find { it.field("id") == linkedBank }?.field("name") ?: "未設定",
+                Glyph.Bank, onClick = { choosing = "bank" })
+            if (kind == "credit") {
+                FinanceInput("締め日（任意）", closingDay, { closingDay = digits(it).take(2) }, Glyph.Calendar, "例：末日なら31", "日", numeric = true)
+                FinanceInput("支払日（任意）", paymentDay, { paymentDay = digits(it).take(2) }, Glyph.Calendar, "例：27", "日", numeric = true)
+                FinanceField("支払月", if (paymentOffset == "2") "翌々月払い" else "翌月払い", Glyph.Calendar,
+                    onClick = { choosing = "paymentOffset" })
+                FinanceInput("カード利用枠（任意）", limit, { limit = digits(it) }, Glyph.Yen, "0", "円", numeric = true)
+            }
+        }
+        if (kind == "foreign_bank") FinanceCard {
+            FinanceField("通貨", currency, Glyph.Yen, onClick = { choosing = "currency" })
+            if (currency != "JPY") FinanceInput("参考円換算レート（任意）", rate, { input ->
+                rate = Normalizer.normalize(input, Normalizer.Form.NFKC).filter { it in '0'..'9' || it == '.' }.take(12)
+            }, Glyph.Yen, "1単位あたりの円", keyboardType = KeyboardType.Decimal)
+        }
+        if (existing != null) FinanceCard {
+            TextButton(onClick = {
+                if (used) error = "取引が記録されている口座は削除できません。"
+                else confirmDelete = true
+            }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                Text(if (isCard) "このカードを削除" else "この口座を削除", color = MaterialTheme.colorScheme.error)
+            }
+        }
+    }
+
+    fun closePicker() { choosing = null }
+    when (choosing) {
+        "type" -> FinanceChoices(if (isCard) "カードの種類" else "口座の種類",
+            accountTypes.filter { (it.first in listOf("credit", "debit")) == isCard }, kind, ::closePicker) { kind = it }
+        "ledger" -> FinanceChoices("家計グループ", ledgers.map { it.field("id") to it.field("name") }, ledgerId, ::closePicker) { ledgerId = it }
+        "bank" -> FinanceChoices("引落口座", listOf("" to "設定しない") + banks.map { it.field("id") to it.field("name") },
+            linkedBank, ::closePicker) { linkedBank = it }
+        "paymentOffset" -> FinanceChoices("支払月", listOf("1" to "翌月払い", "2" to "翌々月払い"),
+            paymentOffset, ::closePicker) { paymentOffset = it }
+        "currency" -> FinanceChoices("通貨", listOf("JPY" to "日本円", "USD" to "米ドル", "EUR" to "ユーロ", "GBP" to "英ポンド", "AUD" to "豪ドル"),
+            currency, ::closePicker) { currency = it }
+    }
+
+    if (confirmDelete && existing != null) FinanceConfirm(if (isCard) "カードを削除しますか？" else "口座を削除しますか？",
+        existing.field("name"), { confirmDelete = false }, {
+            if (!busy) {
+                confirmDelete = false; busy = true
+                scope.launch {
+                    try {
+                        onChanged(withContext(Dispatchers.IO) { repository.deleteAccount(existing.field("id"), expected = existing) })
+                        onBack()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (conflict: FinanceConflictException) {
+                        error = conflict.message
+                    } catch (_: Exception) { error = "口座を削除できませんでした。"
+                    } finally { busy = false }
+                }
+            }
+        })
+    FinanceError(error) { error = null }
+}
+
+@Composable
+private fun FinanceEditorPage(
+    title: String, onBack: () -> Unit, actions: @Composable () -> Unit = {}, content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(Modifier.fillMaxSize().imePadding()) {
+        FinanceToolbar(title, onBack, actions)
+        Column(
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp), content = content,
+        )
+    }
+}
+
+@Composable
+private fun FinanceField(label: String, value: String, glyph: Glyph, detail: String? = null, onClick: (() -> Unit)? = null) {
+    val palette = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .heightIn(min = 62.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp),
+    ) {
+        Text(label, Modifier.weight(0.62f), color = palette.onSurfaceVariant, fontSize = 13.sp)
+        FinanceBadge(glyph)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(value, color = palette.onSurface, fontWeight = FontWeight.SemiBold)
+            if (detail != null) Text(detail, color = palette.onSurfaceVariant, fontSize = 12.sp)
+        }
+        if (onClick != null) FinanceGlyph(Glyph.Down, palette.onSurfaceVariant, Modifier.size(13.dp))
+    }
+}
+
+@Composable
+private fun FinanceInput(
+    label: String, value: String, onChange: (String) -> Unit, glyph: Glyph,
+    hint: String, unit: String? = null, numeric: Boolean = false, amountStyle: Boolean = false, oneLine: Boolean = true,
+    keyboardType: KeyboardType = if (numeric) KeyboardType.Number else KeyboardType.Text,
+) {
+    val palette = MaterialTheme.colorScheme
+    val textStyle = MaterialTheme.typography.bodyLarge.copy(
+        color = palette.onSurface,
+        fontSize = if (amountStyle) 28.sp else 16.sp,
+        fontWeight = if (amountStyle) FontWeight.Bold else FontWeight.Normal,
+    )
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        FinanceGlyph(glyph, palette.onSurfaceVariant, Modifier.size(18.dp))
+        Column(Modifier.weight(1f)) {
+            Text(label, color = palette.onSurfaceVariant, fontSize = 12.sp)
+            BasicTextField(
+                value, onChange, modifier = Modifier.fillMaxWidth().heightIn(min = 25.dp)
+                    .semantics { contentDescription = label },
+                textStyle = textStyle, cursorBrush = SolidColor(palette.primary),
+                singleLine = oneLine, keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+                decorationBox = { field ->
+                    Box(Modifier.fillMaxWidth().padding(top = 1.dp)) {
+                        if (value.isEmpty()) Text(hint, style = textStyle, color = palette.onSurfaceVariant)
+                        field()
+                    }
+                },
+            )
+        }
+        if (unit != null) Text(unit, color = palette.onSurfaceVariant, fontSize = 13.sp)
+    }
+}
+
+@Composable
+private fun FinanceSwitch(label: String, enabled: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(label, Modifier.weight(1f))
+        Switch(checked = enabled, onCheckedChange = onChange, modifier = Modifier.semantics { contentDescription = label })
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FinanceDateDialog(date: LocalDate, onClose: () -> Unit, onSelect: (LocalDate) -> Unit) {
+    val picker = rememberDatePickerState(initialSelectedDateMillis = date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
+    DatePickerDialog(onDismissRequest = onClose, confirmButton = {
+        TextButton(onClick = {
+            picker.selectedDateMillis?.let { onSelect(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()) }
+            onClose()
+        }) { Text("選択") }
+    }, dismissButton = { TextButton(onClick = onClose) { Text("キャンセル") } }) { DatePicker(state = picker) }
+}
+
+@Composable
+private fun FinanceError(message: String?, onClose: () -> Unit) {
+    if (message != null) AlertDialog(onDismissRequest = onClose, text = { Text(message) },
+        confirmButton = { TextButton(onClick = onClose) { Text("閉じる") } })
+}

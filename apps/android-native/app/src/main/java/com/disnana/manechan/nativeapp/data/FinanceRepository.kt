@@ -1,0 +1,469 @@
+package com.disnana.manechan.nativeapp.data
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.DatabaseErrorHandler
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import org.json.JSONArray
+import org.json.JSONObject
+import org.json.JSONTokener
+import java.io.ByteArrayOutputStream
+import java.io.Closeable
+import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
+import java.time.Instant
+import java.util.UUID
+
+class FinanceConflictException : IllegalStateException("家計データが更新されました。画面を開き直してください。")
+
+/**
+ * Local storage for the existing dmm-finance.db. Call off the UI thread. Access to
+ * the ledger and its indexes uses the same transaction, including legacy migration.
+ */
+class FinanceRepository(context: Context) : Closeable {
+    private val directory = File(context.applicationContext.filesDir, "SQLite")
+    private val database = FinanceOpenHelper(context.applicationContext, File(directory, "dmm-finance.db"))
+
+    @Synchronized
+    fun load(): JSONObject = transaction { db ->
+        loadOrCreate(db).state
+    }
+
+    @Synchronized
+    fun upsertTransaction(transaction: JSONObject, expected: JSONObject? = null): JSONObject =
+        applyTransactions(listOf(transaction), expected)
+
+    /** Preserves the caller's order when adding several rows. Existing rows retain their positions. */
+    @Synchronized
+    fun upsertTransactions(transactions: List<JSONObject>): JSONObject = applyTransactions(transactions)
+
+    private fun applyTransactions(transactions: List<JSONObject>, expected: JSONObject? = null): JSONObject = transaction { db ->
+        val snapshot = loadOrCreate(db)
+        val entries = snapshot.transactions.associateBy { it.data.getString("id") }
+        val seen = hashSetOf<String>()
+        val changes = transactions.map { patch ->
+            require(!patch.has("id") || FinanceDomain.string(patch, "id") != null) { FinanceDomain.invalidData }
+            val id = FinanceDomain.string(patch, "id") ?: freshId("tx")
+            require(seen.add(id)) { "取引IDが重複しています。" }
+            val original = entries[id]
+            if (!sameJson(original?.data, expected)) throw FinanceConflictException()
+            val row = merged(original?.data ?: JSONObject(), patch, clearedFields = transactionOptionalFields).put("id", id)
+            if (!row.has("categoryId")) row.put("categoryId", when (row.optString("type")) {
+                "income" -> "other_income"
+                "transfer" -> "transfer"
+                else -> "other_expense"
+            })
+            if (row.optString("type") != "transfer") row.remove("toAccountId")
+            FinanceDomain.requireUserTransaction(row, snapshot.state)
+            row to original?.position
+        }
+        val newCount = changes.count { (_, previous) -> previous == null }
+        val first = snapshot.transactions.firstOrNull()?.position ?: 0.0
+        val rebalance = newCount > 0 && (first - newCount >= first || first - newCount + 1 == first - newCount)
+        if (rebalance) {
+            for ((index, item) in snapshot.transactions.withIndex()) {
+                db.execSQL("UPDATE finance_transactions SET position = ? WHERE id = ?", arrayOf(index, item.data.getString("id")))
+            }
+        }
+        val rebalanced = if (rebalance) snapshot.transactions.mapIndexed { index, row -> row.data.getString("id") to index }.toMap() else emptyMap()
+        var prepend = (if (rebalance) 0.0 else first) - newCount
+        val accounts = accounts(snapshot.state)
+        val ledgers = FinanceDomain.ledgers(snapshot.state)
+        for ((row, previous) in changes) {
+            val position = rebalanced[row.getString("id")]?.toDouble() ?: previous ?: prepend++
+            val ledgerId = FinanceDomain.transactionLedger(row, accounts, ledgers).getString("id")
+            writeTransaction(db, row, ledgerId, position)
+        }
+        val additions = changes.filter { (_, previous) -> previous == null }.map { it.first }
+        val updated = changes.associate { (row, _) -> row.getString("id") to row }
+        val existing = snapshot.transactions.map { row -> updated[row.data.getString("id")] ?: row.data }
+        snapshot.state.put("transactions", JSONArray(additions + existing))
+    }
+
+    @Synchronized
+    fun deleteTransaction(id: String, expected: JSONObject? = null): JSONObject = transaction { db ->
+        val snapshot = loadOrCreate(db)
+        if (expected != null && !sameJson(snapshot.transactions.firstOrNull { it.data.getString("id") == id }?.data, expected)) {
+            throw FinanceConflictException()
+        }
+        db.delete("finance_transactions", "id = ?", arrayOf(id))
+        val remaining = snapshot.transactions.map { it.data }.filter { it.getString("id") != id }
+        snapshot.state.put("transactions", JSONArray(remaining))
+    }
+
+    /** Updates account/ledger/budget or other metadata keys without replaying stale transactions. */
+    @Synchronized
+    fun saveMetadata(patch: JSONObject, expectedState: JSONObject? = null): JSONObject = transaction { db ->
+        val previous = loadOrCreate(db)
+        if (expectedState != null && patch.keys().asSequence().any { key ->
+                key != "transactions" && !sameJson(previous.state.opt(key), expectedState.opt(key))
+            }) throw FinanceConflictException()
+        val state = FinanceDomain.normalizeState(merged(previous.state, patch, excluded = "transactions"))
+        writeMetadataAndReindex(db, previous, state)
+        state
+    }
+
+    @Synchronized
+    fun upsertAccount(account: JSONObject, expected: JSONObject? = null): JSONObject = transaction { db ->
+        val previous = loadOrCreate(db)
+        require(!account.has("id") || FinanceDomain.string(account, "id") != null) { FinanceDomain.invalidData }
+        val id = FinanceDomain.string(account, "id") ?: freshId("acc")
+        require(id.isNotBlank()) { "口座IDを確認してください。" }
+        val before = FinanceDomain.rows(previous.state, "accounts")
+        val existing = before.firstOrNull { it.getString("id") == id }
+        if (!sameJson(existing, expected)) throw FinanceConflictException()
+        val value = merged(existing ?: JSONObject(), account, clearedFields = accountOptionalFields).put("id", id)
+        require(FinanceDomain.string(value, "name")?.isNotBlank() == true) { "口座名を入力してください。" }
+        val nextAccounts = if (existing == null) before + value else before.map { if (it === existing) value else it }
+        val state = JSONObject(previous.state.toString()).put("accounts", JSONArray(nextAccounts))
+        if (FinanceDomain.string(account, "ledgerId")?.isNotEmpty() == true) {
+            val oldLedgers = FinanceDomain.ledgers(previous.state)
+            val oldAccounts = accounts(previous.state)
+            for (row in FinanceDomain.rows(state, "transactions")) {
+                if (row.getString("accountId") == id && FinanceDomain.string(row, "ledgerId").isNullOrEmpty()) {
+                    row.put("ledgerId", FinanceDomain.transactionLedger(row, oldAccounts, oldLedgers).getString("id"))
+                }
+            }
+        }
+        val checked = FinanceDomain.normalizeState(state)
+        writeMetadataAndReindex(db, previous, checked)
+        checked
+    }
+
+    /** History remains readable after deleting the account that originally owned a row. */
+    @Synchronized
+    fun deleteAccount(id: String, expected: JSONObject? = null): JSONObject = transaction { db ->
+        val previous = loadOrCreate(db)
+        val accounts = FinanceDomain.rows(previous.state, "accounts")
+        if (expected != null && !sameJson(accounts.firstOrNull { it.getString("id") == id }, expected)) {
+            throw FinanceConflictException()
+        }
+        val remaining = accounts.filter { it.getString("id") != id }
+        val state = JSONObject(previous.state.toString()).put("accounts", JSONArray(remaining))
+        writeMetadataAndReindex(db, previous, state)
+        state
+    }
+
+    @Synchronized
+    fun listTransactions(from: String, until: String, ledgerId: String? = null): List<JSONObject> = transaction { db ->
+        ensureInitialized(db)
+        if (ledgerId == null) queryRows(db,
+            "SELECT data FROM finance_transactions WHERE date >= ? AND date < ? ORDER BY date DESC, position",
+            arrayOf(from, until),
+        ) else queryRows(db,
+            "SELECT data FROM finance_transactions WHERE ledger_id = ? AND date >= ? AND date < ? ORDER BY date DESC, position",
+            arrayOf(ledgerId, from, until),
+        )
+    }
+
+    @Synchronized
+    fun listByAccount(accountId: String, from: String, until: String): List<JSONObject> = transaction { db ->
+        ensureInitialized(db)
+        queryRows(db, """
+            SELECT data FROM (
+                SELECT data, date, position FROM finance_transactions WHERE account_id = ? AND date >= ? AND date < ?
+                UNION ALL
+                SELECT data, date, position FROM finance_transactions
+                  WHERE destination_id = ? AND date >= ? AND date < ? AND account_id <> ?
+            ) ORDER BY date DESC, position
+        """.trimIndent(), arrayOf(accountId, from, until, accountId, from, until, accountId))
+    }
+
+    @Synchronized
+    fun exportBackup(destination: OutputStream) {
+        val state = load()
+        val document = JSONObject().put("format", backupFormat).put("version", schemaVersion)
+            .put("createdAt", Instant.now().toString()).put("state", state)
+        destination.write(document.toString().toByteArray(Charsets.UTF_8))
+        destination.flush()
+    }
+
+    /** Validate and show the result to the user before calling restoreState. */
+    fun readBackup(source: InputStream): JSONObject = parseStateDocument(readBounded(source))
+
+    @Synchronized
+    fun restoreBackup(source: InputStream): JSONObject = restoreState(readBackup(source))
+
+    @Synchronized
+    fun restoreState(state: JSONObject): JSONObject {
+        val checked = FinanceDomain.normalizeState(state)
+        return transaction { db ->
+            val healthy = db.rawQuery("PRAGMA quick_check(1)", null).use { it.moveToFirst() && it.getString(0) == "ok" }
+            check(healthy) { corrupt }
+            replaceContents(db, checked)
+            checked
+        }
+    }
+
+    @Synchronized
+    fun reset(): JSONObject = restoreState(FinanceDomain.emptyState())
+
+    @Synchronized
+    override fun close() = database.close()
+
+    /** Read-only access to the Expo kv-store. A present but unreadable value blocks migration. */
+    private fun legacySnapshot(): JSONObject? {
+        val file = File(directory, "ExpoSQLiteStorage")
+        if (!file.exists()) return null
+        val options = SQLiteDatabase.OpenParams.Builder().addOpenFlags(SQLiteDatabase.OPEN_READONLY)
+            .setErrorHandler(preserveCorruptFile).build()
+        return SQLiteDatabase.openDatabase(file, options).use { db ->
+            val hasStorage = db.rawQuery("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'storage'", null)
+                .use { it.moveToFirst() }
+            if (!hasStorage) return@use null
+            for (key in legacyKeys) {
+                db.rawQuery("SELECT value FROM storage WHERE key = ?", arrayOf(key)).use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        check(!cursor.isNull(0)) { corrupt }
+                        val value = parseJsonObject(cursor.getString(0))
+                        return@use FinanceDomain.normalizeState(value)
+                    }
+                }
+            }
+            null
+        }
+    }
+
+    private fun loadOrCreate(db: SQLiteDatabase): Snapshot {
+        readSnapshot(db)?.let { return it }
+        replaceContents(db, legacySnapshot() ?: FinanceDomain.emptyState())
+        return readSnapshot(db) ?: error(corrupt)
+    }
+
+    private fun ensureInitialized(db: SQLiteDatabase) {
+        val exists = db.rawQuery("SELECT 1 FROM finance_snapshot WHERE singleton = 1", null).use { it.moveToFirst() }
+        if (!exists) loadOrCreate(db)
+    }
+
+    private fun readSnapshot(db: SQLiteDatabase): Snapshot? {
+        val metadata = db.rawQuery("SELECT singleton, data FROM finance_snapshot LIMIT 2", null).use { cursor ->
+            if (!cursor.moveToFirst()) null else {
+                check(cursor.getInt(0) == 1) { corrupt }
+                val state = parseJsonObject(cursor.getString(1))
+                check(!cursor.moveToNext() && !state.has("transactions")) { corrupt }
+                FinanceDomain.normalizeState(state.put("transactions", JSONArray()))
+            }
+        }
+        val rows = db.rawQuery("SELECT id, date, ledger_id, account_id, destination_id, position, data FROM finance_transactions ORDER BY position", null)
+            .use { cursor ->
+                val entries = ArrayList<Row>(cursor.count)
+                val ids = hashSetOf<String>()
+                val accountMap = metadata?.let(::accounts).orEmpty()
+                val ledgers = metadata?.let(FinanceDomain::ledgers).orEmpty()
+                var previousPosition: Double? = null
+                while (cursor.moveToNext()) {
+                    check(metadata != null) { corrupt }
+                    val row = parseJsonObject(cursor.getString(6))
+                    FinanceDomain.requireStoredTransaction(row)
+                    val position = cursor.getDouble(5)
+                    val ledgerId = cursor.getString(2)
+                    check(ids.add(row.getString("id")) && row.getString("id") == cursor.getString(0) &&
+                        row.getString("date") == cursor.getString(1) && row.getString("accountId") == cursor.getString(3) &&
+                        FinanceDomain.string(row, "toAccountId") == if (cursor.isNull(4)) null else cursor.getString(4)) {
+                        corrupt
+                    }
+                    check(position.isFinite() && previousPosition != position &&
+                        FinanceDomain.transactionLedger(row, accountMap, ledgers).getString("id") == ledgerId) { corrupt }
+                    entries.add(Row(row, ledgerId, position))
+                    previousPosition = position
+                }
+                entries
+            }
+        if (metadata == null) return null
+        return Snapshot(metadata.put("transactions", JSONArray(rows.map { it.data })), rows)
+    }
+
+    private fun writeMetadataAndReindex(db: SQLiteDatabase, previous: Snapshot, state: JSONObject) {
+        writeMetadata(db, state)
+        val accounts = accounts(state)
+        val ledgers = FinanceDomain.ledgers(state)
+        val transactions = FinanceDomain.rows(state, "transactions").associateBy { it.getString("id") }
+        for (row in previous.transactions) {
+            val next = transactions.getValue(row.data.getString("id"))
+            val ledger = FinanceDomain.transactionLedger(next, accounts, ledgers).getString("id")
+            if (ledger != row.ledgerId || next.toString() != row.data.toString()) writeTransaction(db, next, ledger, row.position)
+        }
+    }
+
+    private fun replaceContents(db: SQLiteDatabase, state: JSONObject) {
+        val accountMap = accounts(state)
+        val ledgers = FinanceDomain.ledgers(state)
+        db.delete("finance_transactions", null, null)
+        db.delete("finance_snapshot", null, null)
+        writeMetadata(db, state)
+        for ((position, row) in FinanceDomain.rows(state, "transactions").withIndex()) {
+            val ledger = FinanceDomain.transactionLedger(row, accountMap, ledgers).getString("id")
+            writeTransaction(db, row, ledger, position.toDouble())
+        }
+    }
+
+    private fun writeMetadata(db: SQLiteDatabase, state: JSONObject) {
+        val metadata = merged(JSONObject(), state, excluded = "transactions")
+        val values = ContentValues().apply {
+            put("singleton", 1)
+            put("data", metadata.toString())
+        }
+        check(db.insertWithOnConflict("finance_snapshot", null, values, SQLiteDatabase.CONFLICT_REPLACE) != -1L) { corrupt }
+    }
+
+    private fun writeTransaction(db: SQLiteDatabase, row: JSONObject, ledgerId: String, position: Double) {
+        val values = ContentValues().apply {
+            put("id", row.getString("id"))
+            put("date", row.getString("date"))
+            put("ledger_id", ledgerId)
+            put("account_id", row.getString("accountId"))
+            put("destination_id", FinanceDomain.string(row, "toAccountId"))
+            put("position", position)
+            put("data", row.toString())
+        }
+        check(db.insertWithOnConflict("finance_transactions", null, values, SQLiteDatabase.CONFLICT_REPLACE) != -1L) { corrupt }
+    }
+
+    private fun queryRows(db: SQLiteDatabase, query: String, args: Array<String>): List<JSONObject> =
+        db.rawQuery(query, args).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) add(parseJsonObject(cursor.getString(0)).also(FinanceDomain::requireStoredTransaction))
+            }
+        }
+
+    private inline fun <T> transaction(work: (SQLiteDatabase) -> T): T {
+        if (!directory.isDirectory) check(directory.mkdirs() || directory.isDirectory) { "家計データの保存先を作成できませんでした。" }
+        val db = database.writableDatabase
+        db.beginTransactionNonExclusive()
+        try {
+            checkLayout(db)
+            val result = work(db)
+            db.setTransactionSuccessful()
+            return result
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    private data class Row(val data: JSONObject, val ledgerId: String, val position: Double)
+    private data class Snapshot(val state: JSONObject, val transactions: List<Row>)
+
+    private class FinanceOpenHelper(context: Context, path: File) :
+        SQLiteOpenHelper(context, path.absolutePath, null, schemaVersion, preserveCorruptFile) {
+        override fun onCreate(db: SQLiteDatabase) {
+            val tableExists = db.rawQuery(
+                "SELECT 1 FROM sqlite_master WHERE name NOT GLOB 'sqlite_*' AND name <> 'android_metadata' LIMIT 1", null,
+            ).use { it.moveToFirst() }
+            check(!tableExists) { unsupported }
+            schema.forEach { db.execSQL(it) }
+        }
+
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = error(unsupported)
+        override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = error(unsupported)
+    }
+
+    companion object {
+        private const val schemaVersion = 1
+        private const val backupFormat = "dmm-finance-backup"
+        private const val maxBackupBytes = 64 * 1024 * 1024
+        private const val corrupt = "保存されている家計データを読み取れません。"
+        private const val unsupported = "このバージョンの家計データを開けません。"
+        private val legacyKeys = listOf("kakeibo_finance_state_v3", "kakeibo_finance_state_v2", "kakeibo_finance_state_v1")
+        private val transactionOptionalFields = setOf(
+            "toAccountId", "memo", "recurringId", "monemySource", "transferFee", "pointUsed", "scope", "ledgerId",
+            "businessRatio", "accountingSubject", "counterparty", "receiptMethod", "incomeTaxCategory", "withholdingTax",
+            "isPrepayment", "targetBillingMonth", "foreignCurrency", "foreignGrossAmount", "fxRate", "platformTransferFee",
+            "fxConversionFee", "netJpyAmount", "settlementGroupId", "advance", "reimbursementOf",
+        )
+        private val accountOptionalFields = setOf(
+            "usageScope", "ledgerId", "currency", "fxRateToJpy", "institution", "note", "closingDay", "paymentDay",
+            "paymentMonthOffset", "paymentWarningDays", "confirmedBillings", "creditLimit", "linkedBankAccountId",
+        )
+        private val preserveCorruptFile = DatabaseErrorHandler { /* Keep the original database available for recovery. */ }
+        private val schema = listOf(
+            "CREATE TABLE finance_snapshot (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), data TEXT NOT NULL)",
+            """CREATE TABLE finance_transactions (
+                id TEXT PRIMARY KEY, date TEXT NOT NULL, ledger_id TEXT NOT NULL, account_id TEXT NOT NULL,
+                destination_id TEXT, position REAL NOT NULL, data TEXT NOT NULL
+            )""".trimIndent(),
+            "CREATE INDEX finance_tx_date ON finance_transactions(date DESC, position)",
+            "CREATE INDEX finance_tx_ledger ON finance_transactions(ledger_id, date DESC, position)",
+            "CREATE INDEX finance_tx_source ON finance_transactions(account_id, date DESC, position)",
+            "CREATE INDEX finance_tx_destination ON finance_transactions(destination_id, date DESC, position)",
+        )
+        private val layouts = mapOf(
+            "finance_snapshot" to listOf("singleton", "data"),
+            "finance_transactions" to listOf("id", "date", "ledger_id", "account_id", "destination_id", "position", "data"),
+        )
+
+        private fun freshId(prefix: String) = "${prefix}_${UUID.randomUUID()}"
+        private fun accounts(state: JSONObject) = FinanceDomain.rows(state, "accounts").associateBy { it.getString("id") }
+
+        private fun sameJson(left: Any?, right: Any?): Boolean {
+            if (left === right) return true
+            if (left == null || right == null) return false
+            return when (left) {
+                is JSONObject -> right is JSONObject && left.length() == right.length() &&
+                    left.keys().asSequence().all { right.has(it) && sameJson(left.opt(it), right.opt(it)) }
+                is JSONArray -> right is JSONArray && left.length() == right.length() &&
+                    (0 until left.length()).all { sameJson(left.opt(it), right.opt(it)) }
+                is Number -> right is Number && left.toDouble() == right.toDouble()
+                else -> left == right
+            }
+        }
+
+        private fun checkLayout(db: SQLiteDatabase) {
+            check(db.version == schemaVersion) { unsupported }
+            for ((table, columns) in layouts) {
+                db.rawQuery("PRAGMA table_info($table)", null).use { cursor ->
+                    for ((index, name) in columns.withIndex()) {
+                        check(cursor.moveToNext() && cursor.getString(1) == name && cursor.getInt(5) == if (index == 0) 1 else 0) {
+                            unsupported
+                        }
+                    }
+                    check(!cursor.moveToNext()) { unsupported }
+                }
+            }
+        }
+
+        private fun merged(
+            base: JSONObject, patch: JSONObject, excluded: String? = null, clearedFields: Set<String> = emptySet(),
+        ): JSONObject =
+            JSONObject(base.toString()).apply {
+                for (key in patch.keys()) {
+                    if (key == excluded) continue
+                    if (key in clearedFields && patch.isNull(key)) remove(key) else put(key, patch.get(key))
+                }
+            }
+
+        private fun parseJsonObject(value: String): JSONObject {
+            val tokener = JSONTokener(value)
+            val decoded = tokener.nextValue()
+            require(decoded is JSONObject && tokener.nextClean() == '\u0000') { FinanceDomain.invalidData }
+            return decoded
+        }
+
+        private fun parseStateDocument(value: String): JSONObject {
+            val document = parseJsonObject(value)
+            if (!document.has("format")) return FinanceDomain.normalizeState(document)
+            val version = document.opt("version") as? Number
+            require(FinanceDomain.string(document, "format") == backupFormat && version?.toDouble() == schemaVersion.toDouble()) {
+                "このバックアップ形式には対応していません。"
+            }
+            return FinanceDomain.normalizeState(document.optJSONObject("state") ?: throw IllegalArgumentException(FinanceDomain.invalidData))
+        }
+
+        private fun readBounded(source: InputStream): String {
+            val data = ByteArrayOutputStream()
+            val bytes = ByteArray(64 * 1024)
+            while (true) {
+                val read = source.read(bytes)
+                if (read < 0) break
+                require(read <= maxBackupBytes - data.size()) { "バックアップが64 MiBを超えています。" }
+                if (read > 0) data.write(bytes, 0, read)
+            }
+            return Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(data.toByteArray())).toString()
+                .removePrefix("\uFEFF")
+        }
+    }
+}
