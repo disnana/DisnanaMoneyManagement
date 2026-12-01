@@ -1,6 +1,9 @@
 package com.disnana.manechan.nativeapp.receipt
 
+import com.disnana.manechan.nativeapp.data.FinanceDomain
 import java.time.LocalDate
+import org.json.JSONArray
+import org.json.JSONObject
 
 private val receipt = ReceiptDocument(
     emptyList(), "itemized_receipt", ReceiptDocumentStatus.Success, null, "みどり文具店", "2026-11-24",
@@ -65,5 +68,29 @@ fun main() {
     check(receiptExpenseCategories(split, options, "daily", mapOf(1 to "income")) == null)
     check(receiptExpenseCategories(split, options, "daily", mapOf(2 to "supplies")) == null)
     check(receiptExpenseCategories(grouped, emptyList()) == null)
-    println("PASS Kotlin receipt expense import (4 matched Expo mapping fixtures, amount/date/category cases)")
+    val safeYen = maxExactInteger.toString()
+    check(normalizeReceiptPostingAmount("９,００７,１９９,２５４,７４０,９９１円") == safeYen)
+    check(normalizeReceiptItemAmount(safeYen).length == 15)
+    check(receiptPostingYen(safeYen) == maxExactInteger)
+    check(receiptPostingYen("0".repeat(30) + safeYen) == maxExactInteger)
+    check(receiptPostingYen("9007199254740992") == null)
+    check(receiptPostingYen("1.25") == null)
+    check(receiptPostingPoints("851", 850) == null)
+    check(receiptPostingPoints("-1", 850) == null)
+    check(receiptPostingPoints(safeYen, maxExactInteger) == maxExactInteger)
+
+    val gross = grouped.total
+    for ((input, expectedCash) in listOf("" to gross, "250" to 600L, "850" to 0L)) {
+        val points = checkNotNull(receiptPostingPoints(input, gross))
+        val account = JSONObject().put("id", "cash").put("name", "現金").put("type", "cash").put("initialBalance", 1000)
+        val row = JSONObject().put("id", "expense").put("type", "expense").put("amount", gross)
+            .put("accountId", "cash").put("date", "2026-11-24").put("categoryId", "daily").put("title", "文具店")
+            .put("pointUsed", points.takeIf { it > 0 })
+        if (input.isEmpty()) check(!row.has("pointUsed")) else check(row.getLong("pointUsed") == points)
+        check(row.getLong("amount") == gross)
+        val state = FinanceDomain.emptyState().put("accounts", JSONArray(listOf(account)))
+            .put("transactions", JSONArray(listOf(row)))
+        check(FinanceDomain.balances(state)["cash"] == 1000.0 - expectedCash)
+    }
+    println("PASS Expo-matched receipt import, precise yen/date/category, gross receipts and zero/partial/full point payments")
 }

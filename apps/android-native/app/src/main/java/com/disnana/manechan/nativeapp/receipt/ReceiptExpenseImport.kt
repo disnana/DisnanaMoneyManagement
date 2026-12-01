@@ -26,8 +26,18 @@ internal fun initialReceiptItems(document: ReceiptDocument): List<ReceiptItemEdi
     ReceiptItemEdit(it.name.orEmpty(), it.amountMinor?.toString().orEmpty())
 }
 
-internal fun normalizeReceiptItemAmount(value: String): String =
-    Normalizer.normalize(value, Normalizer.Form.NFKC).filter { it in '0'..'9' }.take(15)
+internal fun normalizeReceiptItemAmount(value: String): String = normalizeReceiptPostingAmount(value).take(15)
+
+internal fun normalizeReceiptPostingAmount(value: String): String =
+    Normalizer.normalize(value, Normalizer.Form.NFKC).filter { it in '0'..'9' }
+
+internal fun receiptPostingYen(value: String): Long? {
+    if (value.isEmpty() || value.any { it !in '0'..'9' }) return null
+    return value.trimStart('0').ifEmpty { "0" }.toLongOrNull()?.takeIf { it <= maxExactInteger }
+}
+
+internal fun receiptPostingPoints(value: String, grossYen: Long): Long? =
+    receiptPostingYen(value.ifEmpty { "0" })?.takeIf { it <= grossYen }
 
 /** Exclusion retains a source slot, so changing the visible list cannot shift another item's edit. */
 internal fun receiptImportDraft(
@@ -54,8 +64,7 @@ internal fun receiptImportDraft(
     var total = 0L
     for ((index, item) in edits.withIndex()) {
         if (!item.included) continue
-        if (item.amount.isEmpty() || item.amount.any { it !in '0'..'9' }) return null
-        val amount = item.amount.toLongOrNull() ?: return null
+        val amount = receiptPostingYen(item.amount) ?: return null
         if (amount > maxExactInteger - total) return null
         if (amount == 0L) continue
         val title = item.name.receiptTrim().ifEmpty { "商品 ${index + 1}" }

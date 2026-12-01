@@ -109,13 +109,16 @@ private fun ReceiptExpensePosting(
     var title by remember(draft) { mutableStateOf(draft.merchant) }
     var memo by remember(draft) { mutableStateOf(draft.memo.orEmpty()) }
     var amount by remember(draft) { mutableStateOf(draft.total.toString()) }
+    var points by remember(draft) { mutableStateOf("") }
+    val grouped = draft.mode == ReceiptImportMode.Merchant
     val account = accountOptions.firstOrNull { it.id() == accountId }
     val ledger = if (ledgerId == null) account?.let { FinanceDomain.accountLedger(it, ledgerOptions) }
         else ledgerOptions.firstOrNull { it.id() == ledgerId }
     val categoryList = categoryOptions.map { ReceiptExpenseCategory(it.id(), it.optString("name"), FinanceDomain.string(it, "defaultAccountingSubject")) }
     val selected = categoryId?.let { receiptExpenseCategories(draft, categoryList, it, itemCategories) }
     val acceptedDate = receiptExpenseDate(date)
-    val acceptedAmount = amount.toLongOrNull()?.takeIf { it in 1..maxExactInteger }
+    val acceptedAmount = receiptPostingYen(amount)?.takeIf { it > 0 }
+    val acceptedPoints = if (grouped) acceptedAmount?.let { receiptPostingPoints(points, it) } else 0L
     val linked = account?.let { FinanceDomain.string(it, "linkedBankAccountId") }
     val usableAccount = account != null && (account.optString("type") != "debit" ||
         accountOptions.any { it.id() == linked && it.optString("type") == "bank" })
@@ -126,10 +129,21 @@ private fun ReceiptExpensePosting(
     ReceiptChoice("カテゴリ", categoryId, categoryOptions, busy) { categoryId = it }
     OutlinedTextField(date, { date = it.take(10) }, Modifier.fillMaxWidth(), label = { Text("日付（YYYY-MM-DD）") },
         enabled = !busy, singleLine = true, isError = acceptedDate == null)
-    if (draft.mode == ReceiptImportMode.Merchant) {
+    if (grouped) {
         OutlinedTextField(title, { title = it.take(256) }, Modifier.fillMaxWidth(), label = { Text("取引の名前") }, enabled = !busy, singleLine = true)
-        OutlinedTextField(amount, { amount = normalizeReceiptItemAmount(it) }, Modifier.fillMaxWidth(), label = { Text("金額（円）") },
+        OutlinedTextField(amount, { amount = normalizeReceiptPostingAmount(it) }, Modifier.fillMaxWidth(), label = { Text("金額（円）") },
             enabled = !busy, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+        OutlinedTextField(
+            points, { points = normalizeReceiptPostingAmount(it) }, Modifier.fillMaxWidth(),
+            label = { Text("うちポイント充当（円・任意）") }, enabled = !busy, singleLine = true,
+            isError = points.isNotEmpty() && acceptedPoints == null,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        )
+        if (points.isNotEmpty() && acceptedPoints == null) {
+            Text("ポイント充当額は合計金額以下で入力してください。", color = MaterialTheme.colorScheme.error)
+        } else if (acceptedAmount != null && acceptedPoints != null && acceptedPoints > 0) {
+            Text("実支払額 ${receiptAmount("JPY", acceptedAmount - acceptedPoints)}")
+        }
     } else {
         for ((index, item) in draft.entries.withIndex()) {
             ReceiptChoice("${item.title} · ${item.amount} 円", itemCategories[index] ?: categoryId, categoryOptions, busy) {
@@ -142,9 +156,12 @@ private fun ReceiptExpensePosting(
     if (selected == null) Text("カテゴリを確認してください。")
     OutlinedButton(onClick = onBack, enabled = !busy) { Text("明細の編集に戻る") }
     Button(
-        enabled = !busy && usableAccount && ledger != null && selected != null && acceptedDate != null && acceptedAmount != null,
+        enabled = !busy && usableAccount && ledger != null && selected != null &&
+            acceptedDate != null && acceptedAmount != null && acceptedPoints != null,
         onClick = {
-            if (!usableAccount || account == null || ledger == null || selected == null || acceptedDate == null || acceptedAmount == null) return@Button
+            if (!usableAccount || account == null || ledger == null || selected == null ||
+                acceptedDate == null || acceptedAmount == null || acceptedPoints == null
+            ) return@Button
             val business = ledger.optString("kind") == "business"
             val rows = selected.mapIndexed { index, category ->
                 val entry = draft.entries.getOrNull(index)
@@ -152,6 +169,7 @@ private fun ReceiptExpensePosting(
                     .put("amount", entry?.amount ?: acceptedAmount).put("title", entry?.title ?: title.trim().ifEmpty { category.name })
                     .put("categoryId", category.id).put("accountId", account.id()).put("ledgerId", ledger.id())
                     .put("scope", if (business) "business" else "personal")
+                    .put("pointUsed", acceptedPoints.takeIf { it > 0 })
                     .put("counterparty", draft.merchant.trim().takeIf { it.isNotEmpty() })
                     .put("memo", memo.trim().takeIf { it.isNotEmpty() })
                     .apply {
