@@ -16,7 +16,7 @@ import {
   getTransferTotalFees,
 } from '../utils/format';
 import { getLedgers, getTransactionLedger, removeLedger } from '../utils/ledgers';
-import type { TransactionChange } from './financeDatabase';
+import type { ReceiptImageImport, TransactionChange } from './financeDatabase';
 import { buildPurchaseTransaction, markPurchased } from '../utils/purchasePlan';
 import { buildReimbursementTx } from '../utils/advances';
 import { createEmptyFinanceState } from './financeState';
@@ -26,7 +26,8 @@ export { STORAGE_KEY, sanitizeState, requireFinanceState, legacyFinanceKeys, rea
 
 export interface FinanceStorage {
   loadState(): FinanceState | null | Promise<FinanceState | null>;
-  saveState(state: FinanceState, change?: TransactionChange): void | Promise<void>;
+  saveState(state: FinanceState, change?: TransactionChange, receiptImageImport?: ReceiptImageImport): void | Promise<void>;
+  findReceiptImageImport?(key: string): readonly string[] | undefined;
   /** Called only after the user confirms recovery from a backup on the load-error screen. */
   replaceState(state: FinanceState): void | Promise<void>;
   clearLegacyCopies?(): void | Promise<void>;
@@ -102,13 +103,14 @@ export function createFinanceStoreHook(react: ReactHooks, storage: FinanceStorag
   const queue = useRef(Promise.resolve());
   const dismissWriteError = useCallback(() => setWriteError(null), []);
   type Update = FinanceState | ((previous: FinanceState) => FinanceState);
-  const persist = useCallback((update: Update, id?: string) => {
+  const persist = useCallback((update: Update, id?: string, receiptImageImport?: ReceiptImageImport) => {
     const job = queue.current.then(async () => {
       const before = latestState.current;
       const next = typeof update === 'function' ? update(before) : update;
       if (next === before) return;
       try {
-        await storage.saveState(next, id === undefined ? undefined : { before, id });
+        if (receiptImageImport) await storage.saveState(next, undefined, receiptImageImport);
+        else await storage.saveState(next, id === undefined ? undefined : { before, id });
       } catch (error) {
         if (error instanceof Error && error.name === 'FinanceConflictError') {
           const current = await storage.loadState();
@@ -127,9 +129,9 @@ export function createFinanceStoreHook(react: ReactHooks, storage: FinanceStorag
     queue.current = job.catch(() => {});
     return job;
   }, []);
-  const setState = useCallback(async (update: Update, id?: string) => {
+  const setState = useCallback(async (update: Update, id?: string, receiptImageImport?: ReceiptImageImport) => {
     try {
-      await persist(update, id);
+      await persist(update, id, receiptImageImport);
       return true;
     } catch (error) {
       setWriteError(error instanceof FinanceInputError ? error.message : writeFailed);
@@ -159,17 +161,24 @@ export function createFinanceStoreHook(react: ReactHooks, storage: FinanceStorag
     }), id);
   }, []);
 
-  const addTransactionsWithIDs = useCallback(async (items: Omit<Transaction, 'id'>[]) => {
+  const addTransactionsWithIDs = useCallback(async (items: Omit<Transaction, 'id'>[], receiptImageKey?: string) => {
     const now = Date.now();
     const created: Transaction[] = items.map((tx, idx) => ({
       ...tx,
       id: `tx_${now}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
     }));
-    const saved = await setState((prev) => ({
-      ...prev,
-      transactions: [...created, ...prev.transactions],
-    }));
-    return saved ? created.map(({ id }) => id) : undefined;
+    const transactionIDs = created.map(({ id }) => id);
+    const operation = receiptImageKey === undefined ? undefined : { key: receiptImageKey, transactionIDs };
+    let previous: readonly string[] | undefined;
+    const saved = await setState((prev) => {
+      if (operation) {
+        if (!storage.findReceiptImageImport) throw new FinanceInputError(writeFailed);
+        previous = storage.findReceiptImageImport(operation.key);
+        if (previous) return prev;
+      }
+      return { ...prev, transactions: [...created, ...prev.transactions] };
+    }, undefined, operation);
+    return saved ? previous ?? transactionIDs : undefined;
   }, []);
   const addTransactionsBatch = useCallback(async (items: Omit<Transaction, 'id'>[]) =>
     (await addTransactionsWithIDs(items)) !== undefined, [addTransactionsWithIDs]);

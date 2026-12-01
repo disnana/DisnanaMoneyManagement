@@ -5,8 +5,8 @@ import * as Sharing from 'expo-sharing';
 import { usePalette } from '@/lib/theme';
 import { AttachmentBackupError } from '@/lib/attachmentBackupFormat';
 import {
-  discardAttachmentBackup, exportAttachmentBackup, restoreAttachmentBackup, stageAttachmentBackup,
-  type StagedAttachmentBackup,
+  discardAttachmentBackup, exportAttachmentBackupPart, prepareAttachmentBackup, restoreAttachmentBackup,
+  stageAttachmentBackup, type AttachmentBackupExport, type StagedAttachmentBackup,
 } from '@/lib/transactionAttachmentBackup';
 import { DeleteDialog } from './DeleteDialog';
 import { Group, Row } from './kit';
@@ -20,6 +20,9 @@ export function TransactionAttachmentBackup({ transactions }: { transactions: re
   const pending = useRef<{ backup: StagedAttachmentBackup; transactions: typeof transactions } | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [backup, setBackup] = useState<StagedAttachmentBackup>();
+  const [preparedExport, setPreparedExport] = useState<{
+    plan: AttachmentBackupExport; transactions: typeof transactions;
+  }>();
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
 
@@ -59,12 +62,30 @@ export function TransactionAttachmentBackup({ transactions }: { transactions: re
     }
   };
 
+  const shareFile = (file: File) => Sharing.shareAsync(file.uri, {
+    mimeType: 'application/octet-stream', dialogTitle: '添付画像バックアップ',
+  });
+
   const exportFile = () => perform(async () => {
+    setPreparedExport(undefined);
     if (!await Sharing.isAvailableAsync()) throw new AttachmentBackupError('この端末ではファイルを共有できません。');
     const snapshot = currentTransactions.current;
-    const count = await exportAttachmentBackup(snapshot, () => mounted.current && currentTransactions.current === snapshot,
-      (file) => Sharing.shareAsync(file.uri, { mimeType: 'application/octet-stream', dialogTitle: '添付画像バックアップ' }));
-    if (mounted.current) setMessage(`添付画像${count}件のバックアップを共有できます。`);
+    const active = () => mounted.current && currentTransactions.current === snapshot;
+    const plan = await prepareAttachmentBackup(snapshot, active);
+    if (plan.parts.length > 1) {
+      if (mounted.current) setPreparedExport({ plan, transactions: snapshot });
+      return;
+    }
+    const count = await exportAttachmentBackupPart(plan, 0, active, shareFile);
+    if (mounted.current) setMessage(`添付画像${count}件の共有画面を開きました。`);
+  });
+
+  const exportSelection = preparedExport?.transactions === transactions ? preparedExport : undefined;
+  const exportPart = (index: number) => perform(async () => {
+    if (!exportSelection) return;
+    const { plan, transactions: snapshot } = exportSelection;
+    await exportAttachmentBackupPart(plan, index, () => mounted.current && currentTransactions.current === snapshot, shareFile);
+    if (mounted.current) setMessage(`${index + 1}/${plan.parts.length} の共有画面を開きました。`);
   });
 
   const choose = () => perform(async () => {
@@ -88,6 +109,15 @@ export function TransactionAttachmentBackup({ transactions }: { transactions: re
       <Row title="添付画像を復元" subtitle="家計を移したときは同じJSONを先に復元"
         icon={{ ios: 'square.and.arrow.down', android: 'file_download' }} chevron onPress={busy ? undefined : choose} />
     </Group>
+    {exportSelection ? <Group>
+      <Row title={`添付画像のバックアップ（${exportSelection.plan.parts.length}ファイル）`}
+        subtitle="すべてのファイルを保存し、復元時は1つずつ選びます。" />
+      {exportSelection.plan.parts.map((part, index) => (
+        <Row key={index} title={`ファイル ${index + 1}/${exportSelection.plan.parts.length}`}
+          subtitle={`添付 ${part.links}件`} icon={{ ios: 'square.and.arrow.up', android: 'upload_file' }}
+          chevron onPress={busy ? undefined : () => void exportPart(index)} />
+      ))}
+    </Group> : null}
     {busy && !backup ? <Text accessibilityLiveRegion="polite" style={{ color: p.textSecondary }}>添付画像を確認中</Text> : null}
     {error && !backup ? <Text accessibilityRole="alert" style={{ color: p.danger }}>{error}</Text> : null}
     {message ? <Text accessibilityLiveRegion="polite" style={{ color: p.text }}>{message}</Text> : null}

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { File } from 'expo-file-system';
+import { Directory, File } from 'expo-file-system';
+import { encodeAttachmentManifest } from './attachmentBackupFormat';
 import * as attachmentStorage from './transactionAttachments';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { sha256 } from '@noble/hashes/sha2.js';
@@ -7,6 +8,7 @@ import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 
 const fs = vi.hoisted(() => ({
   files: new Map(), directories: new Set(), write: undefined, create: undefined, failListing: undefined, listings: 0, reads: 0,
+  emptyListings: new Set(), strictList: vi.fn(),
 }));
 
 vi.mock('@noble/hashes/sha2.js', async (importOriginal) => {
@@ -15,6 +17,7 @@ vi.mock('@noble/hashes/sha2.js', async (importOriginal) => {
 });
 
 vi.mock('react-native', () => ({ Platform: { OS: 'android' } }));
+vi.mock('expo-file-system/legacy', () => ({ readDirectoryAsync: fs.strictList }));
 vi.mock('expo-file-system', () => {
   const join = (...parts) => parts.map((part) => part.uri ?? part).join('/');
   const directChild = (parent, uri) => uri.startsWith(`${parent}/`) && !uri.slice(parent.length + 1).includes('/');
@@ -31,6 +34,7 @@ vi.mock('expo-file-system', () => {
     list() {
       fs.listings += 1;
       if (this.uri === fs.failListing) throw new Error('directory unavailable');
+      if (fs.emptyListings.has(this.uri)) return [];
       return [
         ...Array.from(fs.directories).filter((uri) => directChild(this.uri, uri)).map((uri) => new Directory(uri)),
         ...Array.from(fs.files.keys()).filter((uri) => directChild(this.uri, uri)).map((uri) => new File(uri)),
@@ -87,10 +91,10 @@ vi.mock('expo-file-system', () => {
 import {
   attachTransactionImage, hasTransactionAttachmentContent, listTransactionAttachments, listTransactionsWithAttachments,
   reconcileTransactionAttachments,
-  removeTransactionAttachment, transactionAttachmentLimit, transactionAttachmentMaxBytes,
+  removeTransactionAttachment, subscribeTransactionAttachmentSearch, transactionAttachmentLimit, transactionAttachmentMaxBytes,
 } from './transactionAttachments';
 import {
-  discardAttachmentBackup, exportAttachmentBackup, restoreAttachmentBackup, stageAttachmentBackup,
+  discardAttachmentBackup, exportAttachmentBackupPart, prepareAttachmentBackup, restoreAttachmentBackup, stageAttachmentBackup,
 } from './transactionAttachmentBackup';
 
 const source = 'file:///cache/photo.jpg';
@@ -108,6 +112,12 @@ beforeEach(() => {
   fs.write = undefined;
   fs.create = undefined;
   fs.failListing = undefined;
+  fs.emptyListings.clear();
+  fs.strictList.mockReset().mockImplementation(async (uri) => {
+    const parent = `${uri.replace(/\/$/, '')}/`;
+    return [...fs.directories, ...fs.files.keys()].filter((name) => name.startsWith(parent) &&
+      !name.slice(parent.length).includes('/')).map((name) => name.slice(parent.length));
+  });
   fs.listings = 0;
   fs.reads = 0;
   reconcileTransactionAttachments(['../../different/取引', 'retained', 'deleted', 'other', 'id'].map((id) => ({ id })), { startup: true });
@@ -245,6 +255,72 @@ describe('transaction image attachments', () => {
     expect([...fs.files.keys()]).toEqual([source]);
   });
 
+  it('preserves shared content when the root returns an empty listing while content exists', async () => {
+    const first = await attachTransactionImage('retained', source, visible);
+    const second = await attachTransactionImage('other', source, visible);
+    fs.emptyListings.add(attachmentRoot);
+    removeTransactionAttachment('retained', first.name);
+    reconcileTransactionAttachments([{ id: 'other' }], { startup: true });
+    expect(fs.files.get(second.uri)).toEqual(image);
+    expect(fs.strictList).not.toHaveBeenCalled();
+
+    fs.emptyListings.clear();
+    expect(listTransactionAttachments('other')).toEqual([second]);
+    removeTransactionAttachment('other', second.name);
+    expect(fs.files.has(second.uri)).toBe(false);
+  });
+
+  it('keeps a live attachment directory when the modern listing silently loses its children', async () => {
+    const first = await attachTransactionImage('retained', source, visible);
+    const second = await attachTransactionImage('other', source, visible);
+    fs.emptyListings.add(legacyDirectory('other'));
+    reconcileTransactionAttachments([{ id: 'retained' }, { id: 'other' }], { startup: true });
+    expect(fs.directories.has(legacyDirectory('other'))).toBe(true);
+
+    fs.strictList.mockRejectedValueOnce(new Error('Android could not list directory'));
+    removeTransactionAttachment('retained', first.name);
+    await Promise.resolve();
+    expect(fs.strictList).toHaveBeenCalledWith(legacyDirectory('other'));
+    reconcileTransactionAttachments([{ id: 'other' }], { startup: true });
+    await Promise.resolve();
+    expect(fs.strictList).toHaveBeenCalledTimes(2);
+    expect(fs.files.get(second.uri)).toEqual(image);
+    // The explicit removal cannot trust a false empty listing either.
+    removeTransactionAttachment('other', second.name);
+    expect(fs.directories.has(legacyDirectory('other'))).toBe(true);
+
+    fs.emptyListings.clear();
+    expect(listTransactionAttachments('other')).toEqual([second]);
+    removeTransactionAttachment('other', second.name);
+    expect(fs.files.has(second.uri)).toBe(false);
+  });
+
+  it('reclaims an unreferenced image after the native API confirms unrelated folders are empty', async () => {
+    const attachment = await attachTransactionImage('retained', source, visible);
+    const empty = legacyDirectory('other');
+    fs.directories.add(empty);
+    removeTransactionAttachment('retained', attachment.name);
+    expect(fs.files.has(attachment.uri)).toBe(true);
+    await Promise.resolve();
+    expect(fs.strictList).toHaveBeenCalledWith(empty);
+    expect(fs.files.has(attachment.uri)).toBe(false);
+  });
+
+  it('does not use an old empty-directory result after a new link was committed', async () => {
+    const attachment = await attachTransactionImage('retained', source, visible);
+    const empty = legacyDirectory('other');
+    fs.directories.add(empty);
+    let confirmEmpty;
+    fs.strictList.mockImplementationOnce(() => new Promise((resolve) => { confirmEmpty = resolve; }));
+    removeTransactionAttachment('retained', attachment.name);
+    expect(fs.strictList).toHaveBeenCalledWith(empty);
+    const linked = await attachTransactionImage('other', source, visible);
+    confirmEmpty([]);
+    await Promise.resolve();
+    expect(listTransactionAttachments('other')).toEqual([linked]);
+    expect(fs.files.get(linked.uri)).toEqual(image);
+  });
+
   it('indexes large attachment sets and reuses the index without reading images or relisting folders', () => {
     const transactions = Array.from({ length: 10_000 }, (_, id) => ({ id: `sample-${id}` }));
     const attached = transactions.slice(-1_000);
@@ -272,6 +348,30 @@ describe('transaction image attachments', () => {
     expect(fs.listings - initialListings).toBe(0);
     expect(sha256).not.toHaveBeenCalled();
     expect(fs.reads).toBe(0);
+  });
+
+  it('refreshes an open search once when several image links are saved together', async () => {
+    const candidates = [{ id: 'retained' }, { id: 'other' }];
+    expect(listTransactionsWithAttachments(candidates).size).toBe(0);
+    const refresh = vi.fn(() => listTransactionsWithAttachments(candidates));
+    const unsubscribe = subscribeTransactionAttachmentSearch(refresh);
+    vi.useFakeTimers();
+    try {
+      const first = await attachTransactionImage('retained', source, visible);
+      await attachTransactionImage('other', source, visible);
+      const listings = fs.listings;
+      vi.runOnlyPendingTimers();
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(refresh.mock.results[0].value).toEqual(new Set(['retained', 'other']));
+      expect(fs.listings).toBe(listings);
+      unsubscribe();
+      removeTransactionAttachment('retained', first.name);
+      vi.runOnlyPendingTimers();
+      expect(refresh).toHaveBeenCalledTimes(1);
+    } finally {
+      unsubscribe();
+      vi.useRealTimers();
+    }
   });
 
   it('keeps a warm index current after shared links change and resets it when the ledger reloads', async () => {
@@ -303,6 +403,11 @@ describe('transaction image attachments', () => {
 });
 
 describe('attachment backup', () => {
+  async function exportAttachmentBackup(transactions, active, share) {
+    const plan = await prepareAttachmentBackup(transactions, active);
+    expect(plan.parts).toHaveLength(1);
+    return exportAttachmentBackupPart(plan, 0, active, share);
+  }
   const first = { id: '../../different/取引' };
   const second = { id: 'other' };
   const transactions = [first, second];
@@ -316,13 +421,9 @@ describe('attachment backup', () => {
   }
 
   it('writes one v2 image body for two transactions using the same stored URI', async () => {
-    const list = vi.spyOn(attachmentStorage, 'listTransactionAttachments')
-      .mockReturnValue([{ uri: source, name: 'canonical.jpg' }]);
-    let file;
-    try {
-      await expect(exportAttachmentBackup(transactions, visible, (saved) => { file = saved; })).resolves.toBe(2);
-    } finally {
-      list.mockRestore();
+    const file = await archive();
+    for (const { id } of transactions) {
+      for (const attachment of listTransactionAttachments(id)) removeTransactionAttachment(id, attachment.name);
     }
 
     const bytes = Buffer.from(fs.files.get(file.uri));
@@ -334,6 +435,242 @@ describe('attachment backup', () => {
     expect(backup.images[0].file).toBe(backup.images[1].file);
     await expect(restoreAttachmentBackup(backup, visible)).resolves.toEqual({ added: 2, skipped: 0 });
     discardAttachmentBackup(backup);
+  });
+
+  it('splits an export above 128 MiB without staging files', async () => {
+    const transactions = Array.from({ length: 17 }, (_, id) => ({ id: `large-image-${id}` }));
+    const directories = transactions.map(({ id }) => legacyDirectory(id));
+    const paths = directories.map((directory) => `${directory}/a-1234567890.jpg`);
+    fs.directories.add(attachmentRoot);
+    for (const directory of directories) fs.directories.add(directory);
+    for (const uri of paths) {
+      fs.files.set(uri, image);
+      fs.files.set(`${uri}.ready`, new Uint8Array());
+    }
+    // Only the native size and header are needed to plan, even for a large ledger.
+    const original = Object.getOwnPropertyDescriptor(File.prototype, 'size').get;
+    const size = vi.spyOn(File.prototype, 'size', 'get').mockImplementation(function () {
+      return paths.includes(this.uri) ? 8 * 1024 * 1024 : original.call(this);
+    });
+    try {
+      const plan = await prepareAttachmentBackup(transactions, visible);
+      expect(plan.parts.map(({ bytes, links }) => [bytes, links])).toEqual([[128 * 1024 * 1024, 16], [8 * 1024 * 1024, 1]]);
+      expect(fs.reads).toBe(0);
+      expect([...fs.files.keys()].some((uri) => uri.endsWith('.dmmimages'))).toBe(false);
+    } finally {
+      size.mockRestore();
+    }
+  });
+
+  it('caps each part at 1,024 distinct images', async () => {
+    const transactions = Array.from({ length: 1_025 }, (_, id) => ({ id: `unique-${id}` }));
+    const ids = new Set(transactions.map(({ id }) => id));
+    for (const id of ids) fs.files.set(`file:///cache/${id}.jpg`, image);
+    const listIds = vi.spyOn(attachmentStorage, 'listTransactionsWithAttachments').mockReturnValue(ids);
+    const listImages = vi.spyOn(attachmentStorage, 'listTransactionAttachments').mockImplementation((id) => {
+      return [{ name: 'sample.jpg', uri: `file:///cache/${id}.jpg` }];
+    });
+    try {
+      const plan = await prepareAttachmentBackup(transactions, visible);
+      expect(plan.parts.map(({ entries }) => entries.length)).toEqual([1_024, 1]);
+      expect(plan.parts.flatMap(({ entries }) => entries.flatMap(({ image }) => image.transactionIds))).toEqual([...ids]);
+    } finally {
+      listIds.mockRestore();
+      listImages.mockRestore();
+    }
+  });
+
+  it('caps each part to 4,096 links and assigns every reference once', async () => {
+    const transactions = Array.from({ length: 4_097 }, (_, id) => ({ id: `link-${id}` }));
+    const ids = new Set(transactions.map(({ id }) => id));
+    const listIds = vi.spyOn(attachmentStorage, 'listTransactionsWithAttachments').mockReturnValue(ids);
+    const listImages = vi.spyOn(attachmentStorage, 'listTransactionAttachments').mockReturnValue([{ name: 'sample.jpg', uri: source }]);
+    try {
+      const plan = await prepareAttachmentBackup(transactions, visible);
+      expect(plan.parts.map(({ entries, links, bytes }) => [entries.length, links, bytes])).toEqual([[1, 4_096, image.length], [1, 1, image.length]]);
+      expect(plan.parts.flatMap(({ entries }) => entries[0].image.transactionIds)).toEqual([...ids]);
+    } finally {
+      listIds.mockRestore();
+      listImages.mockRestore();
+    }
+  });
+
+  it('keeps split manifests bounded and restores every standalone part in reverse order', async () => {
+    const transactions = Array.from({ length: 180 }, (_, id) => ({ id: `共有${id}`.padEnd(1024, '画像') }));
+    reconcileTransactionAttachments(transactions);
+    const ids = new Set(transactions.map(({ id }) => id));
+    const listIds = vi.spyOn(attachmentStorage, 'listTransactionsWithAttachments').mockReturnValue(ids);
+    const listImages = vi.spyOn(attachmentStorage, 'listTransactionAttachments').mockReturnValue([{ name: 'sample.jpg', uri: source }]);
+    let plan;
+    try {
+      plan = await prepareAttachmentBackup(transactions, visible);
+      expect(plan.parts).toHaveLength(2);
+      expect([...fs.files.keys()].filter((uri) => uri.endsWith('.dmmimages'))).toEqual([]);
+    } finally {
+      listIds.mockRestore();
+      listImages.mockRestore();
+    }
+    for (const index of [1, 0]) {
+      const pending = [];
+      await exportAttachmentBackupPart(plan, index, visible, async (file) => { pending.push(file); });
+      expect(pending).toHaveLength(1);
+      const [file] = pending;
+      expect(file.name).toMatch(new RegExp(`-${index + 1}-of-2\\.dmmimages$`));
+      const contents = fs.files.get(file.uri);
+      expect(new DataView(contents.buffer).getUint32(8)).toBeLessThanOrEqual(1024 * 1024);
+      const staged = await stageAttachmentBackup(file, transactions, visible);
+      await expect(restoreAttachmentBackup(staged, visible)).resolves.toEqual({ added: plan.parts[index].links, skipped: 0 });
+      discardAttachmentBackup(staged);
+    }
+    expect(transactions.every(({ id }) => listTransactionAttachments(id).length === 1)).toBe(true);
+  });
+
+  it('enumerates attachment paths only for matching transactions in a large ledger', async () => {
+    await attachTransactionImage(first.id, source, visible);
+    await attachTransactionImage(second.id, source, visible);
+    const candidates = [...Array.from({ length: 100_000 }, (_, i) => ({ id: `unattached-${i}` })), ...transactions];
+    const list = vi.spyOn(attachmentStorage, 'listTransactionAttachments');
+    try {
+      await expect(exportAttachmentBackup(candidates, visible, async () => {})).resolves.toBe(2);
+      expect(list.mock.calls).toEqual([[first.id], [second.id]]);
+    } finally {
+      list.mockRestore();
+    }
+  });
+
+  it('verifies an existing shared asset once per restore preflight', async () => {
+    const file = await archive();
+    const [attachment] = listTransactionAttachments(first.id);
+    expect(listTransactionAttachments(second.id)[0].uri).toBe(attachment.uri);
+    const backup = await stageAttachmentBackup(file, transactions, visible);
+    const read = vi.spyOn(File.prototype, 'bytes');
+    try {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await expect(restoreAttachmentBackup(backup, visible)).resolves.toEqual({ added: 0, skipped: 2 });
+        expect(read.mock.instances.filter((item) => item.uri === attachment.uri)).toHaveLength(1);
+        read.mockClear();
+      }
+    } finally {
+      read.mockRestore();
+      discardAttachmentBackup(backup);
+    }
+  });
+
+  it('repairs same-size corrupt shared bytes without replacing old links or taking another slot', async () => {
+    const file = await archive();
+    const [shared] = listTransactionAttachments(first.id);
+    for (const { id } of transactions) {
+      for (let n = 1; n < transactionAttachmentLimit; n++) {
+        fs.files.set(source, Uint8Array.from([...image.slice(0, -1), 20 + n]));
+        await attachTransactionImage(id, source, visible);
+      }
+    }
+    const originalLinks = transactions.map(({ id }) => listTransactionAttachments(id));
+    const corrupt = new Uint8Array(image.length);
+    fs.files.set(shared.uri, corrupt);
+    const backup = await stageAttachmentBackup(file, transactions, visible);
+    const write = vi.fn();
+    fs.write = write;
+    try {
+      await expect(restoreAttachmentBackup(backup, visible)).resolves.toEqual({ added: 0, skipped: 2 });
+      expect(write.mock.calls.map(([destination]) => destination.uri)).toEqual([shared.uri]);
+      expect(fs.files.get(shared.uri)).toEqual(image);
+      expect(transactions.map(({ id }) => listTransactionAttachments(id))).toEqual(originalLinks);
+    } finally {
+      discardAttachmentBackup(backup);
+    }
+  });
+
+  it('keeps repaired links while rolling back only links created by a failed restore', async () => {
+    const anchor = { id: 'retained' };
+    const targets = [anchor, first, second];
+    reconcileTransactionAttachments(targets);
+    const existing = await attachTransactionImage(anchor.id, source, visible);
+    fs.files.delete(existing.uri);
+    fs.files.delete(`${existing.uri}.ready`);
+    const backup = await stagedSharedArchive(targets, image);
+    let links = 0;
+    fs.create = (file) => {
+      if (file.name.endsWith('.ref') && ++links === 2) throw new Error('disk full');
+    };
+    try {
+      await expect(restoreAttachmentBackup(backup, visible)).rejects.toThrow('disk full');
+      expect(listTransactionAttachments(anchor.id)).toEqual([existing]);
+      expect(fs.files.get(existing.uri)).toEqual(image);
+      expect(listTransactionAttachments(first.id)).toEqual([]);
+      expect(listTransactionAttachments(second.id)).toEqual([]);
+    } finally {
+      discardAttachmentBackup(backup);
+    }
+  });
+
+  async function stagedSharedArchive(targets, bytes) {
+    const sourceFile = new File('file:///cache/fixture.dmmimages');
+    const header = encodeAttachmentManifest([{
+      transactionIds: targets.map(({ id }) => id), bytes: bytes.length, type: 'image/jpeg',
+    }]);
+    const body = Buffer.concat([header.prefix, header.manifest, bytes]);
+    fs.files.set(sourceFile.uri, Buffer.concat([body, createHash('sha256').update(body).digest()]));
+    return stageAttachmentBackup(sourceFile, targets, visible);
+  }
+
+  it('reads and checks one shared image once for 128 restored links', async () => {
+    const targets = Array.from({ length: 128 }, (_, id) => ({ id: `line-${id}` }));
+    reconcileTransactionAttachments(targets);
+    const large = new Uint8Array(1 << 20);
+    large.set(image);
+    const backup = await stagedSharedArchive(targets, large);
+    const read = vi.spyOn(File.prototype, 'bytes');
+    const open = vi.spyOn(File.prototype, 'open');
+    try {
+      await expect(restoreAttachmentBackup(backup, visible)).resolves.toEqual({ added: targets.length, skipped: 0 });
+      expect(read.mock.instances.map((file) => file.size)).toEqual([large.byteLength, large.byteLength]);
+      const uris = new Set(targets.map(({ id }) => listTransactionAttachments(id)[0].uri));
+      expect(uris.size).toBe(1);
+      const [uri] = uris;
+      expect(Buffer.from(fs.files.get(uri)).equals(Buffer.from(large))).toBe(true);
+      expect(open.mock.instances.filter((file) => file.uri === backup.images[0].file.uri)).toHaveLength(2);
+      expect(open.mock.instances.filter((file) => file.uri === uri)).toHaveLength(0);
+    } finally {
+      read.mockRestore();
+      open.mockRestore();
+      discardAttachmentBackup(backup);
+    }
+  });
+
+  it('publishes no links if the shared body changes during its write', async () => {
+    const backup = await stagedSharedArchive(transactions, image);
+    fs.write = (file) => { fs.files.get(file.uri)[7] ^= 1; };
+    try {
+      await expect(restoreAttachmentBackup(backup, visible)).rejects.toThrow('照合');
+      expect(transactions.flatMap(({ id }) => listTransactionAttachments(id))).toEqual([]);
+      expect([...fs.files.keys()].some((uri) => uri.startsWith(attachmentRoot))).toBe(false);
+    } finally {
+      discardAttachmentBackup(backup);
+    }
+  });
+
+  it('reverts failed shared restores in one sweep without deleting pre-existing links', async () => {
+    const anchor = { id: 'retained' };
+    const targets = Array.from({ length: 12 }, (_, id) => ({ id: `line-${id}` }));
+    reconcileTransactionAttachments([anchor, ...targets]);
+    const existing = await attachTransactionImage(anchor.id, source, visible);
+    const backup = await stagedSharedArchive(targets, image);
+    let links = 0;
+    fs.create = (file) => {
+      if (file.name.endsWith('.ref') && ++links === targets.length) throw new Error('disk full');
+    };
+    const list = vi.spyOn(Directory.prototype, 'list');
+    try {
+      await expect(restoreAttachmentBackup(backup, visible)).rejects.toThrow('disk full');
+      expect(list.mock.instances.filter((entry) => entry.uri === attachmentRoot)).toHaveLength(1);
+      expect(listTransactionAttachments(anchor.id)).toEqual([existing]);
+      expect(fs.files.get(existing.uri)).toEqual(image);
+      expect(targets.flatMap(({ id }) => listTransactionAttachments(id))).toEqual([]);
+    } finally {
+      list.mockRestore();
+      discardAttachmentBackup(backup);
+    }
   });
 
   it('still restores the original v1 archive format', async () => {

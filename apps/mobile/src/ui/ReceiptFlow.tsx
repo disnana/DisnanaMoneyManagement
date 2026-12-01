@@ -14,12 +14,14 @@ import {
   receiptSupported, removeReceiptFile, type ReceiptGroup, type ReceiptPage,
 } from '@/lib/receiptDraftFiles';
 import { metrics, usePalette } from '@/lib/theme';
+import { financeStorage } from '@/lib/financeStorage';
 import {
   canImportReceipt, initialReceiptItems, receiptATMImportDraft, receiptImportDraft,
   RECEIPT_ATM_DIRECTION_LABELS, stageReceiptImport, type ReceiptImportImages,
 } from '@/lib/receiptImport';
-import { listReceiptImageCopies, pruneReceiptImageCopies, removeReceiptImageCopies, saveReceiptImageCopies } from '@/lib/receiptImageCopies';
+import { listReceiptImageCopies, pruneReceiptImageCopies, receiptImageImportKey, removeReceiptImageCopies, saveReceiptImageCopies } from '@/lib/receiptImageCopies';
 import { ReceiptExpenseReview } from '@/ui/ReceiptExpenseReview';
+import { AttachmentImageViewer } from '@/ui/AttachmentImageViewer';
 import { FormScrollView } from '@/ui/FormScrollView';
 import { ReceiptDiagnosticsPanel } from '@/ui/ReceiptDiagnosticsPanel';
 import { openReceiptCamera, openReceiptGallery, ReceiptImageEditor, type ReceiptImageSource } from '@/ui/ReceiptImageEditor';
@@ -679,13 +681,14 @@ function ReceiptWorkspace({ accountId, credits, children }: { accountId: string;
   </Page>;
 
   const documentDetails = <Page keyboardAware>
-    {selectedDocument && viewedJob ? <>
+    {selectedDocument && viewedJob && selection ? <>
       <Copy>{selectedDocument.document_type === 'atm_statement'
         ? '振替を登録する前に、元の明細と見比べてください。'
         : '支出を登録する前に、元の書類と見比べてください。'}</Copy>
       <DocumentResult key={`${selection?.jobId}-${selection?.groupId}-${selection?.index}`}
         document={selectedDocument} allowImport={viewedJob.settled}
-        images={{ accountId, jobId: viewedJob.id, pageIDs: selectedDocument.source_image_ids }} />
+        images={{ accountId, jobId: viewedJob.id, pageIDs: selectedDocument.source_image_ids,
+          operationKey: receiptImageImportKey(accountId, viewedJob.id, selection.groupId, selection.index) }} />
     </> : <Surface><Copy>確認する書類を解析結果から選んでください。</Copy>
       <Action label="解析結果を見る" onPress={() => router.dismissTo('/receipt-review/results')} />
     </Surface>}
@@ -724,8 +727,14 @@ function ReceiptWorkspace({ accountId, credits, children }: { accountId: string;
 
 function DocumentResult({ document, allowImport, images }: { document: ReceiptDocument; allowImport: boolean; images: ReceiptImportImages }) {
   const p = usePalette();
+  const [preview, setPreview] = useState<{ uri: string; label: string }>();
   const copies = listReceiptImageCopies(images.accountId, images.jobId, images.pageIDs);
   const isATM = document.document_type === 'atm_statement';
+  let registrationKnown = false;
+  if (allowImport) {
+    try { registrationKnown = financeStorage.findReceiptImageImport?.(images.operationKey) !== undefined; }
+    catch { registrationKnown = true; }
+  }
   const atmDraft = allowImport ? receiptATMImportDraft(document) : undefined;
   const transfer = document.atm_transfer;
   const editable = allowImport && canImportReceipt(document) && (document.items.length > 0 ||
@@ -754,13 +763,25 @@ function DocumentResult({ document, allowImport, images }: { document: ReceiptDo
       ))}
       {copies.length > 0 ? <View style={{ gap: 8 }}>
         <Copy>送信画像の控え</Copy>
-        {copies.map(({ id, uri }) => <CopyImage key={id} source={{ uri }} contentFit="contain" cachePolicy="none"
-          accessibilityLabel="送信画像の控え" style={{ height: 180, backgroundColor: p.fill, borderRadius: metrics.cardRadius }} />)}
+        {copies.map(({ id, uri }, index) => {
+          const label = `送信画像 ${index + 1} / ${copies.length}`;
+          return <Pressable key={id} accessibilityRole="button" accessibilityLabel={`${label} を開く`}
+            onPress={() => setPreview({ uri, label })}>
+            <CopyImage source={{ uri }} contentFit="contain" cachePolicy="none"
+              style={{ height: 180, backgroundColor: p.fill, borderRadius: metrics.cardRadius }} />
+          </Pressable>;
+        })}
+        <AttachmentImageViewer image={preview} onClose={() => setPreview(undefined)} />
       </View> : null}
-      {editable ? <ReceiptExpenseReview document={document} images={copies.length ? images : undefined} /> : null}
-      {atmDraft ? <Action primary label={transfer ? '振替内容を確認' : '振替を入力'} onPress={() => {
+      {registrationKnown ? <Action primary label="画像の添付を確認" onPress={() => {
         const id = newReceiptID();
-        stageReceiptImport(id, { ...atmDraft, images: copies.length ? images : undefined });
+        stageReceiptImport(id, { mode: 'merchant', merchant: '', date: null, total: 0, entries: [], images, attachmentOnly: true });
+        router.push({ pathname: '/add', params: { receiptImportId: id } });
+      }} /> : null}
+      {editable && !registrationKnown ? <ReceiptExpenseReview document={document} images={images} /> : null}
+      {atmDraft && !registrationKnown ? <Action primary label={transfer ? '振替内容を確認' : '振替を入力'} onPress={() => {
+        const id = newReceiptID();
+        stageReceiptImport(id, { ...atmDraft, images });
         router.push({ pathname: '/add', params: { receiptImportId: id } });
       }} /> : null}
     </View>

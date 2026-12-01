@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   manipulate: vi.fn(), inspect: vi.fn(), remove: vi.fn(), getSize: vi.fn(),
   readPreference: vi.fn(), savePreference: vi.fn(),
+  readBytes: vi.fn(), close: vi.fn(),
 }));
 
 vi.mock('expo-image-manipulator', () => ({
@@ -11,6 +12,10 @@ vi.mock('expo-image-manipulator', () => ({
 vi.mock('./localImageFiles', () => ({ inspectLocalImage: mocks.inspect, removeCachedImage: mocks.remove }));
 vi.mock('./transactionAttachments', () => ({ transactionAttachmentMaxBytes: 8 * 1024 * 1024 }));
 vi.mock('react-native', () => ({ Image: { getSize: mocks.getSize } }));
+vi.mock('expo-file-system', () => ({
+  File: class { open() { return { readBytes: mocks.readBytes, close: mocks.close }; } },
+  FileMode: { ReadOnly: 'read' },
+}));
 vi.mock('./preferences', () => ({ readPreference: mocks.readPreference, savePreference: mocks.savePreference }));
 
 import { compressTransactionAttachment, transactionAttachmentSourceLimitMB } from './transactionAttachmentCompression';
@@ -28,6 +33,21 @@ function renderImage(width, height, savedUri) {
   context.resize.mockReturnValue(context);
   mocks.manipulate.mockReturnValueOnce(context);
   return { image, context };
+}
+
+function pngPrefix(bitDepth) {
+  const bytes = new Uint8Array(33);
+  bytes[11] = 13;
+  bytes.set([0x49, 0x48, 0x44, 0x52], 12);
+  bytes[24] = bitDepth;
+  return bytes;
+}
+
+function pngChunk(type, size) {
+  const bytes = new Uint8Array(8);
+  new DataView(bytes.buffer).setUint32(0, size);
+  bytes.set(Array.from(type, (character) => character.charCodeAt(0)), 4);
+  return bytes;
 }
 
 beforeEach(() => { vi.resetAllMocks(); });
@@ -107,6 +127,37 @@ describe('manual transaction image compression', () => {
     },
   );
 
+  it.each([
+    ['speed', [[2048, 0.88]]],
+    ['balanced', [[3072, 0.92], [2304, 0.85], [1440, 0.80]]],
+    ['compression', [[1600, 0.76], [1280, 0.70]]],
+  ])('bounds the %s attempts and discards each oversized result', async (preset, profiles) => {
+    mocks.inspect.mockResolvedValueOnce({ type: 'image/jpeg', bytes: 10 * MiB });
+    const results = profiles.map(([edge], index) => {
+      const uri = `file:///cache/oversized-${index}.jpg`;
+      mocks.inspect.mockResolvedValueOnce({ type: 'image/jpeg', bytes: 8 * MiB + 1 });
+      return { uri, ...renderImage(edge, Math.floor(edge / 2), uri) };
+    });
+
+    await expect(compressTransactionAttachment(source, active, { mode: 'lossy', preset }))
+      .rejects.toThrow('添付できるサイズに収まるよう');
+
+    const initialEdge = profiles[0][0];
+    expect(mocks.manipulate).toHaveBeenCalledTimes(profiles.length);
+    expect(mocks.manipulate).toHaveBeenNthCalledWith(1, source, { maxWidth: initialEdge, maxHeight: initialEdge });
+    expect(mocks.inspect).toHaveBeenCalledTimes(profiles.length + 1);
+    expect(results[0].context.resize).not.toHaveBeenCalled();
+    for (const [index, { image, context }] of results.entries()) {
+      const [edge, quality] = profiles[index];
+      if (index > 0) {
+        expect(mocks.manipulate).toHaveBeenNthCalledWith(index + 1, results[0].image);
+        expect(context.resize).toHaveBeenCalledExactlyOnceWith({ width: edge });
+      }
+      expect(image.saveAsync).toHaveBeenCalledExactlyOnceWith({ format: 'jpeg', compress: quality, base64: false });
+    }
+    expect(mocks.remove.mock.calls).toEqual(results.map(({ uri }) => [uri]));
+  });
+
   it('uses PNG without resizing for a safe JPEG, including EXIF rotation', async () => {
     mocks.inspect.mockResolvedValueOnce({ type: 'image/jpeg', bytes: 5 * MiB })
       .mockResolvedValueOnce({ type: 'image/png', bytes: 6 * MiB });
@@ -118,6 +169,33 @@ describe('manual transaction image compression', () => {
     expect(mocks.manipulate).toHaveBeenCalledExactlyOnceWith(source);
     expect(image.saveAsync).toHaveBeenCalledExactlyOnceWith({ format: 'png', compress: 1, base64: false });
     expect(context.resize).not.toHaveBeenCalled();
+  });
+
+  it('allows static eight-bit PNGs in lossless mode after checking the raw headers', async () => {
+    mocks.inspect.mockResolvedValueOnce({ type: 'image/png', bytes: 4 * MiB })
+      .mockResolvedValueOnce({ type: 'image/png', bytes: 4 * MiB });
+    mocks.getSize.mockResolvedValueOnce({ width: 600, height: 800 });
+    mocks.readBytes.mockResolvedValueOnce(pngPrefix(8)).mockResolvedValueOnce(pngChunk('tEXt', 12))
+      .mockResolvedValueOnce(pngChunk('IDAT', 1024));
+    const { context } = renderImage(600, 800, first);
+
+    await expect(compressTransactionAttachment(source, active, { mode: 'lossless', preset: 'balanced' })).resolves.toBe(first);
+    expect(mocks.readBytes.mock.calls).toEqual([[33], [8], [8]]);
+    expect(mocks.close).toHaveBeenCalledOnce();
+    expect(context.resize).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [16, 'IDAT', '16ビットPNG'],
+    [8, 'acTL', 'アニメーションPNG'],
+  ])('rejects bit depth %d and chunk %s when preservation is unsafe', async (depth, type, message) => {
+    mocks.inspect.mockResolvedValueOnce({ type: 'image/png', bytes: 4 * MiB });
+    mocks.getSize.mockResolvedValueOnce({ width: 600, height: 800 });
+    mocks.readBytes.mockResolvedValueOnce(pngPrefix(depth)).mockResolvedValueOnce(pngChunk(type, 8));
+
+    await expect(compressTransactionAttachment(source, active, { mode: 'lossless', preset: 'balanced' })).rejects.toThrow(message);
+    expect(mocks.manipulate).not.toHaveBeenCalled();
+    expect(mocks.close).toHaveBeenCalledOnce();
   });
 
   it.each([[4097, 800], [4000, 4000]])('rejects lossless dimensions %dx%d before decoding', async (width, height) => {

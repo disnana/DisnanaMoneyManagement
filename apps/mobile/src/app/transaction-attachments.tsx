@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import { Image } from 'expo-image';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { formatShortDate } from '@dmm/core/utils/format';
 import { removeCachedImage } from '@/lib/localImageFiles';
 import { useFinance } from '@/lib/store';
@@ -12,11 +11,13 @@ import {
   compressTransactionAttachment, TransactionAttachmentCompressionError, transactionAttachmentSourceLimitMB,
 } from '@/lib/transactionAttachmentCompression';
 import { readAttachmentCompressionPreferences } from '@/lib/transactionAttachmentCompressionPreferences';
+import { stagePickedTransactionImage } from '@/lib/transactionAttachmentPickerCache';
 import {
   attachTransactionImage, listTransactionAttachments, removeTransactionAttachment,
   transactionAttachmentLimit, transactionAttachmentsAvailable, type TransactionAttachment,
 } from '@/lib/transactionAttachments';
 import { DeleteDialog } from '@/ui/DeleteDialog';
+import { AttachmentImageViewer } from '@/ui/AttachmentImageViewer';
 import { Group, Row, Screen } from '@/ui/kit';
 
 export default function TransactionAttachmentsScreen() {
@@ -42,10 +43,9 @@ function TransactionImages({ id, title, date }: { id: string; title: string; dat
   const picking = useRef(false);
   const [busy, setBusy] = useState(false);
   const [images, setImages] = useState<TransactionAttachment[]>([]);
-  const [preview, setPreview] = useState<TransactionAttachment>();
+  const [preview, setPreview] = useState<{ uri: string; label: string }>();
   const [pendingDelete, setPendingDelete] = useState<TransactionAttachment>();
   const [error, setError] = useState('');
-  const [previewError, setPreviewError] = useState(false);
 
   useEffect(() => {
     visible.current = true;
@@ -66,10 +66,12 @@ function TransactionImages({ id, title, date }: { id: string; title: string; dat
     let compressed: string | undefined;
     try {
       const result = await DocumentPicker.getDocumentAsync({
-        type: ['image/jpeg', 'image/png'], multiple: false, copyToCacheDirectory: true, base64: false,
+        type: ['image/jpeg', 'image/png'], multiple: false, copyToCacheDirectory: false, base64: false,
       });
       if (result.canceled) return;
-      uri = result.assets[0]?.uri;
+      const asset = result.assets[0];
+      if (!asset || !visible.current) return;
+      uri = await stagePickedTransactionImage(asset, () => visible.current);
       if (!uri || !visible.current) return;
       compressed = await compressTransactionAttachment(uri, () => visible.current, readAttachmentCompressionPreferences());
       if (!compressed || !visible.current) return;
@@ -106,7 +108,7 @@ function TransactionImages({ id, title, date }: { id: string; title: string; dat
       <Text style={{ color: p.textSecondary, fontSize: 14 }}>{formatShortDate(date)}</Text>
     </View>
     <Group>
-      <Row title="画像を添付" subtitle={`JPEG・PNG / ${transactionAttachmentSourceLimitMB} MB以下 / 1取引につき${transactionAttachmentLimit}枚まで`}
+      <Row title="画像を添付" subtitle={`JPEG・PNG · ${transactionAttachmentSourceLimitMB} MB以下`}
         icon={{ ios: 'paperclip', android: 'attach_file' }} chevron={!busy && images.length < transactionAttachmentLimit}
         onPress={!busy && images.length < transactionAttachmentLimit ? () => void chooseImage() : undefined} />
       <Row title="画像の圧縮設定" icon={{ ios: 'slider.horizontal.3', android: 'tune' }} chevron={!busy}
@@ -114,13 +116,13 @@ function TransactionImages({ id, title, date }: { id: string; title: string; dat
     </Group>
     {busy ? <ActivityIndicator accessibilityLabel="画像を保存しています" color={p.tint} /> : null}
     <Text style={{ color: p.textSecondary, fontSize: 13, paddingHorizontal: 4 }}>
-      画像はこの端末に保存され、家計データのバックアップには含まれません。
+      端末に保存 · 1取引につき{transactionAttachmentLimit}枚まで
     </Text>
     {error ? <Text accessibilityRole="alert" style={{ color: p.danger, paddingHorizontal: 4 }}>{error}</Text> : null}
     {images.length > 0 ? <Group>
       {images.map((image, index) => <View key={image.name} style={{ padding: 12, gap: 4 }}>
         <Pressable accessibilityRole="button" accessibilityLabel={`添付画像 ${index + 1} を開く`}
-          onPress={() => { setPreviewError(false); setPreview(image); }}>
+          onPress={() => setPreview({ uri: image.uri, label: `添付画像 ${index + 1} / ${images.length}` })}>
           <Image source={{ uri: image.uri }} contentFit="contain" cachePolicy="none"
             style={{ height: 144, backgroundColor: p.fill, borderRadius: metrics.cardRadius }} />
         </Pressable>
@@ -129,14 +131,7 @@ function TransactionImages({ id, title, date }: { id: string; title: string; dat
           onPress={() => setPendingDelete(image)} />
       </View>)}
     </Group> : null}
-    <Modal visible={!!preview} animationType="fade" onRequestClose={() => setPreview(undefined)}>
-      <SafeAreaView style={{ flex: 1, backgroundColor: p.bg, padding: 12 }}>
-        <Group><Row title="閉じる" icon={{ ios: 'xmark', android: 'close' }} onPress={() => setPreview(undefined)} /></Group>
-        {preview && !previewError ? <Image source={{ uri: preview.uri }} contentFit="contain" cachePolicy="none"
-          accessible accessibilityLabel="添付画像" onError={() => setPreviewError(true)} style={{ flex: 1, marginTop: 12 }} /> : null}
-        {previewError ? <Text style={{ color: p.danger, marginTop: 12 }}>画像を表示できませんでした。</Text> : null}
-      </SafeAreaView>
-    </Modal>
+    <AttachmentImageViewer image={preview} onClose={() => setPreview(undefined)} />
     <DeleteDialog visible={!!pendingDelete} heading="添付画像を削除しますか？"
       onCancel={() => setPendingDelete(undefined)} onDelete={removeImage} />
   </>;

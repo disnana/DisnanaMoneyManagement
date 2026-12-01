@@ -1,6 +1,7 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { Directory, File, Paths } from 'expo-file-system';
+import { readDirectoryAsync } from 'expo-file-system/legacy';
 import { Platform } from 'react-native';
 import { localImageMimeType } from './localImageFiles';
 
@@ -24,10 +25,14 @@ const contentName = /^[a-f0-9]{64}\.(jpg|png)$/;
 const linkName = /^([a-z0-9]+-[a-z0-9]{10}\.(jpg|png))\.([a-f0-9]{64})\.ref$/;
 const pendingWrites = new Map<string, { cancelled: boolean }>();
 const pendingContents = new Map<string, PendingContent>();
+let linkGeneration = 0;
 // Directory owners are learned from successful writes and matching real attachment directories.
 const knownOwners = new Map<string, string>();
 let attachmentSearch: AttachmentSearchIndex | undefined;
+const searchListeners = new Set<() => void>();
+let searchRefreshScheduled = false;
 let committedTransactions: TransactionIDs | undefined;
+let committedTransactionIds: ReadonlySet<string> | undefined;
 
 const root = () => new Directory(Paths.document, 'transaction-images');
 const contentsDirectory = () => new Directory(root(), 'content');
@@ -39,10 +44,13 @@ function files(directory: Directory) {
   return directory.exists ? directory.list().filter((entry): entry is File => entry instanceof File) : [];
 }
 
+function isTransactionDirectory(entry: Directory | File): entry is Directory {
+  return entry instanceof Directory && transactionDirectoryName.test(entry.name);
+}
+
 function transactionDirectories() {
   const directory = root();
-  return directory.exists ? directory.list().filter((entry): entry is Directory =>
-    entry instanceof Directory && transactionDirectoryName.test(entry.name)) : [];
+  return directory.exists ? directory.list().filter(isTransactionDirectory) : [];
 }
 
 function readLink(name: string) {
@@ -56,7 +64,7 @@ function contentFiles(name: string) {
   return { image: new File(directory, name), ready: new File(directory, readyName(name)) };
 }
 
-function savedImages(directory: Directory): StoredAttachment[] {
+function storedAttachments(directory: Directory): StoredAttachment[] {
   const entries = files(directory);
   const names = new Set(entries.map((entry) => entry.name));
   return entries.flatMap((entry): StoredAttachment[] => {
@@ -65,10 +73,21 @@ function savedImages(directory: Directory): StoredAttachment[] {
     }
     const link = readLink(entry.name);
     if (!link) return [];
-    const { image, ready } = contentFiles(link.content);
-    if (!image.exists || !ready.exists) return [];
-    return [{ ...link, uri: image.uri }];
+    return [{ ...link, uri: contentFiles(link.content).image.uri }];
   });
+}
+
+function savedImages(directory: Directory): StoredAttachment[] {
+  return storedAttachments(directory).filter(({ content }) => {
+    if (!content) return true;
+    const { image, ready } = contentFiles(content);
+    return image.exists && ready.exists;
+  });
+}
+
+/** Count committed links for restore even when their shared file needs repair. */
+export function listTransactionAttachmentSlots(id: string) {
+  return transactionAttachmentsAvailable ? storedAttachments(directoryFor(id)) : [];
 }
 
 export function listTransactionAttachments(id: string): TransactionAttachment[] {
@@ -119,9 +138,30 @@ export function listTransactionsWithAttachments(transactions: TransactionIDs): S
   return new Set(matches);
 }
 
+export function subscribeTransactionAttachmentSearch(listener: () => void) {
+  searchListeners.add(listener);
+  return () => { searchListeners.delete(listener); };
+}
+
+function notifyAttachmentSearch() {
+  if (!searchListeners.size || searchRefreshScheduled) return;
+  searchRefreshScheduled = true;
+  setTimeout(() => {
+    searchRefreshScheduled = false;
+    for (const listener of searchListeners) listener();
+  }, 0);
+}
+
+export function invalidateAttachmentSearch() {
+  attachmentSearch = undefined;
+  notifyAttachmentSearch();
+}
+
 function recordSearchPresence(key: string, id: string | undefined, present: boolean) {
+  if (present) linkGeneration += 1;
   if (present && id !== undefined) knownOwners.set(key, id);
   else knownOwners.delete(key);
+  notifyAttachmentSearch();
   const index = attachmentSearch;
   if (!index) return;
   index.unidentified.delete(key);
@@ -166,17 +206,16 @@ export async function hasTransactionAttachmentContent(id: string, uri: string): 
 
 async function writeContent(name: string, bytes: Uint8Array) {
   const { image, ready } = contentFiles(name);
-  if (image.exists && ready.exists) {
-    if (image.size !== bytes.length) throw new Error('保存済みの画像を確認できませんでした。');
-    return;
-  }
+  const digest = name.slice(0, 64);
+  const matches = async () => image.exists && image.size === bytes.length && bytesToHex(sha256(await image.bytes())) === digest;
+  if (ready.exists && await matches()) return;
   // Recover an interrupted write. Readers only follow links to ready images.
   contentsDirectory().create({ intermediates: true, idempotent: true });
   if (ready.exists) ready.delete();
   if (image.exists) image.delete();
   image.create();
   await image.write(bytes);
-  if (!image.exists || image.size !== bytes.length) throw new Error('画像を保存できませんでした。');
+  if (!(await matches())) throw new Error('保存した画像を照合できませんでした。');
   ready.create();
 }
 
@@ -190,6 +229,34 @@ function holdContent(name: string, bytes: Uint8Array): PendingContent {
   return pending;
 }
 
+function releaseContent(name: string, held: PendingContent, linked: boolean) {
+  if (--held.holders !== 0) return;
+  pendingContents.delete(name);
+  if (!linked) pruneUnusedContent(new Set([name]));
+}
+
+function deleteUnusedContent(unused: ReadonlySet<string>) {
+  for (const name of unused) {
+    if (pendingContents.has(name)) continue;
+    const { image, ready } = contentFiles(name);
+    if (ready.exists) ready.delete();
+    if (image.exists) image.delete();
+  }
+}
+
+async function pruneAfterConfirmingEmpty(unused: ReadonlySet<string>, ambiguous: readonly Directory[]) {
+  const generation = linkGeneration;
+  try {
+    for (const directory of ambiguous) {
+      // The legacy Android API rejects an unreadable directory instead of returning [].
+      if ((await readDirectoryAsync(directory.uri)).length || generation !== linkGeneration) return;
+    }
+    deleteUnusedContent(unused);
+  } catch {
+    // Keep images whenever reference enumeration is inconclusive.
+  }
+}
+
 function pruneUnusedContent(candidates?: ReadonlySet<string>) {
   try {
     const directory = contentsDirectory();
@@ -199,27 +266,44 @@ function pruneUnusedContent(candidates?: ReadonlySet<string>) {
     const unused = new Set(names);
     if (!unused.size) return;
 
-    // Stop before deleting anything if a transaction directory cannot be read.
-    for (const transaction of transactionDirectories()) {
-      for (const entry of files(transaction)) {
+    const children = root().list();
+    // The content directory was just observed, so an empty root listing is inconclusive.
+    if (!children.length) return;
+    const ambiguous: Directory[] = [];
+    for (const transaction of children.filter(isTransactionDirectory)) {
+      const entries = transaction.list();
+      if (!entries.length) ambiguous.push(transaction);
+      for (const entry of entries) {
+        if (!(entry instanceof File)) continue;
         const link = readLink(entry.name);
         if (link) unused.delete(link.content);
       }
       if (!unused.size) return;
     }
-    for (const name of unused) {
-      if (pendingContents.has(name)) continue;
-      const { image, ready } = contentFiles(name);
-      if (ready.exists) ready.delete();
-      if (image.exists) image.delete();
-    }
+    if (ambiguous.length) void pruneAfterConfirmingEmpty(unused, ambiguous);
+    else deleteUnusedContent(unused);
   } catch {
     // A later load can retry orphan cleanup.
   }
 }
 
+function deleteDirectoryAfterRemovingChildren(directory: Directory, listedCount: number, removedCount: number) {
+  // An empty modern Android listing can also mean I/O failure. Only remove a live folder
+  // after all children from a nonempty listing were explicitly removed in this operation.
+  if (listedCount > 0 && listedCount === removedCount && !pendingWrites.has(directory.name)) directory.delete();
+}
+
 export async function attachTransactionImage(id: string, uri: string, canAttach: () => boolean): Promise<TransactionAttachment | undefined> {
-  const live = () => committedTransactions?.some((row) => row.id === id) && canAttach();
+  return attachPreparedImage(id, () => readAttachmentImage(uri),
+    () => Boolean(committedTransactions?.some((row) => row.id === id) && canAttach()));
+}
+
+async function attachPreparedImage(
+  id: string,
+  readImage: () => Promise<Awaited<ReturnType<typeof readAttachmentImage>>>,
+  live: () => boolean,
+  verifiedContent?: string,
+): Promise<TransactionAttachment | undefined> {
   if (!transactionAttachmentsAvailable || !live()) return;
   const directory = directoryFor(id);
   const key = directory.name;
@@ -232,18 +316,28 @@ export async function attachTransactionImage(id: string, uri: string, canAttach:
   let content: string | undefined;
   let linked = false;
   try {
-    const image = await readAttachmentImage(uri);
+    const image = await readImage();
     if (!active()) return;
     const { bytes, digest, extension } = image;
     content = image.content;
-    const saved = savedImages(directory);
-    if (await containsAttachment(saved, image) || !active()) return;
-    if (saved.length >= transactionAttachmentLimit) {
+    const slots = storedAttachments(directory);
+    const alreadyLinked = slots.some((entry) => entry.content === content);
+    // Restore already inspected legacy copies before taking this shared body hold.
+    if (!alreadyLinked && verifiedContent !== content && await containsAttachment(slots, image)) return;
+    if (!active()) return;
+    if (!alreadyLinked && slots.length >= transactionAttachmentLimit) {
       throw new Error(`添付できる画像は1件の取引につき${transactionAttachmentLimit}枚までです。`);
     }
-    held = holdContent(content, bytes);
-    await held.ready;
+    if (verifiedContent !== content) {
+      held = holdContent(content, bytes);
+      await held.ready;
+    }
     if (!active()) return;
+    if (alreadyLinked) {
+      linked = storedAttachments(directory).some((entry) => entry.content === content);
+      if (linked) invalidateAttachmentSearch();
+      return;
+    }
 
     directory.create({ intermediates: true, idempotent: true });
     const nonce = Math.random().toString(36).slice(2, 12).padEnd(10, '0');
@@ -258,42 +352,104 @@ export async function attachTransactionImage(id: string, uri: string, canAttach:
     return { name, uri: contentFiles(content).image.uri };
   } finally {
     pendingWrites.delete(key);
-    if (held && content && --held.holders === 0) {
-      pendingContents.delete(content);
-      if (!linked) pruneUnusedContent(new Set([content]));
-    }
+    if (held && content) releaseContent(content, held, linked);
   }
 }
 
-export function removeTransactionAttachment(id: string, name: string) {
+/** Freeze and verify one staged asset before publishing any of its transaction links. */
+export async function restoreSharedTransactionImage(
+  ids: readonly string[],
+  uri: string,
+  digest: string,
+  canAttach: () => boolean,
+  onLinked: (id: string, attachment: TransactionAttachment) => void,
+  existingID?: string,
+) {
+  const transactions = committedTransactions;
+  const active = () => committedTransactions === transactions && canAttach();
+  if (!transactionAttachmentsAvailable || !transactions || !active()) {
+    throw new Error('復元先の取引を確認できませんでした。');
+  }
+  const liveIds = committedTransactionIds ??= new Set(transactions.map(({ id }) => id));
+  if ((existingID !== undefined && !liveIds.has(existingID)) || ids.some((id) => !liveIds.has(id))) {
+    throw new Error('復元先の取引を確認できませんでした。');
+  }
+
+  const image = await readAttachmentImage(uri);
+  if (image.digest !== digest || !active()) throw new Error('復元する画像か取引が変更されました。');
+
+  const held = holdContent(image.content, image.bytes);
+  let linked = false;
+  try {
+    await held.ready;
+    if (existingID !== undefined) {
+      linked = storedAttachments(directoryFor(existingID)).some(({ content }) => content === image.content);
+      if (!linked) throw new Error('復元先の添付が変更されました。もう一度お試しください。');
+    }
+    for (const id of ids) {
+      const attachment = await attachPreparedImage(id, async () => image, active, image.content);
+      if (!attachment) throw new Error('画像を復元できませんでした。もう一度お試しください。');
+      linked = true;
+      onLinked(id, attachment);
+    }
+    if (!active()) throw new Error('復元先の取引が変更されました。');
+  } finally {
+    releaseContent(image.content, held, linked);
+  }
+}
+
+function removeStoredAttachment(id: string, name: string, removedContent: Set<string>) {
   if (!transactionAttachmentsAvailable || !attachmentName.test(name)) return;
   const directory = directoryFor(id);
-  const removedContent = new Set<string>();
   try {
-    for (const entry of files(directory)) {
+    const entries = directory.exists ? directory.list() : [];
+    let removedCount = 0;
+    for (const entry of entries) {
+      if (!(entry instanceof File)) continue;
       const link = readLink(entry.name);
       if (link?.name === name) {
         entry.delete();
+        removedCount += 1;
         removedContent.add(link.content);
       } else if (entry.name === name || entry.name === readyName(name)) {
         entry.delete();
+        removedCount += 1;
       }
     }
-    if (directory.exists && !pendingWrites.has(directory.name) && directory.list().length === 0) directory.delete();
-    if (attachmentSearch || knownOwners.has(directory.name)) {
+    deleteDirectoryAfterRemovingChildren(directory, entries.length, removedCount);
+    if (removedCount > 0 && (attachmentSearch || knownOwners.has(directory.name))) {
       try {
         recordSearchPresence(directory.name, id, savedImages(directory).length > 0);
       } catch {
         // The deletion succeeded. Rebuild the search on its next use instead of reporting a failed deletion.
-        attachmentSearch = undefined;
+        invalidateAttachmentSearch();
       }
     }
   } catch (error) {
-    attachmentSearch = undefined;
+    invalidateAttachmentSearch();
     throw error;
+  }
+}
+
+export function removeTransactionAttachment(id: string, name: string) {
+  const removedContent = new Set<string>();
+  try {
+    removeStoredAttachment(id, name, removedContent);
   } finally {
     pruneUnusedContent(removedContent);
   }
+}
+
+export function rollbackTransactionAttachments(attachments: readonly { id: string; name: string }[]) {
+  const removedContent = new Set<string>();
+  let complete = true;
+  for (let index = attachments.length - 1; index >= 0; index--) {
+    const { id, name } = attachments[index];
+    try { removeStoredAttachment(id, name, removedContent); }
+    catch { complete = false; }
+  }
+  pruneUnusedContent(removedContent);
+  return complete;
 }
 
 function deleteTransactionAttachments(directory: Directory, removedContent: Set<string>) {
@@ -307,7 +463,7 @@ function deleteTransactionAttachments(directory: Directory, removedContent: Set<
     if (directory.exists) directory.delete();
     recordSearchPresence(directory.name, knownOwners.get(directory.name), false);
   } catch {
-    attachmentSearch = undefined;
+    invalidateAttachmentSearch();
     // The transaction is already gone. Retry file cleanup on a later load.
   }
 }
@@ -348,16 +504,19 @@ function pruneTransactionAttachments(transactions: TransactionIDs, removePartial
           deleteTransactionAttachments(directory, removedContent);
         } else if (removePartialCopies && !pendingWrites.has(directory.name)) {
           try {
-            const entries = files(directory);
+            const entries = directory.list();
             const names = new Set(entries.map((entry) => entry.name));
+            let removedCount = 0;
             for (const entry of entries) {
-              if (attachmentName.test(entry.name) && !names.has(readyName(entry.name))) entry.delete();
-              if (entry.name.endsWith('.ready')) {
-                const image = entry.name.slice(0, -6);
-                if (attachmentName.test(image) && !names.has(image)) entry.delete();
-              }
+              if (!(entry instanceof File)) continue;
+              const image = entry.name.endsWith('.ready') ? entry.name.slice(0, -6) : undefined;
+              const partialImage = attachmentName.test(entry.name) && !names.has(readyName(entry.name));
+              const partialMarker = image && attachmentName.test(image) && !names.has(image);
+              if (!partialImage && !partialMarker) continue;
+              entry.delete();
+              removedCount += 1;
             }
-            if (directory.list().length === 0) directory.delete();
+            deleteDirectoryAfterRemovingChildren(directory, entries.length, removedCount);
           } catch {
             // One unreadable directory must not prevent cleanup of the remaining ones.
           }
@@ -378,8 +537,9 @@ export function reconcileTransactionAttachments(transactions: TransactionIDs, { 
   if (!transactionAttachmentsAvailable) return;
   const previous = committedTransactions;
   committedTransactions = transactions;
+  if (startup || previous !== transactions) committedTransactionIds = undefined;
   if (startup) {
-    attachmentSearch = undefined;
+    invalidateAttachmentSearch();
     knownOwners.clear();
   } else if (attachmentSearch) {
     attachmentSearch.last = undefined;

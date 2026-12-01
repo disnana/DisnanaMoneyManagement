@@ -21,6 +21,7 @@ import { pickOne } from '@/lib/pick';
 import { receiptExpenseDate, receiptSupported } from '@/lib/receiptDraftFiles';
 import { getAndroidAccountSnapshot } from '@/lib/androidAccount';
 import type { ReceiptATMDirection } from '@/lib/androidReceiptClient';
+import { financeStorage } from '@/lib/financeStorage';
 import { clearReceiptImport, getReceiptImport, receiptATMAccounts, RECEIPT_ATM_DIRECTION_LABELS } from '@/lib/receiptImport';
 import { listReceiptImageCopies } from '@/lib/receiptImageCopies';
 import { attachTransactionImage, hasTransactionAttachmentContent } from '@/lib/transactionAttachments';
@@ -84,8 +85,20 @@ export default function AddScreen() {
   const receiptImportId = receiptSupported && !id && !paymentMonth && typeof params.receiptImportId === 'string'
     ? params.receiptImportId : undefined;
   const [receiptDraft] = useState(() => receiptImportId ? getReceiptImport(receiptImportId) : undefined);
+  const [receiptCopyAvailable] = useState(() => {
+    const images = receiptDraft?.images;
+    return Boolean(images && images.accountId === getAndroidAccountSnapshot().accountId &&
+      images.pageIDs.length && listReceiptImageCopies(images.accountId, images.jobId, images.pageIDs).length === new Set(images.pageIDs).size);
+  });
+  const findReceiptImport = () => {
+    if (!receiptDraft?.images) return undefined;
+    if (receiptDraft.images.accountId !== getAndroidAccountSnapshot().accountId) return null;
+    try { return financeStorage.findReceiptImageImport?.(receiptDraft.images.operationKey) ?? (receiptDraft.attachmentOnly ? null : undefined); }
+    catch { return null; }
+  };
   const [attachCopies, setAttachCopies] = useState(false);
-  const [attachmentRetry, setAttachmentRetry] = useState<readonly string[]>();
+  const [attachmentRetry, setAttachmentRetry] = useState<readonly string[] | null | undefined>(findReceiptImport);
+  const [attachmentFailed, setAttachmentFailed] = useState(false);
   const [attaching, setAttaching] = useState(false);
   const attachmentBusy = useRef(false);
   const atmDraft = receiptDraft?.mode === 'atm_transfer' ? receiptDraft : undefined;
@@ -226,6 +239,7 @@ export default function AddScreen() {
   };
 
   const save = async (keepOpen: boolean) => {
+    if (attachmentRetry !== undefined || receiptDraft?.attachmentOnly) return;
     if (amount && lastContinuedAmount.current === amount) return;
     if (receiptImportId && (!receiptDraft || getReceiptImport(receiptImportId) !== receiptDraft ||
       (receiptDraft.images && receiptDraft.images.accountId !== getAndroidAccountSnapshot().accountId))) {
@@ -313,12 +327,15 @@ export default function AddScreen() {
             ? subject || getCategoryById(itemCategoryId, customCategories).defaultAccountingSubject : undefined,
         };
       });
-      if (attachCopies && receiptDraft?.images) {
-        const created = await addTransactionsWithIDs(batch ?? [payload]);
+      if (receiptCopyAvailable && receiptDraft?.images) {
+        const created = await addTransactionsWithIDs(batch ?? [payload], receiptDraft.images.operationKey);
         if (!created) return false;
         if (receiptImportId) clearReceiptImport(receiptImportId);
-        needsAttachmentRetry = !(await attachReceiptCopies(created));
-        if (needsAttachmentRetry) setAttachmentRetry(created);
+        needsAttachmentRetry = attachCopies && !(await attachReceiptCopies(created));
+        if (needsAttachmentRetry) {
+          setAttachmentFailed(true);
+          setAttachmentRetry(created);
+        }
         return true;
       }
       const result = batch ? await addTransactionsBatch(batch) : editing ? await updateTransaction(editing.id, payload) : await addTransaction(payload);
@@ -417,19 +434,29 @@ export default function AddScreen() {
     </Pressable>
   );
 
-  if (attachmentRetry) return <>
-    <Stack.Screen options={{ title: '画像の添付' }} />
-    <Screen>
-      <Text accessibilityRole="alert" style={{ color: p.text }}>取引は登録済みです。画像をすべて添付できませんでした。</Text>
-      <Group>
-        <Row title="画像の添付を再試行" onPress={attaching ? undefined : async () => {
-          if (await attachReceiptCopies(attachmentRetry)) router.dismissTo('/transactions');
-          else Alert.alert('画像を添付できませんでした', '取引は登録済みです。端末の空き容量とログイン状態を確認してください。');
-        }} />
-        <Row title="取引履歴に戻る" onPress={attaching ? undefined : () => router.dismissTo('/transactions')} />
-      </Group>
-    </Screen>
-  </>;
+  if (attachmentRetry !== undefined) {
+    const registered = attachmentRetry && new Set(state.transactions.map(({ id }) => id));
+    const retryIDs = attachmentRetry?.filter((id) => registered?.has(id));
+    return <>
+      <Stack.Screen options={{ title: '画像の添付' }} />
+      <Screen>
+        <Text accessibilityRole="alert" style={{ color: p.text }}>{attachmentRetry === null
+          ? '取引の登録状況を確認できませんでした。'
+          : attachmentFailed ? '取引は登録済みです。画像をすべて添付できませんでした。'
+            : retryIDs?.length ? 'この書類の取引は登録済みです。' : 'この書類の登録先の取引は削除されています。'}</Text>
+        {!receiptCopyAvailable && retryIDs?.length ?
+          <Text style={{ color: p.textSecondary }}>送信画像の控えが揃っていないため、ここでは添付できません。</Text> : null}
+        <Group>
+          {attachmentRetry === null ? <Row title="登録状況を再確認" onPress={() => setAttachmentRetry(findReceiptImport())} /> : null}
+          {receiptCopyAvailable && retryIDs?.length ? <Row title="画像の添付を再試行" onPress={attaching ? undefined : async () => {
+            if (await attachReceiptCopies(retryIDs)) router.dismissTo('/transactions');
+            else Alert.alert('画像を添付できませんでした', '取引は登録済みです。端末の空き容量とログイン状態を確認してください。');
+          }} /> : null}
+          <Row title="取引履歴に戻る" onPress={attaching ? undefined : () => router.dismissTo('/transactions')} />
+        </Group>
+      </Screen>
+    </>;
+  }
 
   const headerActions = () => (
     <View style={{ flexDirection: 'row', gap: 6 }}>
@@ -497,7 +524,7 @@ export default function AddScreen() {
             ]} />
         </View></Group> : null}
 
-        {receiptDraft?.images ? <Group>
+        {receiptCopyAvailable ? <Group>
           <View style={{ padding: 14, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <Text style={{ color: p.text, flex: 1 }}>確認した画像を取引に添付する</Text>
             <Switch accessibilityLabel="確認した画像を取引に添付する" value={attachCopies} onValueChange={setAttachCopies} />

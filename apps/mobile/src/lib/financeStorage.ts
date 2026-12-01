@@ -35,10 +35,11 @@ export const financeStorage: FinanceStorage = {
     if (state) reconcileTransactionAttachments(state.transactions, { startup: true });
     return state;
   },
-  saveState: (state, change) => {
-    database().save(state, change);
+  saveState: (state, change, receiptImageImport) => {
+    database().save(state, change, receiptImageImport);
     reconcileTransactionAttachments(state.transactions, { updatedId: change?.id });
   },
+  findReceiptImageImport: (key) => database().findReceiptImageImport(key),
   replaceState: (state) => {
     database().replace(state);
     reconcileTransactionAttachments(state.transactions);

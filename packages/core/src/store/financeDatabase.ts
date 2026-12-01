@@ -45,6 +45,13 @@ type SavedRow = { id: string; date: string; account_id: string; destination_id: 
 type Entry = { transaction: Transaction; position: number; ledgerId: string };
 /** One added (prepended), edited in place, or removed transaction. All other rows retain their identity and order. */
 export type TransactionChange = { before: FinanceState; id: string };
+export type ReceiptImageImport = { key: string; transactionIDs: readonly string[] };
+
+const receiptImageImportSchema = `CREATE TABLE IF NOT EXISTS finance_receipt_image_imports (
+  source_key TEXT PRIMARY KEY NOT NULL,
+  transaction_ids TEXT NOT NULL
+)`;
+const receiptImageImportKey = /^[a-f0-9]{64}$/;
 
 const corrupt = () => new Error('保存されている家計データを読み取れません。');
 const unsupported = () => new Error('このバージョンの家計データを開けません。');
@@ -176,6 +183,24 @@ export function createFinanceDatabase(db: FinanceDatabase) {
     position, JSON.stringify(transaction));
   }
 
+  const hasReceiptImageImports = () => db.all(
+    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'finance_receipt_image_imports'",
+  ).length > 0;
+
+  function findReceiptImageImport(key: string): readonly string[] | undefined {
+    if (!receiptImageImportKey.test(key)) throw corrupt();
+    if (!hasReceiptImageImports()) return undefined;
+    const row = db.all<{ transaction_ids: string }>(
+      'SELECT transaction_ids FROM finance_receipt_image_imports WHERE source_key = ?', key,
+    )[0];
+    if (!row) return undefined;
+    const ids: unknown = JSON.parse(row.transaction_ids);
+    if (!Array.isArray(ids) || !ids.length || ids.some((id) => typeof id !== 'string' || !id) || new Set(ids).size !== ids.length) {
+      throw corrupt();
+    }
+    return ids;
+  }
+
   function saveOne(state: FinanceState, change: TransactionChange) {
     const previous = entries.get(change.id);
     const delta = state.transactions.length - change.before.transactions.length;
@@ -209,14 +234,14 @@ export function createFinanceDatabase(db: FinanceDatabase) {
     snapshot = state;
   }
 
-  function save(state: FinanceState, change?: TransactionChange, replace = false) {
+  function save(state: FinanceState, change?: TransactionChange, replace = false, receiptImageImport?: ReceiptImageImport) {
     if (!readable && !replace) throw corrupt();
     const { transactions, ...rest } = state;
     const keys = Object.keys(rest) as (keyof typeof rest)[];
     const before = snapshot;
     const sameMetadata = !replace && before !== null && Object.keys(before).length === keys.length + 1
       && keys.every((key) => Object.hasOwn(before, key) && rest[key] === before[key]);
-    if (change && change.before === snapshot && sameMetadata) {
+    if (change && change.before === snapshot && sameMetadata && !receiptImageImport) {
       saveOne(state, change);
       return;
     }
@@ -240,6 +265,10 @@ export function createFinanceDatabase(db: FinanceDatabase) {
       }
     }
 
+    if (receiptImageImport && (!receiptImageImportKey.test(receiptImageImport.key) || !receiptImageImport.transactionIDs.length ||
+      new Set(receiptImageImport.transactionIDs).size !== receiptImageImport.transactionIDs.length ||
+      receiptImageImport.transactionIDs.some((id) => previousEntries.has(id) || !next.has(id)))) throw corrupt();
+
     transact('BEGIN IMMEDIATE', () => {
       checkRevision();
       if (replace) {
@@ -247,6 +276,12 @@ export function createFinanceDatabase(db: FinanceDatabase) {
         if (db.all<{ quick_check: string }>('PRAGMA quick_check(1)')[0]?.quick_check !== 'ok') throw corrupt();
         db.run('DELETE FROM finance_transactions');
         db.run('DELETE FROM finance_snapshot');
+        if (hasReceiptImageImports()) db.run('DELETE FROM finance_receipt_image_imports');
+      }
+      if (receiptImageImport) {
+        // The unique source key and all generated transaction rows commit together.
+        db.exec(receiptImageImportSchema);
+        db.run('INSERT INTO finance_receipt_image_imports VALUES (?, ?)', receiptImageImport.key, JSON.stringify(receiptImageImport.transactionIDs));
       }
       if (replace || metadata !== snapshotData) {
         db.run('INSERT INTO finance_snapshot VALUES (1, ?) ON CONFLICT(singleton) DO UPDATE SET data = excluded.data', metadata);
@@ -274,8 +309,10 @@ export function createFinanceDatabase(db: FinanceDatabase) {
 
   return {
     load,
-    save: (state: FinanceState, change?: TransactionChange) => save(state, change),
+    save: (state: FinanceState, change?: TransactionChange, receiptImageImport?: ReceiptImageImport) =>
+      save(state, change, false, receiptImageImport),
     replace: (state: FinanceState) => save(state, undefined, true),
+    findReceiptImageImport,
     listByDate: (from: string, until: string, ledgerId?: string) => ledgerId === undefined
       ? query(transactionQueries.month, from, until) : query(transactionQueries.ledger, ledgerId, from, until),
     listByAccount: (accountId: string, from: string, until: string) =>

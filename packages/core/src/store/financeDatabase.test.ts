@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createInitialSeedData } from '../data/seedData';
 import { computeMonthMetrics } from '../utils/metrics';
-import { computeAccountBalances, readLegacyFinanceState, requireFinanceState, STORAGE_KEY } from './finance';
+import { computeAccountBalances, createFinanceStoreHook, readLegacyFinanceState, requireFinanceState, STORAGE_KEY, type ReactHooks } from './finance';
 import { createFinanceDatabase, transactionQueries } from './financeDatabase';
 
 const connections: DatabaseSync[] = [];
@@ -24,6 +24,13 @@ function setup(path = ':memory:') {
 }
 
 const sample = () => requireFinanceState(createInitialSeedData('2026-11'));
+const immediateHooks: ReactHooks = {
+  useState: (initial) => [typeof initial === 'function' ? (initial as () => never)() : initial, () => {}],
+  useRef: (current) => ({ current }),
+  useEffect: () => {},
+  useMemo: (factory) => factory(),
+  useCallback: (fn) => fn,
+};
 const filePath = () => {
   const directory = mkdtempSync(join(tmpdir(), 'dmm-finance-'));
   directories.push(directory);
@@ -36,6 +43,66 @@ afterEach(() => {
 });
 
 describe('native SQLite finance storage', () => {
+  it('recovers the exact receipt batch and transfer IDs after the ledger commits and the app restarts before attachment', async () => {
+    const path = filePath();
+    const initial = sample();
+    const first = setup(path);
+    first.db.load();
+    first.db.save(initial);
+    const { id: _id, ...source } = initial.transactions[0];
+    const expense = { ...source, type: 'expense' as const, amount: 50, title: 'レシートの明細' };
+    const transfer = { ...expense, type: 'transfer' as const, categoryId: 'transfer', toAccountId: initial.accounts[1].id };
+    const batchKey = 'a'.repeat(64);
+    const transferKey = 'b'.repeat(64);
+    const store = (db: ReturnType<typeof createFinanceDatabase>) => createFinanceStoreHook(immediateHooks, {
+      loadState: db.load, saveState: db.save, replaceState: db.replace, findReceiptImageImport: db.findReceiptImageImport,
+    })(db.load()!);
+    const beforeRestart = store(first.db);
+    const batchIDs = await beforeRestart.addTransactionsWithIDs([expense, expense], batchKey);
+    const transferIDs = await beforeRestart.addTransactionsWithIDs([transfer], transferKey);
+    expect(batchIDs).toHaveLength(2);
+    expect(transferIDs).toHaveLength(1);
+
+    const restarted = setup(path);
+    const afterRestart = store(restarted.db);
+    expect(restarted.db.findReceiptImageImport(batchKey)).toEqual(batchIDs);
+    expect(restarted.db.findReceiptImageImport(transferKey)).toEqual(transferIDs);
+    const beforeRetry = restarted.db.load();
+    const [retriedBatch, retriedTransfer] = await Promise.all([
+      afterRestart.addTransactionsWithIDs([{ ...expense, amount: 999 }], batchKey),
+      afterRestart.addTransactionsWithIDs([{ ...transfer, amount: 999 }], transferKey),
+    ]);
+    expect(retriedBatch).toEqual(batchIDs);
+    expect(retriedTransfer).toEqual(transferIDs);
+    expect(restarted.writes).toEqual([]);
+    expect(restarted.db.load()).toEqual(beforeRetry);
+    expect(beforeRetry?.transactions).toHaveLength(initial.transactions.length + 3);
+    expect(beforeRetry?.transactions.find(({ id }) => id === transferIDs?.[0])?.type).toBe('transfer');
+  });
+
+  it('rolls the receipt operation back with the ledger if any new transaction fails to commit', () => {
+    const { db, sql } = setup();
+    const initial = sample();
+    db.load();
+    db.save(initial);
+    const rows = [{ ...initial.transactions[0], id: 'receipt-1' }, { ...initial.transactions[0], id: 'receipt-2' }];
+    const next = { ...initial, transactions: [...rows, ...initial.transactions] };
+    const operation = { key: 'c'.repeat(64), transactionIDs: rows.map(({ id }) => id) };
+    sql.exec(`CREATE TRIGGER fail_receipt BEFORE INSERT ON finance_transactions
+      WHEN NEW.id = 'receipt-2' BEGIN SELECT RAISE(ABORT, 'receipt write failed'); END`);
+    expect(() => db.save(next, undefined, operation)).toThrow('receipt write failed');
+    expect(db.findReceiptImageImport(operation.key)).toBeUndefined();
+    expect(db.load()).toEqual(initial);
+
+    sql.exec('DROP TRIGGER fail_receipt');
+    db.save(next, undefined, operation);
+    expect(db.findReceiptImageImport(operation.key)).toEqual(operation.transactionIDs);
+    const duplicate = { ...rows[0], id: 'different-receipt-id' };
+    expect(() => db.save({ ...next, transactions: [duplicate, ...next.transactions] }, undefined,
+      { ...operation, transactionIDs: [duplicate.id] })).toThrow();
+    expect(db.load()).toEqual(next);
+  });
+
   it('migrates the older save once, preserving balances, ledger assignments and transaction order', () => {
     const { db } = setup();
     const state = sample();

@@ -8,7 +8,9 @@ import { formatFullDate, formatMonthLabel, getTodayString, shiftMonth } from '@d
 import { pickOne } from '@/lib/pick';
 import { useFinance } from '@/lib/store';
 import { usePalette } from '@/lib/theme';
-import { listTransactionsWithAttachments, transactionAttachmentsAvailable } from '@/lib/transactionAttachments';
+import {
+  listTransactionsWithAttachments, subscribeTransactionAttachmentSearch, transactionAttachmentsAvailable,
+} from '@/lib/transactionAttachments';
 import { Group, Row, Segmented } from '@/ui/kit';
 import { LedgerPicker } from '@/ui/LedgerPicker';
 import { TransactionSearchList } from '@/ui/TransactionSearchList';
@@ -45,11 +47,16 @@ export default function SearchTransactions() {
 
   useFocusEffect(useCallback(() => {
     if (!attachedOnly) return;
-    try {
-      setAttachmentIds(listTransactionsWithAttachments(allTransactions));
-    } catch {
-      setAttachmentIds(null);
-    }
+    const refresh = () => {
+      try {
+        setAttachmentIds(listTransactionsWithAttachments(allTransactions));
+      } catch {
+        setAttachmentIds(null);
+      }
+    };
+    const unsubscribe = subscribeTransactionAttachmentSearch(refresh);
+    refresh();
+    return unsubscribe;
   }, [attachedOnly, allTransactions]));
 
   const { start, end } = range;

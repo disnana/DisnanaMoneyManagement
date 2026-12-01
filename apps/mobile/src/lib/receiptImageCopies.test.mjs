@@ -35,7 +35,7 @@ vi.mock('expo-file-system', () => {
   return { Directory, File, Paths: { document: 'file:///documents' } };
 });
 
-import { listReceiptImageCopies, pruneReceiptImageCopies, removeReceiptImageCopies, saveReceiptImageCopies } from './receiptImageCopies';
+import { listReceiptImageCopies, pruneReceiptImageCopies, receiptImageImportKey, removeReceiptImageCopies, saveReceiptImageCopies } from './receiptImageCopies';
 
 const mime = 'image/jpeg';
 const original = [new Uint8Array([1, 2, 3]), new Uint8Array([4, 5, 6])];
@@ -48,6 +48,15 @@ beforeEach(() => {
   fs.directories.clear();
   fs.copy = undefined;
   for (const [index, page] of pages.entries()) fs.files.set(page.uri, original[index]);
+});
+
+it('derives a stable import key scoped to the account, job, group, and document', () => {
+  const key = receiptImageImportKey('account', 'job', 'receipt', 0);
+  expect(key).toMatch(/^[a-f0-9]{64}$/);
+  expect(receiptImageImportKey('account', 'job', 'receipt', 0)).toBe(key);
+  expect(new Set([key, receiptImageImportKey('other', 'job', 'receipt', 0),
+    receiptImageImportKey('account', 'other', 'receipt', 0), receiptImageImportKey('account', 'job', 'other', 0),
+    receiptImageImportKey('account', 'job', 'receipt', 1)]).size).toBe(5);
 });
 
 it('preserves only the sent, reordered pages and returns the requested document images once after restart', async () => {

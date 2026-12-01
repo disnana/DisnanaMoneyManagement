@@ -11,6 +11,10 @@ const accountDirectory = (account: string) =>
   new Directory(Paths.document, 'receipt-image-copies', bytesToHex(sha256(utf8ToBytes(account))));
 const copiesDirectory = (account: string, job: string) => new Directory(accountDirectory(account), job);
 
+export function receiptImageImportKey(account: string, job: string, group: string, documentIndex: number) {
+  return bytesToHex(sha256(utf8ToBytes(JSON.stringify([account, job, group, documentIndex]))));
+}
+
 export async function saveReceiptImageCopies(
   account: string,
   job: string,

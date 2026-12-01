@@ -3,18 +3,23 @@ import { bytesToHex } from '@noble/hashes/utils.js';
 import { Directory, File, FileMode, Paths, type FileHandle } from 'expo-file-system';
 import {
   AttachmentBackupError, attachmentBackupDigestBytes, attachmentBackupHeader, attachmentBackupImageLimit,
-  attachmentBackupLinkLimit, attachmentBackupPrefixBytes, attachmentBackupSizeLimit,
-  attachmentManifest, decodeAttachmentManifest, encodeAttachmentManifest, type ArchivedAsset, type ArchivedImage,
+  attachmentBackupLinkLimit, attachmentBackupManifestLimit, attachmentBackupPrefixBytes, attachmentBackupSizeLimit,
+  attachmentManifest, decodeAttachmentManifest, encodeAttachmentJson, encodeAttachmentManifest,
+  type ArchivedAsset, type ArchivedImage,
 } from './attachmentBackupFormat';
 import { inspectLocalImage, localImageMimeType } from './localImageFiles';
 import {
-  attachTransactionImage, listTransactionAttachments, removeTransactionAttachment,
+  invalidateAttachmentSearch, listTransactionAttachments, listTransactionAttachmentSlots, listTransactionsWithAttachments,
+  restoreSharedTransactionImage, rollbackTransactionAttachments,
   transactionAttachmentLimit, transactionAttachmentMaxBytes, transactionAttachmentsAvailable,
 } from './transactionAttachments';
 
 type StagedImage = { transactionId: string; file: File; digest: string };
 type Transactions = readonly { id: string }[];
 export type StagedAttachmentBackup = { directory: Directory; images: readonly StagedImage[] };
+type BackupEntry = { file: File; image: ArchivedAsset };
+type BackupPart = { entries: BackupEntry[]; bytes: number; metadataBytes: number; links: number };
+export type AttachmentBackupExport = { createdAt: number; parts: readonly BackupPart[] };
 
 const chunkBytes = 256 * 1024;
 const cacheLifetime = 2 * 24 * 60 * 60 * 1000;
@@ -89,39 +94,72 @@ function requireActive(active: () => boolean) {
   if (!active()) throw new AttachmentBackupError('取引が変更されたか画面が閉じられました。もう一度お試しください。');
 }
 
-export async function exportAttachmentBackup(transactions: Transactions, active: () => boolean, share: (file: File) => Promise<void>) {
+export async function prepareAttachmentBackup(transactions: Transactions, active: () => boolean): Promise<AttachmentBackupExport> {
   if (!transactionAttachmentsAvailable) throw new AttachmentBackupError('添付画像バックアップはAndroidで利用できます。');
-  const entries = new Map<string, { file: File; image: ArchivedAsset }>();
-  let total = 0;
-  let linkCount = 0;
-  for (const transactionId of new Set(transactions.map(({ id }) => id))) {
-    // One canonical URI may serve several transaction attachments.
+  const attachments = new Map<string, { file: File; details: ArchivedImage; ids: Set<string> }>();
+  for (const transactionId of listTransactionsWithAttachments(transactions)) {
+    if (!transactionId.length || transactionId.length > 1024) {
+      throw new AttachmentBackupError('バックアップ内の取引IDが正しくありません。');
+    }
     for (const { uri } of listTransactionAttachments(transactionId).reverse()) {
       requireActive(active);
-      const existing = entries.get(uri);
-      if (existing?.image.transactionIds.includes(transactionId)) continue;
-      if (++linkCount > attachmentBackupLinkLimit) {
-        throw new AttachmentBackupError('バックアップの上限は4,096件の取引との紐づけです。');
-      }
+      const existing = attachments.get(uri);
       if (existing) {
-        existing.image.transactionIds.push(transactionId);
-        continue;
+        existing.ids.add(transactionId);
+      } else {
+        const file = new File(uri);
+        if (file.size > transactionAttachmentMaxBytes) throw new AttachmentBackupError('添付画像が8 MBを超えています。');
+        const details = await inspectLocalImage(uri);
+        if (details.bytes > transactionAttachmentMaxBytes) throw new AttachmentBackupError('添付画像が8 MBを超えています。');
+        attachments.set(uri, { file, details, ids: new Set([transactionId]) });
       }
-      const file = new File(uri);
-      if (file.size > transactionAttachmentMaxBytes) throw new AttachmentBackupError('添付画像が8 MBを超えています。');
-      if (entries.size >= attachmentBackupImageLimit || total + file.size > attachmentBackupSizeLimit) {
-        throw new AttachmentBackupError('バックアップの上限は1,024枚、合計128 MBです。');
-      }
-      const details = await inspectLocalImage(uri);
-      total += details.bytes;
-      entries.set(uri, { file, image: { ...details, transactionIds: [transactionId] } });
     }
   }
-  if (!entries.size) throw new AttachmentBackupError('バックアップできる添付画像がありません。');
-  const images = attachmentManifest(Array.from(entries.values(), ({ image }) => image), 2, transactionAttachmentMaxBytes, transactionAttachmentLimit);
+  if (!attachments.size) throw new AttachmentBackupError('バックアップできる添付画像がありません。');
+
+  const parts: BackupPart[] = [];
+  let part: BackupPart = { entries: [], bytes: 0, metadataBytes: 2, links: 0 };
+  for (const { file, details, ids } of attachments.values()) {
+    const assetMetadataBytes = encodeAttachmentJson({ ...details, transactionIds: [] }).length;
+    let current: BackupEntry | undefined;
+    for (const id of ids) {
+      const idBytes = encodeAttachmentJson(id).length;
+      const metadataBytes = idBytes + (current ? 1 : assetMetadataBytes + Number(part.entries.length > 0));
+      if (part.links === attachmentBackupLinkLimit || part.metadataBytes + metadataBytes > attachmentBackupManifestLimit ||
+          (!current && (part.entries.length === attachmentBackupImageLimit || part.bytes + details.bytes > attachmentBackupSizeLimit))) {
+        parts.push(part);
+        part = { entries: [], bytes: 0, metadataBytes: 2, links: 0 };
+        current = undefined;
+      }
+      if (!current) {
+        if (part.entries.length) part.metadataBytes += 1;
+        current = { file, image: { ...details, transactionIds: [] } };
+        part.entries.push(current);
+        part.bytes += details.bytes;
+        part.metadataBytes += assetMetadataBytes;
+      }
+      part.metadataBytes += idBytes + Number(current.image.transactionIds.length > 0);
+      current.image.transactionIds.push(id);
+      part.links += 1;
+    }
+  }
+  parts.push(part);
+  requireActive(active);
+  return { createdAt: Date.now(), parts };
+}
+
+export async function exportAttachmentBackupPart(
+  backup: AttachmentBackupExport, index: number, active: () => boolean, share: (file: File) => Promise<void>,
+) {
+  requireActive(active);
+  const part = backup.parts[index];
+  if (!part) throw new AttachmentBackupError('指定されたバックアップを開けません。');
+  const images = attachmentManifest(part.entries.map(({ image }) => image), 2, transactionAttachmentMaxBytes, transactionAttachmentLimit);
   const { prefix, manifest } = encodeAttachmentManifest(images);
   const directory = newCacheDirectory('export');
-  const file = new File(directory, `dmm-images-${Date.now()}.dmmimages`);
+  const total = backup.parts.length;
+  const partSuffix = total > 1 ? `-${String(index + 1).padStart(String(total).length, '0')}-of-${total}` : '';
+  const file = new File(directory, `dmm-images-${backup.createdAt}${partSuffix}.dmmimages`);
   let shared = false;
   try {
     file.create();
@@ -132,7 +170,7 @@ export async function exportAttachmentBackup(transactions: Transactions, active:
         digest.update(part);
         await writer.writeBytes(part);
       }
-      for (const { file: source, image } of entries.values()) {
+      for (const { file: source, image } of part.entries) {
         requireActive(active);
         await readLocalImage(source, image, async (bytes) => {
           digest.update(bytes);
@@ -146,7 +184,7 @@ export async function exportAttachmentBackup(transactions: Transactions, active:
     requireActive(active);
     await share(file);
     shared = true;
-    return linkCount;
+    return part.links;
   } finally {
     activeCache.delete(directory.uri);
     // Android may continue reading this URI after its share sheet returns.
@@ -209,24 +247,37 @@ export function discardAttachmentBackup(backup: StagedAttachmentBackup) {
 }
 
 export async function restoreAttachmentBackup(backup: StagedAttachmentBackup, active: () => boolean) {
-  const digests = new Map<string, Set<string>>();
-  const counts = new Map<string, number>();
+  const inventory = new Map<string, { shared: Set<string>; pending: Set<string>; legacyDigests: Set<string>; count: number }>();
+  const existingAssetDigests = new Map<string, string>();
   const checkedFiles = new Set<File>();
-  const planned: StagedImage[] = [];
+  const planned = new Map<string, { file: File; ids: string[]; existingID?: string }>();
   for (const image of backup.images) {
     requireActive(active);
     const id = image.transactionId;
-    let existing = digests.get(id);
+    let existing = inventory.get(id);
     if (!existing) {
-      const attached = listTransactionAttachments(id);
-      existing = new Set<string>();
-      for (const item of attached) existing.add(await storedFileDigest(item.uri));
-      digests.set(id, existing);
-      counts.set(id, attached.length);
+      const slots = listTransactionAttachmentSlots(id);
+      existing = { shared: new Set(), pending: new Set(), legacyDigests: new Set(), count: slots.length };
+      for (const { uri, content } of slots) {
+        if (content) {
+          // The reference owns this slot, even if its target bytes are missing or damaged.
+          existing.shared.add(content);
+          continue;
+        }
+        let digest = existingAssetDigests.get(uri);
+        if (digest === undefined) {
+          digest = await storedFileDigest(uri);
+          existingAssetDigests.set(uri, digest);
+        }
+        existing.legacyDigests.add(digest);
+      }
+      inventory.set(id, existing);
     }
-    if (existing.has(image.digest)) continue;
-    const count = (counts.get(id) ?? 0) + 1;
-    if (count > transactionAttachmentLimit) {
+    const content = `${image.digest}.${image.file.name.endsWith('.png') ? 'png' : 'jpg'}`;
+    if (existing.pending.has(content)) continue;
+    const alreadyLinked = existing.shared.has(content);
+    if (!alreadyLinked && existing.legacyDigests.has(image.digest)) continue;
+    if (!alreadyLinked && existing.count >= transactionAttachmentLimit) {
       throw new AttachmentBackupError('上限を超える取引があります。復元前にその取引の添付画像を確認してください。');
     }
     if (!checkedFiles.has(image.file)) {
@@ -235,30 +286,35 @@ export async function restoreAttachmentBackup(backup: StagedAttachmentBackup, ac
       }
       checkedFiles.add(image.file);
     }
-    counts.set(id, count);
-    existing.add(image.digest);
-    planned.push(image);
+    let asset = planned.get(image.digest);
+    if (!asset) {
+      asset = { file: image.file, ids: [] };
+      planned.set(image.digest, asset);
+    }
+    if (!alreadyLinked) {
+      existing.count++;
+      existing.pending.add(content);
+      asset.ids.push(id);
+    } else if (asset.existingID === undefined) {
+      asset.existingID = id;
+    }
   }
 
   const created: { id: string; name: string }[] = [];
   try {
-    for (const image of planned) {
+    for (const [digest, { file, ids, existingID }] of planned) {
       requireActive(active);
-      const attachment = await attachTransactionImage(image.transactionId, image.file.uri, active);
-      if (!attachment) throw new AttachmentBackupError('画像を復元できませんでした。もう一度お試しください。');
-      created.push({ id: image.transactionId, name: attachment.name });
-      if (await storedFileDigest(attachment.uri) !== image.digest) {
-        throw new AttachmentBackupError('復元した画像を照合できませんでした。');
-      }
+      await restoreSharedTransactionImage(ids, file.uri, digest, active, (id, attachment) => {
+        created.push({ id, name: attachment.name });
+      }, existingID);
     }
     requireActive(active);
   } catch (error) {
-    let cleaned = true;
-    for (const { id, name } of created.reverse()) {
-      try { removeTransactionAttachment(id, name); } catch { cleaned = false; }
-    }
-    if (!cleaned) throw new AttachmentBackupError('一部の画像が復元された可能性があります。同じバックアップを再試行できます。');
+    if (!rollbackTransactionAttachments(created)) throw new AttachmentBackupError('一部の画像が復元された可能性があります。同じバックアップを再試行できます。');
     throw error;
+  } finally {
+    // A repaired shared body can reveal an existing link outside this archive.
+    if (planned.size) invalidateAttachmentSearch();
   }
   return { added: created.length, skipped: backup.images.length - created.length };
 }

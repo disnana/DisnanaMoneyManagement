@@ -1,4 +1,5 @@
 import { ImageManipulator, SaveFormat, type ImageRef } from 'expo-image-manipulator';
+import { File, FileMode } from 'expo-file-system';
 import { Image } from 'react-native';
 import { inspectLocalImage, removeCachedImage } from './localImageFiles';
 import { transactionAttachmentMaxBytes } from './transactionAttachments';
@@ -38,6 +39,40 @@ async function losslessDimensions(uri: string): Promise<ImageSize> {
   return dimensions;
 }
 
+async function assertLosslessPng(uri: string, bytes: number, isActive: () => boolean) {
+  const input = new File(uri).open(FileMode.ReadOnly);
+  const unsupported = () => new TransactionAttachmentCompressionError('このPNGを可逆保存できませんでした。別の画像を選ぶか、圧縮設定を変更してください。');
+  try {
+    const prefix = await input.readBytes(33);
+    if (prefix.byteLength !== 33 || new DataView(prefix.buffer, prefix.byteOffset, prefix.byteLength).getUint32(8) !== 13 ||
+        String.fromCharCode(...prefix.subarray(12, 16)) !== 'IHDR') throw unsupported();
+    if (prefix[24] === 16) {
+      throw new TransactionAttachmentCompressionError('16ビットPNGは可逆保存できません。8ビットPNGを選ぶか、圧縮設定を変更してください。');
+    }
+    if (![1, 2, 4, 8].includes(prefix[24])) throw unsupported();
+
+    let offset = 33;
+    // APNG declares acTL before the first IDAT. Inspect only bounded chunk headers, skipping their payloads.
+    for (let checked = 0; checked < 256 && offset + 12 <= bytes; checked++) {
+      if (!isActive()) return;
+      input.offset = offset;
+      const chunk = await input.readBytes(8);
+      if (chunk.byteLength !== 8) throw unsupported();
+      const type = String.fromCharCode(...chunk.subarray(4));
+      const payload = new DataView(chunk.buffer, chunk.byteOffset, chunk.byteLength).getUint32(0);
+      offset += payload + 12;
+      if (offset > bytes) throw unsupported();
+      if (type === 'IDAT') return;
+      if (type === 'acTL' || type === 'fcTL' || type === 'fdAT') {
+        throw new TransactionAttachmentCompressionError('アニメーションPNGは可逆保存できません。静止画像を選ぶか、圧縮設定を変更してください。');
+      }
+    }
+    throw unsupported();
+  } finally {
+    input.close();
+  }
+}
+
 async function encode(image: ImageRef, edge: number, format: SaveFormat, compress: number) {
   const options = { format, compress, base64: false };
   if (Math.max(image.width, image.height) <= edge) return image.saveAsync(options);
@@ -64,6 +99,10 @@ export async function compressTransactionAttachment(uri: string, isActive: () =>
   const lossless = preference.mode === 'lossless';
   const originalSize = lossless ? await losslessDimensions(uri) : undefined;
   if (!isActive()) return;
+  if (lossless && input.type === 'image/png') {
+    await assertLosslessPng(uri, input.bytes, isActive);
+    if (!isActive()) return;
+  }
   const profiles = lossless ? [{ edge: transactionAttachmentLosslessMaxEdge, quality: 1 }]
     : preference.mode === 'lossy' ? presets[preference.preset] : balanced;
   const edge = profiles[0].edge;
