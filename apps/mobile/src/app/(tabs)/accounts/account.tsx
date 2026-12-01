@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, Text } from 'react-native';
+import { Alert, Switch, Text, View, type TextStyle } from 'react-native';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { ACCOUNT_TYPE_LABELS } from '@dmm/core/data/categories';
 import type { Account, AccountType } from '@dmm/core/types/finance';
@@ -29,17 +29,22 @@ export default function AccountEditor() {
   const [type, setType] = useState<AccountType>(editing?.type ?? 'bank');
   const [name, setName] = useState(editing?.name ?? '');
   const [institution, setInstitution] = useState(editing?.institution ?? '');
-  const [balance, setBalance] = useState(editing ? String(editing.initialBalance) : '');
+  const [balance, setBalance] = useState(editing ? String(Math.abs(editing.initialBalance)) : '');
+  const [negativeBalance, setNegativeBalance] = useState((editing?.initialBalance ?? 0) < 0);
   const [ledgerId, setLedgerId] = useState<string | undefined>(editing?.ledgerId ?? activeLedger?.id);
   const ledger = ledgers.find((l) => l.id === ledgerId);
   const used = editing ? state.transactions.some((tx) => tx.accountId === editing.id || tx.toAccountId === editing.id) : false;
+  const inputSurface: TextStyle = {
+    backgroundColor: p.fill, borderRadius: 10, marginTop: 4, minHeight: 44, paddingHorizontal: 10,
+  };
 
   const save = async () => {
     if (!name.trim()) {
       Alert.alert('口座名を入力してください');
       return;
     }
-    const initialBalance = balance.trim() === '' || balance === '-' ? 0 : Number(balance);
+    const amount = Number(balance);
+    const initialBalance = negativeBalance && amount !== 0 ? -amount : amount;
     if (!Number.isSafeInteger(initialBalance)) {
       Alert.alert('開始残高を確認してください');
       return;
@@ -70,13 +75,18 @@ export default function AccountEditor() {
                   const choice = await pickOne('口座の種類', TYPES.map((t) => ({ id: t, label: ACCOUNT_TYPE_LABELS[t], icon: ACCOUNT_ICONS[t], selected: t === type })));
                   if (choice) setType(choice as AccountType);
                 }} />
-              <TransactionInput label="口座名" icon={{ ios: 'text.alignleft', android: 'subject' }}
+              <TransactionInput label="口座名（必須）" icon={{ ios: 'text.alignleft', android: 'subject' }} style={inputSurface}
                 placeholder="例：生活費口座" value={name} onChangeText={setName} />
               <TransactionInput label="金融機関" icon={{ ios: 'building.columns', android: 'account_balance' }} optional
-                placeholder="金融機関・サービス名" value={institution} onChangeText={setInstitution} />
+                placeholder="金融機関・サービス名" value={institution} onChangeText={setInstitution} style={inputSurface} />
               <TransactionInput label="開始残高" icon={{ ios: 'yensign', android: 'currency_yen' }} unit="円"
-                placeholder="0" keyboardType="numbers-and-punctuation" value={balance}
-                onChangeText={(v) => setBalance(v.normalize('NFKC').replace(/[^0-9-]/g, '').replace(/(?!^)-/g, '').slice(0, 13))} />
+                placeholder="0" keyboardType="number-pad" value={balance} style={inputSurface}
+                onChangeText={(v) => setBalance(v.normalize('NFKC').replace(/[^0-9]/g, '').slice(0, 13))} />
+              <View style={{ paddingHorizontal: 16, minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <Text style={{ color: p.textSecondary, fontSize: 14 }}>開始残高をマイナスにする</Text>
+                <Switch accessibilityLabel="開始残高をマイナスにする"
+                  value={negativeBalance} onValueChange={setNegativeBalance} trackColor={{ true: p.tint }} />
+              </View>
               <Row title="家計グループ" right={ledger?.name ?? '選択'} chevron icon={ledger ? ledgerIcon(ledger) : undefined} iconColor={ledgerColor(ledger)}
                 onPress={async () => {
                   const choice = await pickLedger(ledgerId);
