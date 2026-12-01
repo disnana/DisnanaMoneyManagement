@@ -107,6 +107,37 @@ describe('manual transaction image compression', () => {
     },
   );
 
+  it.each([
+    ['speed', [[2048, 0.88]]],
+    ['balanced', [[3072, 0.92], [2304, 0.85], [1440, 0.80]]],
+    ['compression', [[1600, 0.76], [1280, 0.70]]],
+  ])('bounds the %s attempts and discards each oversized result', async (preset, profiles) => {
+    mocks.inspect.mockResolvedValueOnce({ type: 'image/jpeg', bytes: 10 * MiB });
+    const results = profiles.map(([edge], index) => {
+      const uri = `file:///cache/oversized-${index}.jpg`;
+      mocks.inspect.mockResolvedValueOnce({ type: 'image/jpeg', bytes: 8 * MiB + 1 });
+      return { uri, ...renderImage(edge, Math.floor(edge / 2), uri) };
+    });
+
+    await expect(compressTransactionAttachment(source, active, { mode: 'lossy', preset }))
+      .rejects.toThrow('添付できるサイズに収まるよう');
+
+    const initialEdge = profiles[0][0];
+    expect(mocks.manipulate).toHaveBeenCalledTimes(profiles.length);
+    expect(mocks.manipulate).toHaveBeenNthCalledWith(1, source, { maxWidth: initialEdge, maxHeight: initialEdge });
+    expect(mocks.inspect).toHaveBeenCalledTimes(profiles.length + 1);
+    expect(results[0].context.resize).not.toHaveBeenCalled();
+    for (const [index, { image, context }] of results.entries()) {
+      const [edge, quality] = profiles[index];
+      if (index > 0) {
+        expect(mocks.manipulate).toHaveBeenNthCalledWith(index + 1, results[0].image);
+        expect(context.resize).toHaveBeenCalledExactlyOnceWith({ width: edge });
+      }
+      expect(image.saveAsync).toHaveBeenCalledExactlyOnceWith({ format: 'jpeg', compress: quality, base64: false });
+    }
+    expect(mocks.remove.mock.calls).toEqual(results.map(({ uri }) => [uri]));
+  });
+
   it('uses PNG without resizing for a safe JPEG, including EXIF rotation', async () => {
     mocks.inspect.mockResolvedValueOnce({ type: 'image/jpeg', bytes: 5 * MiB })
       .mockResolvedValueOnce({ type: 'image/png', bytes: 6 * MiB });
