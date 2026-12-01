@@ -30,17 +30,25 @@ import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun TransactionAttachmentsScreen(transactionId: String, title: String, onBack: () -> Unit) {
+internal fun TransactionAttachmentsScreen(
+    transactionId: String,
+    title: String,
+    onBack: () -> Unit,
+    generation: String? = null,
+    withOwner: (() -> Unit) -> Unit = { it() },
+) {
     val context = LocalContext.current
-    val store = remember(context) { TransactionAttachmentStore(context) }
+    val store = remember(context, generation) { TransactionAttachmentStore(context, generation) }
     val scope = rememberCoroutineScope()
-    var attachments by remember(transactionId) { mutableStateOf<List<TransactionAttachment>>(emptyList()) }
-    var busy by remember(transactionId) { mutableStateOf(true) }
-    var error by remember(transactionId) { mutableStateOf<String?>(null) }
-    var requestRevision by remember(transactionId) { mutableIntStateOf(0) }
-    var expandedName by rememberSaveable(transactionId) { mutableStateOf<String?>(null) }
-    var confirmRemoval by rememberSaveable(transactionId) { mutableStateOf<String?>(null) }
-    var exportName by rememberSaveable(transactionId) { mutableStateOf<String?>(null) }
+    var attachments by remember(transactionId, generation) { mutableStateOf<List<TransactionAttachment>>(emptyList()) }
+    var busy by remember(transactionId, generation) { mutableStateOf(true) }
+    var error by remember(transactionId, generation) { mutableStateOf<String?>(null) }
+    var requestRevision by remember(transactionId, generation) { mutableIntStateOf(0) }
+    var expandedName by rememberSaveable(transactionId, generation) { mutableStateOf<String?>(null) }
+    var confirmRemoval by rememberSaveable(transactionId, generation) { mutableStateOf<String?>(null) }
+    var exportName by rememberSaveable(transactionId, generation) { mutableStateOf<String?>(null) }
+    var documentOwner by rememberSaveable { mutableStateOf<String?>(null) }
+    val ownerToken = "${generation ?: "legacy"}:$transactionId"
 
     fun update(operation: () -> Unit = {}) {
         val revision = ++requestRevision
@@ -49,8 +57,12 @@ internal fun TransactionAttachmentsScreen(transactionId: String, title: String, 
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    operation()
-                    store.list(transactionId)
+                    var loaded = emptyList<TransactionAttachment>()
+                    withOwner {
+                        operation()
+                        loaded = store.list(transactionId)
+                    }
+                    loaded
                 }
             }
             if (requestRevision != revision) return@launch
@@ -61,16 +73,20 @@ internal fun TransactionAttachmentsScreen(transactionId: String, title: String, 
         }
     }
 
-    LaunchedEffect(transactionId) {
+    LaunchedEffect(transactionId, generation) {
         if (requestRevision == 0) update()
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) update { store.save(transactionId, uri) }
+        val matchesOwner = documentOwner == ownerToken
+        documentOwner = null
+        if (matchesOwner && uri != null) update { store.save(transactionId, uri) }
     }
     val onExport = { uri: android.net.Uri? ->
         val name = exportName
+        val matchesOwner = documentOwner == ownerToken
         exportName = null
-        if (name != null && uri != null) update { store.export(transactionId, name, uri) }
+        documentOwner = null
+        if (matchesOwner && name != null && uri != null) update { store.export(transactionId, name, uri) }
     }
     val exportPng = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png"), onExport)
     val exportJpeg = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/jpeg"), onExport)
@@ -120,7 +136,10 @@ internal fun TransactionAttachmentsScreen(transactionId: String, title: String, 
             }
             item {
                 Button(
-                    onClick = { picker.launch(arrayOf("image/jpeg", "image/png")) },
+                    onClick = {
+                        documentOwner = ownerToken
+                        picker.launch(arrayOf("image/jpeg", "image/png"))
+                    },
                     enabled = !busy && attachments.size < AttachmentLimit,
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null)
@@ -146,6 +165,7 @@ internal fun TransactionAttachmentsScreen(transactionId: String, title: String, 
                 TextButton(onClick = {
                     expandedName = null
                     exportName = attachment.name
+                    documentOwner = ownerToken
                     val fileName = "mane-attachment.${attachment.file.extension}"
                     if (attachment.file.extension == "png") exportPng.launch(fileName) else exportJpeg.launch(fileName)
                 }) { Text("画像を保存") }

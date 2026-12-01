@@ -48,16 +48,22 @@ private fun SearchRow.nativeRow() = NativeFinanceRow(
 )
 
 @Composable
-internal fun TransactionSearchScreen(state: JSONObject, onEdit: (String) -> Unit, onBack: () -> Unit) {
+internal fun TransactionSearchScreen(
+    state: JSONObject,
+    activeLedgerId: String?,
+    onActiveLedgerChange: (String?) -> Unit,
+    onEdit: (String) -> Unit,
+    onBack: () -> Unit,
+) {
     val today = LocalDate.now()
     var query by rememberSaveable { mutableStateOf("") }
     var type by rememberSaveable { mutableStateOf("all") }
     var period by rememberSaveable { mutableStateOf("all") }
     var start by rememberSaveable { mutableStateOf(today.withDayOfMonth(1).toString()) }
     var end by rememberSaveable { mutableStateOf(today.toString()) }
-    var ledger by rememberSaveable { mutableStateOf("") }
+    val ledger = activeLedgerId.orEmpty()
     var picker by remember { mutableStateOf("") }
-    var results by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var results by remember(state, ledger) { mutableStateOf<List<JSONObject>>(emptyList()) }
     val hasFilters = query.isNotBlank() || type != "all" || period != "all"
     val ledgers = remember(state) { FinanceDomain.ledgers(state) }
     val ledgerOptions = listOf("" to "すべての家計グループ") + ledgers.map { it.getString("id") to it.getString("name") }
@@ -158,7 +164,9 @@ internal fun TransactionSearchScreen(state: JSONObject, onEdit: (String) -> Unit
     }
     when (picker) {
         "period" -> FinanceChoices("検索する期間", periods, period, { picker = "" }) { period = it }
-        "ledger" -> FinanceChoices("家計グループ", ledgerOptions, ledger, { picker = "" }) { ledger = it }
+        "ledger" -> FinanceChoices("家計グループ", ledgerOptions, ledger, { picker = "" }) {
+            onActiveLedgerChange(it.ifEmpty { null })
+        }
         "start", "end" -> SearchDateDialog(if (picker == "start") start else end, { picker = "" }) { date ->
             if (picker == "start") start = date else end = date
             picker = ""

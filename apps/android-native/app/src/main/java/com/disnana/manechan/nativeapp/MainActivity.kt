@@ -21,12 +21,16 @@ import com.disnana.manechan.nativeapp.data.FinanceRepository
 import com.disnana.manechan.nativeapp.flows.AccountEditorScreen
 import com.disnana.manechan.nativeapp.flows.AccountDetailScreen
 import com.disnana.manechan.nativeapp.flows.AccountsScreen
+import com.disnana.manechan.nativeapp.flows.AdvancesSettingsScreen
 import com.disnana.manechan.nativeapp.flows.AnalyticsScreen
+import com.disnana.manechan.nativeapp.flows.CardPaymentDraft
+import com.disnana.manechan.nativeapp.flows.CardStatementEditorScreen
 import com.disnana.manechan.nativeapp.flows.CategorySettingsScreen
 import com.disnana.manechan.nativeapp.flows.HomeScreen
 import com.disnana.manechan.nativeapp.flows.LedgerSettingsScreen
 import com.disnana.manechan.nativeapp.flows.PlanningScreen
 import com.disnana.manechan.nativeapp.flows.SettingsScreen
+import com.disnana.manechan.nativeapp.flows.TaxSettingsScreen
 import com.disnana.manechan.nativeapp.flows.TransactionEditorScreen
 import com.disnana.manechan.nativeapp.flows.TransactionsScreen
 import com.disnana.manechan.nativeapp.receipt.ReceiptScreen
@@ -74,8 +78,10 @@ class MainActivity : ComponentActivity() {
 
 private enum class Page {
     Tab, Settings, Backup, EditTransaction, AccountDetails, EditAccount, AddCard, Search, Receipt, Categories, Ledgers,
-    Planning, Attachments, AttachmentCompression,
+    Planning, Attachments, AttachmentCompression, CardStatement, CardPayment, AccountExpense, Tax, Advances,
 }
+
+private data class AttachmentOwner(val state: JSONObject, val generation: String?)
 
 @Composable
 private fun NativeRoot(
@@ -84,6 +90,7 @@ private fun NativeRoot(
     reduceMotion: Boolean, onReduceMotionChange: (Boolean) -> Unit,
 ) {
     var snapshot by remember { mutableStateOf<JSONObject?>(null) }
+    var attachmentOwner by remember { mutableStateOf<AttachmentOwner?>(null) }
     var loadError by remember { mutableStateOf(false) }
     var loadAttempt by remember { mutableIntStateOf(0) }
     var page by rememberSaveable { mutableStateOf(Page.Tab) }
@@ -93,16 +100,29 @@ private fun NativeRoot(
     var activeId by rememberSaveable { mutableStateOf<String?>(null) }
     var pageHistory by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var idHistory by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
-    var analyticsLedger by rememberSaveable { mutableStateOf<String?>(null) }
+    var activeLedgerId by rememberSaveable { mutableStateOf<String?>(null) }
+    var statementKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var statementHistory by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     val tabStates = rememberSaveableStateHolder()
+    val pageStates = rememberSaveableStateHolder()
     val month = YearMonth.parse(monthKey)
     fun updateMonth(selected: YearMonth) { monthKey = selected.toString() }
-    fun update(next: JSONObject) { snapshot = next; loadError = false }
-    fun navigate(next: Page, id: String? = null) {
-        if (page == next && activeId == id) return
+    fun update(next: JSONObject) {
+        if (activeLedgerId != null && FinanceDomain.ledgers(next).none { it.optString("id") == activeLedgerId }) {
+            activeLedgerId = null
+        }
+        snapshot = next
+        loadError = false
+    }
+    fun selectLedger(id: String?) { activeLedgerId = id }
+    fun navigate(next: Page, id: String? = null, statementMonth: YearMonth? = null) {
+        if (page == next && activeId == id && statementKey == statementMonth?.toString()) return
+        if (next == Page.Search) pageStates.removeState(Page.Search.name)
         pageHistory = ArrayList(pageHistory + page.name)
         idHistory = ArrayList(idHistory + activeId.orEmpty())
+        statementHistory = ArrayList(statementHistory + statementKey.orEmpty())
         activeId = id
+        statementKey = statementMonth?.toString()
         page = next
     }
     fun tabSelected(next: MainTab) {
@@ -116,8 +136,10 @@ private fun NativeRoot(
         if (pageHistory.isNotEmpty()) {
             page = Page.valueOf(pageHistory.last())
             activeId = idHistory.last().ifEmpty { null }
+            statementKey = statementHistory.lastOrNull()?.ifEmpty { null }
             pageHistory = ArrayList(pageHistory.dropLast(1))
             idHistory = ArrayList(idHistory.dropLast(1))
+            statementHistory = ArrayList(statementHistory.dropLast(1))
         } else if (tabHistory.isNotEmpty()) {
             tab = MainTab.valueOf(tabHistory.last())
             tabHistory = ArrayList(tabHistory.dropLast(1))
@@ -131,9 +153,15 @@ private fun NativeRoot(
         val result = withContext(Dispatchers.IO) { runCatching { repository.load() } }
         result.onSuccess(::update).onFailure { loadError = true }
     }
+    LaunchedEffect(snapshot) {
+        val loaded = snapshot ?: return@LaunchedEffect
+        withContext(Dispatchers.IO) { runCatching { repository.attachmentGeneration() } }
+            .onSuccess { attachmentOwner = AttachmentOwner(loaded, it) }
+    }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         val state = snapshot
+        val owner = attachmentOwner?.takeIf { it.state === state }
         Column(Modifier.fillMaxSize()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
             Box(
@@ -142,7 +170,9 @@ private fun NativeRoot(
                 ),
             ) {
                 when {
-                    page == Page.Backup -> BackupScreen(repository, state != null, ::update, ::back)
+                    page == Page.Backup -> BackupScreen(repository, state != null,
+                        { activeLedgerId = null; update(it) }, ::back,
+                        archiveAvailable = owner != null, attachmentGeneration = owner?.generation)
                     state == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         if (!loadError) CircularProgressIndicator()
                         else Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -156,44 +186,71 @@ private fun NativeRoot(
                             MainTab.Home -> HomeScreen(state, month, ::updateMonth,
                                 { tabSelected(MainTab.Transactions) }, { tabSelected(MainTab.Accounts) },
                                 { navigate(Page.EditTransaction, it) }, { navigate(Page.Settings) },
-                                onOpenAccount = { navigate(Page.AccountDetails, it) }, onPlanning = { navigate(Page.Planning) })
+                                onOpenAccount = { navigate(Page.AccountDetails, it) }, onPlanning = { navigate(Page.Planning) },
+                                activeLedgerId = activeLedgerId, onActiveLedgerChange = ::selectLedger)
                             MainTab.Transactions -> TransactionsScreen(state, month, ::updateMonth,
-                                { navigate(Page.EditTransaction, it) }, { navigate(Page.Receipt) }, { navigate(Page.Search) })
-                            MainTab.Analytics -> AnalyticsScreen(state, monthKey, { monthKey = it }, analyticsLedger,
-                                { analyticsLedger = it }, { navigate(Page.EditTransaction, it) }, onPlanning = { navigate(Page.Planning) })
+                                { navigate(Page.EditTransaction, it) }, { navigate(Page.Receipt) }, { navigate(Page.Search) },
+                                activeLedgerId = activeLedgerId, onActiveLedgerChange = ::selectLedger)
+                            MainTab.Analytics -> AnalyticsScreen(state, monthKey, { monthKey = it }, activeLedgerId,
+                                ::selectLedger, { navigate(Page.EditTransaction, it) }, onPlanning = { navigate(Page.Planning) })
                             MainTab.Accounts -> AccountsScreen(state, month,
                                 { navigate(if (it == null) Page.EditAccount else Page.AccountDetails, it) },
-                                { navigate(Page.Settings) }, onAddCard = { navigate(Page.AddCard) })
+                                { navigate(Page.Settings) }, onAddCard = { navigate(Page.AddCard) },
+                                activeLedgerId = activeLedgerId, onActiveLedgerChange = ::selectLedger)
                         }
                     }
                     page == Page.EditTransaction -> TransactionEditorScreen(state, repository, activeId, ::update, ::back,
-                        onAttachments = { navigate(Page.Attachments, it) })
+                        onAttachments = { navigate(Page.Attachments, it) }, activeLedgerId = activeLedgerId)
                     page == Page.AccountDetails -> AccountDetailScreen(state, requireNotNull(activeId), month,
-                        { navigate(Page.EditAccount, it) }, { navigate(Page.EditTransaction, it) }, ::back)
-                    page == Page.EditAccount -> AccountEditorScreen(state, repository, activeId, ::update, ::back)
-                    page == Page.AddCard -> AccountEditorScreen(state, repository, null, ::update, ::back, createCard = true)
+                        { navigate(Page.EditAccount, it) }, { navigate(Page.EditTransaction, it) }, ::back,
+                        onMonthChange = ::updateMonth, onEditBilling = { id, date -> navigate(Page.CardStatement, id, date) },
+                        onRecordPayment = { id, date -> navigate(Page.CardPayment, id, date) },
+                        onRecordExpense = { navigate(Page.AccountExpense, it) })
+                    page == Page.EditAccount -> AccountEditorScreen(state, repository, activeId, ::update, ::back,
+                        activeLedgerId = activeLedgerId)
+                    page == Page.AddCard -> AccountEditorScreen(state, repository, null, ::update, ::back,
+                        createCard = true, activeLedgerId = activeLedgerId)
+                    page == Page.CardStatement -> CardStatementEditorScreen(state, repository, requireNotNull(activeId),
+                        statementKey?.let(YearMonth::parse) ?: month, ::update, ::back)
+                    page == Page.CardPayment -> TransactionEditorScreen(state, repository, null, ::update, ::back,
+                        cardPayment = CardPaymentDraft(requireNotNull(activeId), statementKey?.let(YearMonth::parse) ?: month),
+                        activeLedgerId = activeLedgerId)
+                    page == Page.AccountExpense -> TransactionEditorScreen(state, repository, null, ::update, ::back,
+                        presetAccountId = requireNotNull(activeId), activeLedgerId = activeLedgerId)
                     page == Page.Settings -> SettingsScreen(onBack = ::back, appearance = appearance,
                         onAppearanceChange = onAppearanceChange, onDataManagement = { navigate(Page.Backup) },
                         onCategories = { navigate(Page.Categories) }, onLedgers = { navigate(Page.Ledgers) },
                         onRecord = { navigate(Page.EditTransaction) }, onReceipt = { navigate(Page.Receipt) },
                         onPlanning = { navigate(Page.Planning) },
+                        onTax = { navigate(Page.Tax) }, onAdvances = { navigate(Page.Advances) },
                         onAttachmentCompression = { navigate(Page.AttachmentCompression) },
                         haptics = haptics, onHapticsChange = onHapticsChange,
                         reduceMotion = reduceMotion, onReduceMotionChange = onReduceMotionChange)
                     page == Page.Categories -> CategorySettingsScreen(state, repository, ::update, ::back)
                     page == Page.Ledgers -> LedgerSettingsScreen(state, repository, ::update, ::back)
+                    page == Page.Tax -> TaxSettingsScreen(state, repository, activeLedgerId, ::selectLedger, ::update, ::back)
+                    page == Page.Advances -> AdvancesSettingsScreen(state, repository, ::update, ::back)
                     page == Page.Planning -> PlanningScreen(state, repository, monthKey, { monthKey = it },
-                        analyticsLedger, { analyticsLedger = it }, ::update, ::back)
+                        activeLedgerId, ::selectLedger, ::update, ::back)
                     page == Page.Attachments -> {
                         val transaction = remember(state, activeId) { FinanceDomain.rows(state, "transactions").find { it.optString("id") == activeId } }
-                        if (transaction != null) {
-                            TransactionAttachmentsScreen(transaction.getString("id"), transaction.optString("title"), ::back)
-                        } else {
+                        if (transaction == null) {
                             Text("取引が見つかりません。", Modifier.padding(16.dp))
+                        } else if (owner == null) {
+                            Text("添付画像の保存先を確認できません。", Modifier.padding(16.dp))
+                        } else {
+                            val transactionId = transaction.getString("id")
+                            TransactionAttachmentsScreen(transactionId, transaction.optString("title"), ::back,
+                                generation = owner.generation,
+                                withOwner = { operation ->
+                                    repository.withAttachmentOwner(owner.generation, transactionId, operation)
+                                })
                         }
                     }
                     page == Page.AttachmentCompression -> AttachmentCompressionSettingsScreen(::back)
-                    page == Page.Search -> TransactionSearchScreen(state, { navigate(Page.EditTransaction, it) }, ::back)
+                    page == Page.Search -> pageStates.SaveableStateProvider(Page.Search.name) {
+                        TransactionSearchScreen(state, activeLedgerId, ::selectLedger, { navigate(Page.EditTransaction, it) }, ::back)
+                    }
                     page == Page.Receipt -> ReceiptScreen(client = null, onBack = ::back)
                 }
             }

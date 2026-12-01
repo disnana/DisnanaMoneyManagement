@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
@@ -19,7 +21,10 @@ import org.json.JSONObject
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun BackupScreen(repository: FinanceRepository, hasData: Boolean, onChange: (JSONObject) -> Unit, onBack: () -> Unit) {
+internal fun BackupScreen(
+    repository: FinanceRepository, hasData: Boolean, onChange: (JSONObject) -> Unit, onBack: () -> Unit,
+    archiveAvailable: Boolean = false, attachmentGeneration: String? = null,
+) {
     val resolver = LocalContext.current.contentResolver
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
@@ -66,7 +71,7 @@ internal fun BackupScreen(repository: FinanceRepository, hasData: Boolean, onCha
             colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             windowInsets = WindowInsets(0),
         )
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Card {
                 if (hasData) ListItem(
                     headlineContent = { TextButton(onClick = { save.launch("dmm-backup-${System.currentTimeMillis()}.json") },
@@ -80,6 +85,7 @@ internal fun BackupScreen(repository: FinanceRepository, hasData: Boolean, onCha
                     supportingContent = { Text("家計データのJSONファイルを選択") },
                 )
             }
+            if (archiveAvailable) AttachmentArchiveControls(repository, attachmentGeneration, busy) { busy = it }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
         }
@@ -89,7 +95,7 @@ internal fun BackupScreen(repository: FinanceRepository, hasData: Boolean, onCha
             text = {
                 val accounts = data.optJSONArray("accounts")?.length() ?: 0
                 val transactions = data.optJSONArray("transactions")?.length() ?: 0
-                Text("口座 ${accounts}件 · 取引 ${transactions}件\n保存先の家計データを、選んだファイルの内容で置き換えます。")
+                Text("口座 ${accounts}件 · 取引 ${transactions}件\n保存先の家計データを、選んだファイルの内容で置き換えます。添付も引き継ぐ場合は、先に画像を書き出してください。")
             },
             confirmButton = {
                 TextButton(onClick = {

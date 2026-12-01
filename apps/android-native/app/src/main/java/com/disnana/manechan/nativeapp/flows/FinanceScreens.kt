@@ -21,9 +21,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -58,6 +60,7 @@ import java.text.NumberFormat
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
@@ -84,7 +87,7 @@ internal fun yen(value: Number): String {
     }.format(kotlin.math.abs(amount))
     return if (amount < 0) "-¥$formatted" else "¥$formatted"
 }
-private fun monthLabel(month: YearMonth) = "${month.year}年${month.monthValue}月"
+internal fun monthLabel(month: YearMonth) = "${month.year}年${month.monthValue}月"
 private fun dateOf(row: JSONObject) = runCatching { LocalDate.parse(row.field("date")) }.getOrNull()
 private fun onMonth(row: JSONObject, month: YearMonth) = row.field("date").startsWith("$month-")
 private fun paymentCard(row: JSONObject) = row.field("type") in listOf("credit", "debit")
@@ -142,13 +145,15 @@ fun HomeScreen(
     onSettings: () -> Unit,
     onOpenAccount: (String) -> Unit = { onAccounts() },
     onPlanning: (() -> Unit)? = null,
+    activeLedgerId: String? = null,
+    onActiveLedgerChange: (String?) -> Unit = {},
 ) {
     val palette = MaterialTheme.colorScheme
     val accounts = remember(state) { FinanceDomain.rows(state, "accounts") }
     val transactions = remember(state) { FinanceDomain.rows(state, "transactions") }
     val today = LocalDate.now()
     val balances = remember(state, today) { currentBalances(state, today) }
-    var ledger by rememberSaveable { mutableStateOf("") }
+    val ledger = activeLedgerId.orEmpty()
     var revealAll by rememberSaveable(month) { mutableStateOf(false) }
     var hidden by rememberSaveable { mutableStateOf(false) }
     val shownAccounts = remember(state, ledger) { visibleAccounts(state, accounts, ledger) }
@@ -160,6 +165,13 @@ fun HomeScreen(
             it.field("linkedBankAccountId").isBlank() || (balances[accountId(it)] ?: 0.0) != 0.0)
     }
     val cards = shownAccounts.filter { it.field("type") == "credit" }
+    val activities = remember(transactions) { groupCardActivity(transactions) }
+    val statements = remember(state, month, ledger, today) {
+        cards.associate { card ->
+            val id = accountId(card)
+            id to cardStatement(card, activities[id].orEmpty(), balances[id] ?: 0.0, month)
+        }
+    }
     val total = shownAccounts.sumOf { balances[accountId(it)] ?: 0.0 }
     val recent = monthTransactions.sortedByDescending { it.field("date") }.take(6)
 
@@ -181,7 +193,7 @@ fun HomeScreen(
                             outlined = false,
                         )
                     }
-                    LedgerControl(state, ledger) { ledger = it }
+                    LedgerControl(state, ledger) { onActiveLedgerChange(it.takeIf(String::isNotBlank)) }
                 }
                 Text(
                     if (hidden) "¥・・・・・・" else yen(total),
@@ -217,8 +229,12 @@ fun HomeScreen(
                 FinanceCard(border = true) {
                     cards.forEachIndexed { index, account ->
                         if (index > 0) FinanceDivider()
-                        val due = remainingCardBill(account, transactions, month)
-                        FinanceAccountRow(account, -due, "${monthLabel(month)}分の残額") { onOpenAccount(accountId(account)) }
+                        val statement = statements.getValue(accountId(account))
+                        val warning = paymentWarning(account, month, statement.remaining, today) ?:
+                            paymentWarning(account, month.plusMonths(1), statement.nextRemaining, today)
+                        FinanceAccountRow(account, -statement.remaining, "${monthLabel(month)}分の残額", warning) {
+                            onOpenAccount(accountId(account))
+                        }
                     }
                 }
             }
@@ -241,8 +257,10 @@ fun TransactionsScreen(
     onEdit: (String) -> Unit,
     onReceipt: (() -> Unit)? = null,
     onSearch: (() -> Unit)? = null,
+    activeLedgerId: String? = null,
+    onActiveLedgerChange: (String?) -> Unit = {},
 ) {
-    var ledger by rememberSaveable { mutableStateOf("") }
+    val ledger = activeLedgerId.orEmpty()
     var filter by rememberSaveable { mutableStateOf("all") }
     var calendar by rememberSaveable { mutableStateOf(false) }
     var day by rememberSaveable(month) { mutableStateOf("") }
@@ -259,7 +277,7 @@ fun TransactionsScreen(
         FinanceIconAction("一覧表示", Glyph.List, { calendar = false }, outlined = false, selected = !calendar)
         FinanceIconAction("カレンダー表示", Glyph.Calendar, { calendar = true }, outlined = false, selected = calendar)
     }) {
-        item { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { LedgerControl(state, ledger) { ledger = it } } }
+        item { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { LedgerControl(state, ledger) { onActiveLedgerChange(it.takeIf(String::isNotBlank)) } } }
         if (!calendar) item {
             FinanceSegment(listOf("all" to "すべて", "expense" to "支出", "income" to "収入", "transfer" to "振替"), filter) {
                 filter = it
@@ -300,16 +318,25 @@ fun AccountsScreen(
     onEdit: (String?) -> Unit,
     onSettings: () -> Unit,
     onAddCard: (() -> Unit)? = null,
+    activeLedgerId: String? = null,
+    onActiveLedgerChange: (String?) -> Unit = {},
 ) {
-    var ledger by rememberSaveable { mutableStateOf("") }
+    val ledger = activeLedgerId.orEmpty()
     val accounts = remember(state, ledger) { visibleAccounts(state, FinanceDomain.rows(state, "accounts"), ledger) }
     val today = LocalDate.now()
     val balances = remember(state, today) { currentBalances(state, today) }
     val cashAccounts = accounts.filterNot(::paymentCard)
     val cards = accounts.filter(::paymentCard)
+    val statements = remember(state, month, ledger, today) {
+        val activities = groupCardActivity(FinanceDomain.rows(state, "transactions"))
+        cards.filter { it.field("type") == "credit" }.associate { card ->
+            val id = accountId(card)
+            id to cardStatement(card, activities[id].orEmpty(), balances[id] ?: 0.0, month)
+        }
+    }
     val total = cashAccounts.sumOf { balances[accountId(it)] ?: 0.0 }
     FinanceList("口座", actions = { FinanceIconAction("設定", Glyph.Settings, onSettings) }) {
-        item { LedgerControl(state, ledger) { ledger = it } }
+        item { LedgerControl(state, ledger) { onActiveLedgerChange(it.takeIf(String::isNotBlank)) } }
         item {
             FinanceCard(fill = MaterialTheme.colorScheme.surfaceVariant, border = true) {
                 Row(
@@ -325,15 +352,16 @@ fun AccountsScreen(
         item { FinanceAccountList(cashAccounts, balances, "この家計グループに口座がありません", onEdit) }
         item { FinanceSection("カード", if (onAddCard == null) null else "カードを追加", onAddCard) }
         item {
-            val transactions = FinanceDomain.rows(state, "transactions")
             FinanceCard(border = true) {
                 if (cards.isEmpty()) EmptyFinanceRow("この家計グループにカードがありません")
                 cards.forEachIndexed { index, account ->
                     if (index > 0) FinanceDivider()
                     val balance = balances[accountId(account)] ?: 0.0
                     if (account.field("type") == "credit") {
-                        val due = remainingCardBill(account, transactions, month)
-                        FinanceAccountRow(account, -due, "${monthLabel(month)}分の残額") { onEdit(accountId(account)) }
+                        val statement = statements.getValue(accountId(account))
+                        FinanceAccountRow(account, -statement.remaining, "${monthLabel(month)}分の残額") {
+                            onEdit(accountId(account))
+                        }
                     } else FinanceAccountRow(account, balance) { onEdit(accountId(account)) }
                 }
             }
@@ -349,35 +377,212 @@ fun AccountDetailScreen(
     onEditAccount: (String) -> Unit,
     onEditTransaction: (String) -> Unit,
     onBack: () -> Unit,
+    onMonthChange: ((YearMonth) -> Unit)? = null,
+    onEditBilling: ((String, YearMonth) -> Unit)? = null,
+    onRecordPayment: ((String, YearMonth) -> Unit)? = null,
+    onRecordExpense: ((String) -> Unit)? = null,
 ) {
-    val account = remember(state, accountId) { FinanceDomain.rows(state, "accounts").find { it.field("id") == accountId } }
+    val accounts = remember(state) { FinanceDomain.rows(state, "accounts") }
+    val account = accounts.find { it.field("id") == accountId }
     if (account == null) {
         FinanceList("口座", onBack) { item { EmptyFinanceRow("口座が見つかりません") } }
         return
     }
     val today = LocalDate.now()
     val balance = remember(state, accountId, today) { currentBalances(state, today)[accountId] ?: 0.0 }
-    val rows = remember(state, accountId, month) {
-        FinanceDomain.rows(state, "transactions").filter {
-            onMonth(it, month) && (it.field("accountId") == accountId || it.field("toAccountId") == accountId)
-        }.sortedByDescending { it.field("date") }
+    val all = remember(state) { FinanceDomain.rows(state, "transactions") }
+    val accountRows = remember(all, accountId) {
+        all.filter { it.field("accountId") == accountId || it.field("toAccountId") == accountId }
     }
-    FinanceList(account.field("name"), onBack, {
-        FinanceIconAction("口座の設定", Glyph.Settings, { onEditAccount(accountId) })
-    }) {
+    val monthRows = remember(accountRows, month) { accountRows.filter { onMonth(it, month) } }
+    val days = remember(monthRows) { monthRows.groupBy { it.field("date") }.toSortedMap(compareByDescending<String> { it }) }
+    val debit = account.field("type") == "debit"
+    val card = paymentCard(account)
+    val bank = accounts.find { it.field("id") == account.field("linkedBankAccountId") && it.field("type") == "bank" }
+    val ledger = FinanceDomain.accountLedger(account, FinanceDomain.ledgers(state))
+    val statement = remember(account, accountRows, month, balance) {
+        if (account.field("type") == "credit") cardStatement(account, accountRows, balance, month) else null
+    }
+    FinanceList(account.field("name"), onBack) {
+        if (statement != null) {
+            item {
+                CreditStatementCard(
+                    account, statement, today, onMonthChange,
+                    onEditBilling?.let { edit -> { edit(accountId, month) } },
+                    onRecordPayment?.let { record -> { record(accountId, month) } },
+                )
+            }
+            item { CreditUsageCard(statement) }
+        } else {
+            item {
+                val numbers = if (debit) monthRows.filter { it.field("type") == "expense" && it.field("accountId") == accountId }
+                    .sumOf(::effectiveExpense) else balance
+                FinanceCard(border = true) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            FinanceBadge(if (debit) Glyph.Card else if (account.field("type") == "bank") Glyph.Bank else Glyph.Wallet)
+                            Column {
+                                Text(if (debit) "選択月の利用額" else "現在の残高", fontWeight = FontWeight.Bold)
+                                Text(accountTypeName(account.field("type")), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                            }
+                        }
+                        Text(yen(numbers), color = amountColor(if (debit) -numbers else numbers),
+                            fontWeight = FontWeight.ExtraBold, fontSize = 34.sp)
+                    }
+                }
+            }
+            item { FinanceCard(border = true) { FinanceMonthHeader(month, onMonthChange) } }
+        }
+        item {
+            FinanceSection(if (card) "カード情報" else "口座情報", "設定") { onEditAccount(accountId) }
+        }
         item {
             FinanceCard(border = true) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("現在の残高", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(yen(balance), color = amountColor(balance), fontWeight = FontWeight.Bold, fontSize = 28.sp)
-                    Text(accountTypeName(account.field("type")), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                AccountInformationRow("家計グループ", ledger.field("name"), Glyph.Group)
+                if (card) {
+                    FinanceDivider()
+                    AccountInformationRow("引落口座", bank?.field("name") ?: "未設定", Glyph.Bank)
+                    if (onRecordExpense != null) {
+                        FinanceDivider()
+                        AccountInformationRow("このカードで支出を記録", "", Glyph.Receipt) { onRecordExpense(accountId) }
+                    }
                 }
             }
         }
-        item { FinanceSection("${monthLabel(month)}の取引") }
-        if (rows.isEmpty()) item { FinanceCard { EmptyFinanceRow("この月の取引はまだありません") } }
-        items(rows, key = { it.field("id") }) { tx ->
-            FinanceCard { FinanceTransactionRow(state, tx, true, true) { onEditTransaction(tx.field("id")) } }
+        item { FinanceSection("取引履歴") }
+        if (days.isEmpty()) item { FinanceCard { EmptyFinanceRow("この月の取引はありません") } }
+        items(days.entries.toList(), key = { it.key }) { (date, rows) ->
+            FinanceCard(border = true) {
+                val net = cashFlow(rows).net
+                Row(
+                    Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(dateOf(rows.first())?.format(dayLabel) ?: date, fontWeight = FontWeight.Bold)
+                    Text("日計 ${yen(net)}", color = amountColor(net), fontSize = 13.sp)
+                }
+                rows.forEachIndexed { index, tx ->
+                    if (index != 0) FinanceDivider()
+                    FinanceTransactionRow(state, tx, false, true) { onEditTransaction(tx.field("id")) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccountInformationRow(label: String, value: String, glyph: Glyph, onClick: (() -> Unit)? = null) {
+    Row(
+        Modifier.fillMaxWidth().then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick))
+            .heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 7.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        FinanceBadge(glyph)
+        Text(label, Modifier.weight(1f), fontWeight = FontWeight.Medium)
+        if (value.isNotBlank()) Text(value, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (onClick != null) FinanceGlyph(Glyph.Right, MaterialTheme.colorScheme.primary, Modifier.size(13.dp))
+    }
+}
+
+@Composable
+private fun CreditStatementCard(
+    account: JSONObject,
+    statement: CardStatement,
+    today: LocalDate,
+    onMonthChange: ((YearMonth) -> Unit)?,
+    onEdit: (() -> Unit)?,
+    onRecord: (() -> Unit)?,
+) {
+    val palette = MaterialTheme.colorScheme
+    val paid = statement.gross > 0 && statement.remaining == 0.0
+    val nextMonth = statement.month.plusMonths(1)
+    FinanceCard(border = true) {
+        FinanceMonthHeader(statement.month, onMonthChange)
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("支払残額", Modifier.semantics { heading() }, fontWeight = FontWeight.Bold)
+                Text(
+                    if (paid) "支払い済み" else if (statement.confirmed) "確定" else "見込み",
+                    Modifier.background(if (paid) palette.primary.copy(alpha = .1f) else palette.surfaceVariant,
+                        RoundedCornerShape(8.dp)).padding(horizontal = 9.dp, vertical = 4.dp),
+                    color = if (paid) palette.primary else palette.onSurfaceVariant,
+                    fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                )
+            }
+            Text(yen(statement.remaining), color = amountColor(-statement.remaining),
+                fontWeight = FontWeight.ExtraBold, fontSize = 36.sp)
+            Text("${cardDayLabel(account.optInt("paymentDay", 27).coerceIn(1, 31))}払い · ${cardCycleLabel(account, statement.month)}",
+                color = palette.onSurfaceVariant, fontSize = 13.sp)
+            paymentWarning(account, statement.month, statement.remaining, today)?.let {
+                Text(it, color = palette.error, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+            if (statement.settled > 0) Text("請求額 ${yen(statement.gross)} · 支払い記帳済み ${yen(statement.settled)}",
+                color = palette.onSurfaceVariant, fontSize = 13.sp)
+            if ((onRecord != null && statement.remaining > 0) || onEdit != null) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (onRecord != null && statement.remaining > 0) Button(
+                        onClick = onRecord, modifier = Modifier.weight(1f).heightIn(min = 46.dp),
+                        shape = RoundedCornerShape(10.dp),
+                    ) { Text("支払いを記録") }
+                    if (onEdit != null) TextButton(onClick = onEdit) {
+                        Text(if (statement.confirmed) "確定額を編集" else "確定額を入力")
+                    }
+                }
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().background(palette.surfaceVariant)
+                .then(if (onMonthChange == null) Modifier else Modifier.clickable { onMonthChange(nextMonth) })
+                .heightIn(min = 60.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FinanceBadge(Glyph.Calendar)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("翌月の支払残額", fontWeight = FontWeight.Bold)
+                Text("${monthLabel(nextMonth)} · ${if (statement.nextConfirmed) "確定" else "見込み"}",
+                    color = palette.onSurfaceVariant, fontSize = 12.sp)
+                paymentWarning(account, nextMonth, statement.nextRemaining, today)?.let {
+                    Text(it, color = palette.error, fontSize = 12.sp)
+                }
+            }
+            Text(yen(statement.nextRemaining), fontWeight = FontWeight.Bold)
+            if (onMonthChange != null) FinanceGlyph(Glyph.Right, palette.primary, Modifier.size(13.dp))
+        }
+    }
+}
+
+@Composable
+private fun CreditUsageCard(statement: CardStatement) {
+    val palette = MaterialTheme.colorScheme
+    FinanceCard(border = true) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("カードの利用状況", Modifier.semantics { heading() }, fontWeight = FontWeight.Bold)
+            if (statement.limit > 0) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("現在の利用可能額", color = palette.onSurfaceVariant, fontSize = 13.sp)
+                    Text(yen((statement.limit - statement.unpaid).coerceAtLeast(0.0)),
+                        color = amountColor(0.0), fontWeight = FontWeight.Bold)
+                }
+                LinearProgressIndicator(
+                    progress = { (statement.unpaid / statement.limit).toFloat().coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "利用枠の使用率" },
+                )
+                Text("利用枠 ${yen(statement.limit)}", color = palette.onSurfaceVariant, fontSize = 12.sp)
+                FinanceDivider()
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("現在の未払い残高", color = palette.onSurfaceVariant, fontSize = 12.sp)
+                    Text(yen(statement.unpaid), color = amountColor(-statement.unpaid), fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("${statement.month.monthValue}月のカード利用額", color = palette.onSurfaceVariant, fontSize = 12.sp)
+                    Text(yen(statement.usage), fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                }
+            }
         }
     }
 }
@@ -396,37 +601,143 @@ private fun FinanceAccountList(
     }
 }
 
-internal fun cardBillingMonth(account: JSONObject, date: LocalDate): YearMonth {
-    val closingDay = account.optInt("closingDay", 31).coerceIn(1, 31)
-    val offset = account.optLong("paymentMonthOffset", 1L).coerceIn(1, 2)
-    return YearMonth.from(date).plusMonths(offset + if (date.dayOfMonth > closingDay) 1 else 0)
+private fun effectiveExpense(row: JSONObject) = (row.amount() - row.amount("pointUsed")).coerceAtLeast(0.0)
+private fun closingDay(card: JSONObject) = card.optInt("closingDay", 31).coerceIn(1, 31)
+private fun paymentOffset(card: JSONObject) = card.optLong("paymentMonthOffset", 1L).coerceIn(1L, 2L)
+
+internal fun cardDayLabel(day: Int) = if (day == 31) "末日" else "${day}日"
+
+internal fun cardBillingMonth(account: JSONObject, date: LocalDate): YearMonth =
+    YearMonth.from(date).plusMonths(paymentOffset(account) + if (date.dayOfMonth > closingDay(account)) 1 else 0)
+
+private fun cardCycleLabel(card: JSONObject, bill: YearMonth): String {
+    val close = bill.minusMonths(paymentOffset(card))
+    val previous = close.minusMonths(1)
+    val start = previous.atDay(closingDay(card).coerceAtMost(previous.lengthOfMonth())).plusDays(1)
+    return "${start.monthValue}/${start.dayOfMonth} 〜 ${close.monthValue}/${closingDay(card).coerceAtMost(close.lengthOfMonth())} 利用分"
 }
 
-private fun remainingCardBill(card: JSONObject, transactions: List<JSONObject>, month: YearMonth): Double {
+private fun paymentWarning(card: JSONObject, month: YearMonth, remaining: Double, today: LocalDate): String? {
+    if (remaining <= 0) return null
+    val limit = card.optInt("paymentWarningDays", 0)
+    if (limit <= 0) return null
+    val due = month.atDay(card.optInt("paymentDay", 27).coerceIn(1, month.lengthOfMonth()))
+    val days = ChronoUnit.DAYS.between(today, due)
+    return if (days !in 0L..limit.toLong()) null else if (days == 0L) "今日が支払日" else "支払日まであと${days}日"
+}
+
+internal fun confirmedCardCharge(card: JSONObject, month: YearMonth): Double? =
+    (card.optJSONObject("confirmedBillings")?.opt(month.toString()) as? Number)?.toDouble()
+        ?.takeIf { it.isFinite() && it in 0.0..9_007_199_254_740_991.0 && it % 1 == 0.0 }
+
+private fun groupCardActivity(rows: List<JSONObject>): Map<String, List<JSONObject>> {
+    val byCard = mutableMapOf<String, MutableList<JSONObject>>()
+    for (tx in rows) {
+        val id = when (tx.field("type")) {
+            "expense" -> tx.field("accountId")
+            "transfer" -> tx.field("toAccountId")
+            else -> ""
+        }
+        if (id.isNotBlank()) byCard.getOrPut(id) { mutableListOf() }.add(tx)
+    }
+    return byCard
+}
+
+private data class CardActivity(
+    val charges: Map<YearMonth, Double>,
+    val usage: Map<YearMonth, Double>,
+    val assignedPayments: Map<YearMonth, Double>,
+    val unassignedPayments: Map<YearMonth, Double>,
+) {
+    fun settled(month: YearMonth): Double = assignedPayments.getOrDefault(month, 0.0) +
+        unassignedPayments.getOrDefault(month, 0.0)
+}
+
+private fun parseMonth(value: String): YearMonth? =
+    if (value.length == 7) runCatching { YearMonth.parse(value) }.getOrNull() else null
+
+private fun collectCardActivity(card: JSONObject, rows: List<JSONObject>): CardActivity {
+    val charges = mutableMapOf<YearMonth, Double>()
+    val usage = mutableMapOf<YearMonth, Double>()
+    val assignedPayments = mutableMapOf<YearMonth, Double>()
+    val unassignedPayments = mutableMapOf<YearMonth, Double>()
     val id = card.field("id")
-    var spending = 0.0
-    var paid = 0.0
-    for (row in transactions) {
-        when (row.field("type")) {
-            "expense" -> if (row.field("accountId") == id && dateOf(row)?.let { cardBillingMonth(card, it) } == month) {
-                spending += (row.amount() - row.amount("pointUsed")).coerceAtLeast(0.0)
-            }
-            "transfer" -> if (row.field("toAccountId") == id &&
-                row.field("targetBillingMonth").ifBlank { row.field("date").take(7) } == month.toString()) {
-                paid += row.amount()
-            }
+    for (row in rows) {
+        val date = dateOf(row) ?: continue
+        val month = YearMonth.from(date)
+        if (row.field("type") == "expense" && row.field("accountId") == id) {
+            val amount = effectiveExpense(row)
+            usage.merge(month, amount, Double::plus)
+            charges.merge(cardBillingMonth(card, date), amount, Double::plus)
+        } else if (row.field("type") == "transfer" && row.field("toAccountId") == id) {
+            val target = row.field("targetBillingMonth")
+            if (target.isBlank()) unassignedPayments.merge(month, row.amount(), Double::plus)
+            else parseMonth(target)?.let { assignedPayments.merge(it, row.amount(), Double::plus) }
         }
     }
-    val confirmed = card.optJSONObject("confirmedBillings")?.optDouble(month.toString(), Double.NaN)
-        ?.takeIf { it.isFinite() && it >= 0 && it % 1 == 0.0 }
-    return ((confirmed ?: spending) - paid).coerceAtLeast(0.0)
+    return CardActivity(charges, usage, assignedPayments, unassignedPayments)
+}
+
+internal data class CardStatement(
+    val month: YearMonth,
+    val gross: Double,
+    val settled: Double,
+    val remaining: Double,
+    val confirmed: Boolean,
+    val nextRemaining: Double,
+    val nextConfirmed: Boolean,
+    val usage: Double,
+    val unpaid: Double,
+    val limit: Double,
+)
+
+internal fun cardStatement(card: JSONObject, rows: List<JSONObject>, balance: Double, month: YearMonth): CardStatement {
+    val activity = collectCardActivity(card, rows)
+    val next = month.plusMonths(1)
+    val actual = confirmedCardCharge(card, month)
+    val actualNext = confirmedCardCharge(card, next)
+    val gross = actual ?: activity.charges.getOrDefault(month, 0.0)
+    val nextGross = actualNext ?: activity.charges.getOrDefault(next, 0.0)
+    val settled = activity.settled(month)
+    return CardStatement(
+        month, gross, settled, (gross - settled).coerceAtLeast(0.0), actual != null,
+        (nextGross - activity.assignedPayments.getOrDefault(next, 0.0)).coerceAtLeast(0.0), actualNext != null,
+        activity.usage.getOrDefault(month, 0.0), (-balance).coerceAtLeast(0.0), card.amount("creditLimit").coerceAtLeast(0.0),
+    )
+}
+
+internal data class BankCardWithdrawals(val confirmed: Double, val estimated: Double)
+
+internal fun bankCardWithdrawals(
+    cards: List<JSONObject>, posted: List<JSONObject>, bankId: String, currentMonth: YearMonth, throughMonth: YearMonth,
+): BankCardWithdrawals {
+    val byCard = groupCardActivity(posted)
+    var confirmed = 0.0
+    var estimated = 0.0
+    for (card in cards) {
+        if (card.field("type") != "credit" || card.field("linkedBankAccountId") != bankId) continue
+        val activity = collectCardActivity(card, byCard[accountId(card)].orEmpty())
+        val months = activity.charges.keys.filterTo(mutableSetOf()) { it in currentMonth..throughMonth }
+        val confirmedMonths = card.optJSONObject("confirmedBillings")?.keys()?.asSequence()
+            ?.mapNotNull(::parseMonth)?.filter { it <= throughMonth }?.toList().orEmpty()
+        months.addAll(confirmedMonths)
+        for (month in months) {
+            val actual = confirmedCardCharge(card, month)
+            val gross = actual ?: activity.charges.getOrDefault(month, 0.0)
+            val remaining = (gross - activity.settled(month)).coerceAtLeast(0.0)
+            if (actual != null) confirmed += remaining else if (month >= currentMonth) estimated += remaining
+        }
+    }
+    return BankCardWithdrawals(confirmed, estimated)
 }
 
 @Composable
-private fun FinanceAccountRow(account: JSONObject, balance: Double, valueLabel: String? = null, onClick: () -> Unit) {
+private fun FinanceAccountRow(
+    account: JSONObject, balance: Double, valueLabel: String? = null, warning: String? = null, onClick: () -> Unit,
+) {
     val type = account.field("type")
     val detail = listOf(accountTypeName(type), account.field("institution"), valueLabel.orEmpty())
-        .filter { it.isNotBlank() }.joinToString(" · ")
+        .filter { it.isNotBlank() }.joinToString(" · ") + warning?.let { "\n$it" }.orEmpty()
     FinanceValueRow(account.field("name"), detail, yen(balance), amountColor(balance),
         if (paymentCard(account)) Glyph.Card else if (type == "bank" || type == "foreign_bank") Glyph.Bank else Glyph.Wallet,
         onClick)
@@ -482,25 +793,30 @@ private fun FinanceValueRow(title: String, subtitle: String, value: String, valu
 @Composable
 private fun CashFlowCard(month: YearMonth, rows: List<JSONObject>, onChange: (YearMonth) -> Unit, showNetSign: Boolean = true) {
     val stats = remember(rows) { cashFlow(rows) }
-    var picker by remember { mutableStateOf(false) }
     FinanceCard(border = true) {
-        Row(
-            Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
-        ) {
-            FinanceIconAction("前の月", Glyph.Left, { onChange(month.minusMonths(1)) }, outlined = false)
-            TextButton(onClick = { picker = true }) {
-                Text(monthLabel(month), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-            }
-            FinanceIconAction("次の月", Glyph.Right, { onChange(month.plusMonths(1)) }, outlined = false)
-        }
+        FinanceMonthHeader(month, onChange)
         Row(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
             FinanceMoneyStat("収入", stats.income, stats.income)
             FinanceMoneyStat("支出", stats.expense, -stats.expense)
             FinanceMoneyStat("収支", stats.net, stats.net, plus = showNetSign && stats.net > 0)
         }
     }
-    if (picker) {
+}
+
+@Composable
+private fun FinanceMonthHeader(month: YearMonth, onChange: ((YearMonth) -> Unit)?) {
+    var picker by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
+    ) {
+        if (onChange != null) FinanceIconAction("前の月", Glyph.Left, { onChange(month.minusMonths(1)) }, outlined = false)
+        TextButton(enabled = onChange != null, onClick = { picker = true }) {
+            Text(monthLabel(month), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+        }
+        if (onChange != null) FinanceIconAction("次の月", Glyph.Right, { onChange(month.plusMonths(1)) }, outlined = false)
+    }
+    if (picker && onChange != null) {
         val months = (-12L..12L).map { month.plusMonths(it) }
         FinanceChoices("月を選ぶ", months.map { it.toString() to monthLabel(it) }, month.toString(), { picker = false }) {
             onChange(YearMonth.parse(it))
@@ -654,7 +970,7 @@ internal fun FinanceChoices(
     title: String, choices: List<Pair<String, String>>, selected: String,
     onClose: () -> Unit, onSelect: (String) -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onClose) {
+    ModalBottomSheet(onDismissRequest = onClose, containerColor = MaterialTheme.colorScheme.surface) {
         Text(title, Modifier.padding(horizontal = 20.dp, vertical = 8.dp).semantics { heading() },
             fontSize = 18.sp, fontWeight = FontWeight.Bold)
         LazyColumn(Modifier.heightIn(max = 460.dp).padding(horizontal = 12.dp)) {

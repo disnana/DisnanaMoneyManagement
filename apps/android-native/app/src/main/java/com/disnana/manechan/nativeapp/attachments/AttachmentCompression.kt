@@ -58,7 +58,7 @@ internal enum class AttachmentImageFormat(val extension: String, val compressFor
     Png("png", Bitmap.CompressFormat.PNG),
 }
 
-private val PngSignature = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)
+internal val PngSignature = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)
 
 internal object BoundedAttachmentBitmap {
     private fun invalidImage(): Nothing = throw AttachmentException("JPEGまたはPNGの静止画像を選んでください。")

@@ -82,7 +82,7 @@ private enum class AnalyticsMode(val label: String, val kind: String, val trend:
     val kindLabel get() = if (kind == "income") "収入" else "支出"
 }
 
-private data class AnalyticsEntry(
+internal data class AnalyticsEntry(
     val transaction: JSONObject,
     val kind: String,
     val categoryId: String,
@@ -93,7 +93,7 @@ private data class AnalyticsEntry(
 
 private data class AnalyticsCategory(val id: String, val name: String, val color: Color, val amount: Double)
 
-private fun analyticsEntries(state: JSONObject, ledgerId: String?): List<AnalyticsEntry> {
+internal fun analyticsEntries(state: JSONObject, ledgerId: String?): List<AnalyticsEntry> {
     val ledgers = FinanceDomain.ledgers(state)
     val accounts = FinanceDomain.rows(state, "accounts").associateBy { it.optString("id") }
     return FinanceDomain.rows(state, "transactions").mapNotNull { row ->
@@ -294,7 +294,7 @@ private fun AnalyticsCategoryScreen(
 }
 
 @Composable
-private fun AnalyticsMonthRow(month: YearMonth, onMonthChange: (String) -> Unit) {
+internal fun AnalyticsMonthRow(month: YearMonth, onMonthChange: (String) -> Unit) {
     Row(
         Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -442,11 +442,11 @@ private fun analyticsCategoryName(category: JSONObject, id: String) =
 
 private fun analyticsMonthLabel(month: YearMonth) = "${month.year}年${month.monthValue}月"
 
-private fun analyticsMoney(amount: Double): String =
+internal fun analyticsMoney(amount: Double): String =
     (if (amount < 0) "-¥" else "¥") + NumberFormat.getIntegerInstance(Locale.JAPAN).format(abs(Math.round(amount)))
 
 @Composable
-private fun AnalyticsCard(content: @Composable ColumnScope.() -> Unit) {
+internal fun AnalyticsCard(content: @Composable ColumnScope.() -> Unit) {
     Card(
         Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -455,7 +455,7 @@ private fun AnalyticsCard(content: @Composable ColumnScope.() -> Unit) {
     )
 }
 
-private enum class PlanningMode(val label: String) { Budget("予算"), Savings("貯金目標") }
+private enum class PlanningMode(val label: String) { Budget("予算"), Savings("貯金目標"), Purchase("購入予定") }
 
 @Composable
 fun PlanningScreen(
@@ -482,6 +482,22 @@ fun PlanningScreen(
     val scope = rememberCoroutineScope()
     val mode = PlanningMode.valueOf(modeKey)
     val monthKey = remember(month) { runCatching { YearMonth.parse(month) }.getOrElse { YearMonth.now() } }
+    val planningHeader: @Composable (Boolean, () -> Unit) -> Unit = { enabled, add ->
+        SettingsTitle("予算・計画", { if (enabled) onBack() }) {
+            TextButton(onClick = add, enabled = enabled) { Text("追加") }
+        }
+        if (onLedgerChange != null) AnalyticsLedgerFilter(state, ledgerId, { if (enabled) onLedgerChange(it) })
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            PlanningMode.entries.forEach { option ->
+                FilterChip(selected = mode == option, enabled = enabled, onClick = { modeKey = option.name },
+                    label = { Text(option.label) })
+            }
+        }
+    }
+    if (mode == PlanningMode.Purchase) {
+        PurchaseScreen(state, repository, monthKey, onMonthChange, ledgerId, onChanged, planningHeader)
+        return
+    }
     val allBudgets = FinanceDomain.rows(state, "budgets")
     val allGoals = FinanceDomain.rows(state, "savingsGoals")
     val budgets = allBudgets.filter { FinanceDomain.string(it, "ledgerId") == ledgerId }
@@ -535,15 +551,7 @@ fun PlanningScreen(
 
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            SettingsTitle("予算・計画", onBack) {
-                TextButton(onClick = { if (mode == PlanningMode.Budget) openBudget() else openGoal() }) { Text("追加") }
-            }
-            if (onLedgerChange != null) AnalyticsLedgerFilter(state, ledgerId, onLedgerChange)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PlanningMode.entries.forEach { option ->
-                    FilterChip(selected = mode == option, onClick = { modeKey = option.name }, label = { Text(option.label) })
-                }
-            }
+            planningHeader(!saving) { if (mode == PlanningMode.Budget) openBudget() else openGoal() }
         }
         if (mode == PlanningMode.Budget) {
             item {

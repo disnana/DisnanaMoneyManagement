@@ -42,15 +42,24 @@ class FinanceRepository(context: Context) : Closeable {
     fun upsertTransactions(transactions: List<JSONObject>): JSONObject = applyTransactions(transactions)
 
     private fun applyTransactions(transactions: List<JSONObject>, expected: JSONObject? = null): JSONObject = transaction { db ->
-        val snapshot = loadOrCreate(db)
+        writeTransactionChanges(db, loadOrCreate(db), transactions, expected)
+    }
+
+    private fun writeTransactionChanges(
+        db: SQLiteDatabase, snapshot: Snapshot, transactions: List<JSONObject>,
+        expected: JSONObject? = null, validateExisting: Boolean = true,
+    ): JSONObject {
         val entries = snapshot.transactions.associateBy { it.data.getString("id") }
+        if (expected != null && transactions.none { FinanceDomain.string(it, "id") == expected.optString("id") }) {
+            throw FinanceConflictException()
+        }
         val seen = hashSetOf<String>()
         val changes = transactions.map { patch ->
             require(!patch.has("id") || FinanceDomain.string(patch, "id") != null) { FinanceDomain.invalidData }
             val id = FinanceDomain.string(patch, "id") ?: freshId("tx")
             require(seen.add(id)) { "取引IDが重複しています。" }
             val original = entries[id]
-            if (!sameJson(original?.data, expected)) throw FinanceConflictException()
+            if (!sameJson(original?.data, expected?.takeIf { it.optString("id") == id })) throw FinanceConflictException()
             val row = merged(original?.data ?: JSONObject(), patch, clearedFields = transactionOptionalFields).put("id", id)
             if (!row.has("categoryId")) row.put("categoryId", when (row.optString("type")) {
                 "income" -> "other_income"
@@ -58,7 +67,8 @@ class FinanceRepository(context: Context) : Closeable {
                 else -> "other_expense"
             })
             if (row.optString("type") != "transfer") row.remove("toAccountId")
-            FinanceDomain.requireUserTransaction(row, snapshot.state)
+            if (original == null || validateExisting) FinanceDomain.requireUserTransaction(row, snapshot.state)
+            else FinanceDomain.requireStoredTransaction(row)
             row to original?.position
         }
         val newCount = changes.count { (_, previous) -> previous == null }
@@ -81,7 +91,70 @@ class FinanceRepository(context: Context) : Closeable {
         val additions = changes.filter { (_, previous) -> previous == null }.map { it.first }
         val updated = changes.associate { (row, _) -> row.getString("id") to row }
         val existing = snapshot.transactions.map { row -> updated[row.data.getString("id")] ?: row.data }
-        snapshot.state.put("transactions", JSONArray(additions + existing))
+        return snapshot.state.put("transactions", JSONArray(additions + existing))
+    }
+
+    /** Record the expense and close the purchase candidate in one write transaction. */
+    @Synchronized
+    fun recordPurchase(
+        purchaseId: String, date: String, expectedState: JSONObject, accountId: String? = null,
+    ): JSONObject = transaction { db ->
+        val snapshot = loadOrCreate(db)
+        val candidates = FinanceDomain.rows(snapshot.state, "purchaseCandidates")
+        val candidate = candidates.firstOrNull { it.getString("id") == purchaseId }
+            ?: throw FinanceConflictException()
+        val expected = FinanceDomain.rows(expectedState, "purchaseCandidates").firstOrNull { it.getString("id") == purchaseId }
+        if (!sameJson(candidate, expected)) throw FinanceConflictException()
+        val status = FinanceDomain.string(candidate, "status") ?: "candidate"
+        require(status == "candidate" || status == "confirmed") { "この購入はすでに処理されています。" }
+        val account = accountId ?: FinanceDomain.string(candidate, "accountId")?.takeIf { status == "confirmed" }
+            ?: throw IllegalArgumentException("支払い口座を確認してください。")
+        val currentAccount = accounts(snapshot.state)[account]
+        val expectedAccount = accounts(expectedState)[account]
+        if (!sameJson(currentAccount, expectedAccount)) throw FinanceConflictException()
+        require(currentAccount != null) { "支払い口座を確認してください。" }
+
+        val expense = JSONObject().put("type", "expense").put("amount", candidate.get("amount"))
+            .put("date", date).put("categoryId", candidate.getString("categoryId"))
+            .put("accountId", account).put("title", candidate.getString("title"))
+        FinanceDomain.string(candidate, "note")?.takeIf(String::isNotEmpty)?.let { expense.put("memo", it) }
+        FinanceDomain.string(candidate, "ledgerId")?.let { expense.put("ledgerId", it) }
+        val purchased = JSONObject(candidate.toString()).put("status", "purchased").put("purchasedAt", date)
+        val state = writeTransactionChanges(db, snapshot, listOf(expense))
+        state.put("purchaseCandidates", JSONArray(candidates.map { if (it === candidate) purchased else it }))
+        writeMetadata(db, state)
+        state
+    }
+
+    /** Settle an advance and prepend the linked income in the same SQLite transaction. */
+    @Synchronized
+    fun reimburseAdvance(
+        advanceId: String, accountId: String, date: String, expectedState: JSONObject,
+    ): JSONObject = transaction { db ->
+        val snapshot = loadOrCreate(db)
+        val old = snapshot.transactions.firstOrNull { it.data.getString("id") == advanceId }?.data
+            ?: throw FinanceConflictException()
+        val expected = FinanceDomain.rows(expectedState, "transactions").firstOrNull { it.getString("id") == advanceId }
+        if (!sameJson(old, expected)) throw FinanceConflictException()
+        val advance = old.optJSONObject("advance")
+        require(old.getString("type") == "expense" && advance != null &&
+            (advance.isNull("reimbursedAt") || advance.optString("reimbursedAt").isEmpty())) {
+            "この立替は回収できる状態ではありません。"
+        }
+        val currentAccounts = accounts(snapshot.state)
+        val currentAccount = currentAccounts[accountId]
+        if (!sameJson(currentAccount, accounts(expectedState)[accountId])) throw FinanceConflictException()
+        require(currentAccount != null) { "回収先の口座を確認してください。" }
+        val ledgerId = FinanceDomain.transactionLedger(old, currentAccounts, FinanceDomain.ledgers(snapshot.state)).getString("id")
+        val incomeId = freshId("tx")
+        val income = JSONObject().put("id", incomeId).put("type", "income").put("amount", old.get("amount"))
+            .put("date", date).put("categoryId", "other_income").put("accountId", accountId)
+            .put("title", "立替の回収: ${old.getString("title")}").put("scope", "personal")
+            .put("ledgerId", ledgerId).put("reimbursementOf", advanceId)
+        FinanceDomain.string(advance, "for")?.takeIf(String::isNotEmpty)?.let { income.put("memo", "${it}から") }
+        val settlement = JSONObject(advance.toString()).put("reimbursedAt", date).put("reimbursementTxId", incomeId)
+        val settled = JSONObject(old.toString()).put("advance", settlement)
+        writeTransactionChanges(db, snapshot, listOf(income, settled), expected = old, validateExisting = false)
     }
 
     @Synchronized
@@ -105,6 +178,45 @@ class FinanceRepository(context: Context) : Closeable {
         val state = FinanceDomain.normalizeState(merged(previous.state, patch, excluded = "transactions"))
         writeMetadataAndReindex(db, previous, state)
         state
+    }
+
+    /** Apply a category override and its visibility together, without rebuilding unrelated indexes. */
+    @Synchronized
+    fun saveCategory(category: JSONObject, hidden: Boolean, expectedState: JSONObject): JSONObject = transaction { db ->
+        val snapshot = loadOrCreate(db).state
+        if (!sameJson(snapshot.opt("customCategories"), expectedState.opt("customCategories")) ||
+            !sameJson(snapshot.opt("hiddenCategoryIds"), expectedState.opt("hiddenCategoryIds"))) {
+            throw FinanceConflictException()
+        }
+        require(!category.has("id") || FinanceDomain.string(category, "id") != null) { FinanceDomain.invalidData }
+        val id = FinanceDomain.string(category, "id") ?: freshId("custom")
+        val replacement = JSONObject(category.toString()).put("id", id)
+        val categories = FinanceDomain.rows(snapshot, "customCategories")
+        val updated = if (categories.any { it.getString("id") == id }) {
+            categories.map { if (it.getString("id") == id) replacement else it }
+        } else categories + replacement
+        val hiddenIds = snapshot.optJSONArray("hiddenCategoryIds")?.let { values ->
+            (0 until values.length()).mapTo(linkedSetOf()) { values.getString(it) }
+        } ?: linkedSetOf()
+        if (hidden) hiddenIds.add(id) else hiddenIds.remove(id)
+        snapshot.put("customCategories", JSONArray(updated)).put("hiddenCategoryIds", JSONArray(hiddenIds))
+        val checked = FinanceDomain.normalizeState(snapshot)
+        writeMetadata(db, checked)
+        checked
+    }
+
+    @Synchronized
+    fun setCategoryOrder(type: String, ids: List<String>, expectedState: JSONObject): JSONObject = transaction { db ->
+        require(type == "expense" || type == "income") { FinanceDomain.invalidData }
+        val snapshot = loadOrCreate(db).state
+        val orders = snapshot.optJSONObject("categoryOrder") ?: JSONObject()
+        if (!sameJson(orders.opt(type), expectedState.optJSONObject("categoryOrder")?.opt(type))) {
+            throw FinanceConflictException()
+        }
+        orders.put(type, JSONArray(ids.distinct()))
+        snapshot.put("categoryOrder", orders)
+        writeMetadata(db, snapshot)
+        snapshot
     }
 
     @Synchronized
@@ -190,6 +302,37 @@ class FinanceRepository(context: Context) : Closeable {
     /** Validate and show the result to the user before calling restoreState. */
     fun readBackup(source: InputStream): JSONObject = parseStateDocument(readBounded(source))
 
+    /** A missing generation identifies the original Expo attachment directory. */
+    @Synchronized
+    fun attachmentGeneration(): String? = transaction(::readAttachmentGeneration)
+
+    @Synchronized
+    fun <T> withAttachmentOwner(expectedGeneration: String?, transactionId: String, block: () -> T): T =
+        transaction { db ->
+            if (readAttachmentGeneration(db) != expectedGeneration) throw FinanceConflictException()
+            ensureInitialized(db)
+            val exists = db.rawQuery("SELECT 1 FROM finance_transactions WHERE id = ?", arrayOf(transactionId))
+                .use { it.moveToFirst() }
+            check(exists) { "取引が見つかりません。" }
+            block()
+        }
+
+    /**
+     * Hold the ledger's write lock while an attachment operation checks its namespace
+     * and live transaction IDs. The callback must not call the repository.
+     */
+    @Synchronized
+    fun <T> withAttachments(expectedGeneration: String?, block: (Set<String>) -> T): T = transaction { db ->
+        if (readAttachmentGeneration(db) != expectedGeneration) throw FinanceConflictException()
+        ensureInitialized(db)
+        val liveIds = db.rawQuery("SELECT id FROM finance_transactions", null).use { cursor ->
+            buildSet {
+                while (cursor.moveToNext()) add(cursor.getString(0))
+            }
+        }
+        block(liveIds)
+    }
+
     @Synchronized
     fun restoreBackup(source: InputStream): JSONObject = restoreState(readBackup(source))
 
@@ -200,6 +343,7 @@ class FinanceRepository(context: Context) : Closeable {
             val healthy = db.rawQuery("PRAGMA quick_check(1)", null).use { it.moveToFirst() && it.getString(0) == "ok" }
             check(healthy) { corrupt }
             replaceContents(db, checked)
+            rotateAttachmentGeneration(db)
             checked
         }
     }
@@ -235,6 +379,29 @@ class FinanceRepository(context: Context) : Closeable {
     private fun ensureInitialized(db: SQLiteDatabase) {
         val exists = db.rawQuery("SELECT 1 FROM finance_snapshot WHERE singleton = 1", null).use { it.moveToFirst() }
         if (!exists) loadOrCreate(db)
+    }
+
+    private fun readAttachmentGeneration(db: SQLiteDatabase): String? {
+        val hasGeneration = db.rawQuery(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'native_attachment_generation'", null,
+        ).use { it.moveToFirst() }
+        if (!hasGeneration) return null
+        return db.rawQuery("SELECT singleton, generation FROM native_attachment_generation LIMIT 2", null).use { cursor ->
+            check(cursor.moveToFirst() && cursor.getInt(0) == 1) { corrupt }
+            val generation = cursor.getString(1)
+            check(generation != null && generationPattern.matches(generation) && !cursor.moveToNext()) { corrupt }
+            generation
+        }
+    }
+
+    private fun rotateAttachmentGeneration(db: SQLiteDatabase) {
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS native_attachment_generation (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                generation TEXT NOT NULL
+            )
+        """.trimIndent())
+        db.execSQL("INSERT OR REPLACE INTO native_attachment_generation VALUES (1, ?)", arrayOf(UUID.randomUUID().toString()))
     }
 
     private fun readSnapshot(db: SQLiteDatabase): Snapshot? {
@@ -383,6 +550,7 @@ class FinanceRepository(context: Context) : Closeable {
         private const val corrupt = "保存されている家計データを読み取れません。"
         private const val unsupported = "このバージョンの家計データを開けません。"
         private val legacyKeys = listOf("kakeibo_finance_state_v3", "kakeibo_finance_state_v2", "kakeibo_finance_state_v1")
+        private val generationPattern = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
         private val transactionOptionalFields = setOf(
             "toAccountId", "memo", "recurringId", "monemySource", "transferFee", "pointUsed", "scope", "ledgerId",
             "businessRatio", "accountingSubject", "counterparty", "receiptMethod", "incomeTaxCategory", "withholdingTax",

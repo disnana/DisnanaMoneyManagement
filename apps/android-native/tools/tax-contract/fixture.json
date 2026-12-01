@@ -1,0 +1,30 @@
+{
+  "accounts": [
+    {"id": "biz_wallet", "name": "事業口座", "type": "bank", "initialBalance": 0, "usageScope": "business"},
+    {"id": "personal_wallet", "name": "個人口座", "type": "cash", "initialBalance": 0, "usageScope": "personal"}
+  ],
+  "transactions": [
+    {"id": "bus", "type": "income", "amount": 12000, "accountId": "biz_wallet", "title": "明細「確認」, \"引用\"", "date": "2026-11-29", "categoryId": "food", "incomeTaxCategory": "business", "withholdingTax": 1200, "receiptMethod": "bank_transfer", "memo": "2行\nメモ", "foreignGrossAmount": 82.7, "fxRate": 150.1, "foreignCurrency": "USD"},
+    {"id": "salary", "type": "income", "amount": 20000, "accountId": "personal_wallet", "title": "明細「確認」, \"引用\"", "date": "2026-11-29", "categoryId": "food", "incomeTaxCategory": "salary", "withholdingTax": 2000},
+    {"id": "gift", "type": "income", "amount": 1000, "accountId": "personal_wallet", "title": "明細「確認」, \"引用\"", "date": "2026-11-29", "categoryId": "food", "incomeTaxCategory": "non_taxable"},
+    {"id": "misc", "type": "income", "amount": 700, "accountId": "biz_wallet", "title": "明細「確認」, \"引用\"", "date": "2026-11-29", "categoryId": "food", "withholdingTax": 70},
+    {"id": "refund", "type": "income", "amount": 300, "accountId": "biz_wallet", "title": "明細「確認」, \"引用\"", "date": "2026-11-29", "categoryId": "food", "reimbursementOf": "advance", "withholdingTax": 10},
+    {"id": "expense", "type": "expense", "amount": 101, "accountId": "biz_wallet", "title": "明細「確認」, \"引用\"", "date": "2026-11-29", "categoryId": "food", "scope": "business", "businessRatio": 50, "pointUsed": 11, "accountingSubject": "指定科目"},
+    {"id": "split", "type": "expense", "amount": 999, "accountId": "personal_wallet", "title": "明細「確認」, \"引用\"", "date": "2026-11-29", "categoryId": "food", "businessRatio": 30},
+    {"id": "non-deductive", "type": "expense", "amount": 80, "accountId": "biz_wallet", "title": "明細「確認」, \"引用\"", "date": "2026-11-29", "categoryId": "food", "scope": "business", "businessRatio": 0, "accountingSubject": "経費ゼロ"},
+    {"id": "advance", "type": "expense", "amount": 300, "accountId": "biz_wallet", "title": "明細「確認」, \"引用\"", "date": "2026-11-29", "categoryId": "food", "scope": "business", "advance": {"for": "試験さん"}},
+    {"id": "transfer", "type": "transfer", "amount": 11100, "accountId": "biz_wallet", "title": "明細「確認」, \"引用\"", "date": "2026-11-29", "categoryId": "food", "scope": "business", "transferFee": 110, "platformTransferFee": 20, "fxConversionFee": 5, "toAccountId": "personal_wallet", "netJpyAmount": 10960},
+    {"id": "transfer-fix", "type": "transfer", "amount": 11100, "accountId": "biz_wallet", "title": "明細「確認」, \"引用\"", "date": "2026-11-29", "categoryId": "food", "scope": "business", "transferFee": -4, "toAccountId": "personal_wallet"},
+    {"id": "other-year", "type": "income", "amount": 777777, "accountId": "biz_wallet", "title": "明細「確認」, \"引用\"", "date": "2025-12-01", "categoryId": "food"}
+  ],
+  "budgets": [],
+  "recurringItems": [],
+  "savingsGoals": [],
+  "ledgers": [
+    {"id": "personal", "name": "個人", "kind": "personal"},
+    {"id": "business", "name": "事業", "kind": "business", "taxExemptions": {"2023": 1000, "2025": 0, "2027": 9999}}
+  ],
+  "customCategories": [
+    {"id": "food", "name": "カスタム食費", "type": "expense", "color": "#222222", "defaultAccountingSubject": "カスタム科目"}
+  ]
+}
