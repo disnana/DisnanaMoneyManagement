@@ -30,6 +30,6 @@ cargo run --release --manifest-path rust/Cargo.toml --example large_ledger
 
 ## 比較と現在の範囲
 
-[Expo版の基準一覧](docs/expo-baseline.md) · [互換性と性能の検証表](docs/parity-evidence.md)
+[Expo版の基準一覧](docs/expo-baseline.md) · [互換性と性能の検証表](docs/parity-evidence.md) · [実装・未検証項目](docs/implementation-status.md) · [10万件の検索・集計比較](docs/ledger-benchmark.md)
 
 この研究ブランチには、元のExpo版との比較と段階的な移植の記録を追加します。機能の確認結果は、実装、オフライン確認、Androidでの動作確認、Expo版との比較に分けて記録します。公開や本番署名に使う設定は含めません。
