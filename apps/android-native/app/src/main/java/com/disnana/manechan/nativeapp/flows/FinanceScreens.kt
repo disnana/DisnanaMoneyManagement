@@ -169,6 +169,7 @@ fun HomeScreen(
     onPlanning: (() -> Unit)? = null,
     activeLedgerId: String? = null,
     onActiveLedgerChange: (String?) -> Unit = {},
+    haptics: Boolean = true,
 ) {
     val palette = MaterialTheme.colorScheme
     val accounts = remember(state) { FinanceDomain.rows(state, "accounts") }
@@ -197,10 +198,15 @@ fun HomeScreen(
     val total = shownAccounts.sumOf { balances[accountId(it)] ?: 0.0 }
     val recent = monthTransactions.sortedByDescending { it.field("date") }.take(6)
 
-    FinanceList("ホーム", homeStyle = true, actions = {
-        if (onPlanning != null) HomeHeaderAction("予算・計画", settings = false, onClick = onPlanning)
-        HomeHeaderAction("設定", settings = true, onClick = onSettings)
-    }) {
+    FinanceList(
+        "ホーム",
+        homeStyle = true,
+        listModifier = Modifier.monthHorizontalSwipe(month, ledger, haptics, onMonthChange),
+        actions = {
+            if (onPlanning != null) HomeHeaderAction("予算・計画", settings = false, onClick = onPlanning)
+            HomeHeaderAction("設定", settings = true, onClick = onSettings)
+        },
+    ) {
         item {
             FinanceCard(border = true, homeStyle = true, fill = palette.primary.copy(alpha = 0.04f).over(palette.surface)) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
@@ -310,6 +316,7 @@ fun TransactionsScreen(
     onSearch: (() -> Unit)? = null,
     activeLedgerId: String? = null,
     onActiveLedgerChange: (String?) -> Unit = {},
+    haptics: Boolean = true,
 ) {
     val ledger = activeLedgerId.orEmpty()
     var filter by rememberSaveable { mutableStateOf("all") }
@@ -322,12 +329,16 @@ fun TransactionsScreen(
         monthRows.filter { filter == "all" || it.field("type") == filter }
     val days = shown.groupBy { it.field("date") }.toSortedMap(compareByDescending<String> { it })
 
-    FinanceList("取引", actions = {
-        if (onReceipt != null) FinanceIconAction("レシートを読み取る", Glyph.Receipt, onReceipt, outlined = false)
-        if (onSearch != null) FinanceIconAction("取引を検索", Glyph.Search, onSearch, outlined = false)
-        FinanceIconAction("一覧表示", Glyph.List, { calendar = false }, outlined = false, selected = !calendar)
-        FinanceIconAction("カレンダー表示", Glyph.Calendar, { calendar = true }, outlined = false, selected = calendar)
-    }) {
+    FinanceList(
+        "取引",
+        listModifier = Modifier.monthHorizontalSwipe(month, Triple(ledger, calendar, filter), haptics, onMonthChange),
+        actions = {
+            if (onReceipt != null) FinanceIconAction("レシートを読み取る", Glyph.Receipt, onReceipt, outlined = false)
+            if (onSearch != null) FinanceIconAction("取引を検索", Glyph.Search, onSearch, outlined = false)
+            FinanceIconAction("一覧表示", Glyph.List, { calendar = false }, outlined = false, selected = !calendar)
+            FinanceIconAction("カレンダー表示", Glyph.Calendar, { calendar = true }, outlined = false, selected = calendar)
+        },
+    ) {
         item { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { LedgerControl(state, ledger) { onActiveLedgerChange(it.takeIf(String::isNotBlank)) } } }
         if (!calendar) item {
             FinanceSegment(listOf("all" to "すべて", "expense" to "支出", "income" to "収入", "transfer" to "振替"), filter) {
@@ -432,6 +443,7 @@ fun AccountDetailScreen(
     onEditBilling: ((String, YearMonth) -> Unit)? = null,
     onRecordPayment: ((String, YearMonth) -> Unit)? = null,
     onRecordExpense: ((String) -> Unit)? = null,
+    haptics: Boolean = true,
 ) {
     val accounts = remember(state) { FinanceDomain.rows(state, "accounts") }
     val account = accounts.find { it.field("id") == accountId }
@@ -454,7 +466,11 @@ fun AccountDetailScreen(
     val statement = remember(account, accountRows, month, balance) {
         if (account.field("type") == "credit") cardStatement(account, accountRows, balance, month) else null
     }
-    FinanceList(account.field("name"), onBack) {
+    FinanceList(
+        account.field("name"),
+        onBack,
+        listModifier = Modifier.monthHorizontalSwipe(month, accountId, haptics, onMonthChange),
+    ) {
         if (statement != null) {
             item {
                 CreditStatementCard(
@@ -1106,12 +1122,13 @@ internal fun FinanceList(
     onBack: (() -> Unit)? = null,
     actions: @Composable () -> Unit = {},
     homeStyle: Boolean = false,
+    listModifier: Modifier = Modifier,
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
         FinanceToolbar(title, onBack, actions)
         LazyColumn(
-            modifier = Modifier.fillMaxWidth().weight(1f),
+            modifier = listModifier.fillMaxWidth().weight(1f),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp,
                 top = if (homeStyle) 16.dp else 8.dp, bottom = if (homeStyle) 48.dp else 16.dp),
             verticalArrangement = Arrangement.spacedBy(if (homeStyle) 0.dp else 10.dp),

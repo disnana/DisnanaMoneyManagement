@@ -214,12 +214,13 @@ private fun NativeRoot(
                                 { tabSelected(MainTab.Transactions) }, { tabSelected(MainTab.Accounts) },
                                 { navigate(Page.EditTransaction, it) }, { navigate(Page.Settings) },
                                 onOpenAccount = { navigate(Page.AccountDetails, it) }, onPlanning = { navigate(Page.Planning) },
-                                activeLedgerId = activeLedgerId, onActiveLedgerChange = ::selectLedger)
+                                activeLedgerId = activeLedgerId, onActiveLedgerChange = ::selectLedger, haptics = haptics)
                             MainTab.Transactions -> TransactionsScreen(state, month, ::updateMonth,
                                 { navigate(Page.EditTransaction, it) }, { navigate(Page.Receipt) }, { navigate(Page.Search) },
-                                activeLedgerId = activeLedgerId, onActiveLedgerChange = ::selectLedger)
+                                activeLedgerId = activeLedgerId, onActiveLedgerChange = ::selectLedger, haptics = haptics)
                             MainTab.Analytics -> AnalyticsScreen(state, monthKey, { monthKey = it }, activeLedgerId,
-                                ::selectLedger, { navigate(Page.EditTransaction, it) }, onPlanning = { navigate(Page.Planning) })
+                                ::selectLedger, { navigate(Page.EditTransaction, it) }, onPlanning = { navigate(Page.Planning) },
+                                haptics = haptics)
                             MainTab.Accounts -> AccountsScreen(state, month,
                                 { navigate(if (it == null) Page.EditAccount else Page.AccountDetails, it) },
                                 { navigate(Page.Settings) }, onAddCard = { navigate(Page.AddCard) },
@@ -232,7 +233,7 @@ private fun NativeRoot(
                         { navigate(Page.EditAccount, it) }, { navigate(Page.EditTransaction, it) }, ::back,
                         onMonthChange = ::updateMonth, onEditBilling = { id, date -> navigate(Page.CardStatement, id, date) },
                         onRecordPayment = { id, date -> navigate(Page.CardPayment, id, date) },
-                        onRecordExpense = { navigate(Page.AccountExpense, it) })
+                        onRecordExpense = { navigate(Page.AccountExpense, it) }, haptics = haptics)
                     page == Page.EditAccount -> AccountEditorScreen(state, repository, activeId, ::update, ::back,
                         activeLedgerId = activeLedgerId)
                     page == Page.AddCard -> AccountEditorScreen(state, repository, null, ::update, ::back,

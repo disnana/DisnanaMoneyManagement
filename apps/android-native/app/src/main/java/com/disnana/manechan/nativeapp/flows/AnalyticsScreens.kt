@@ -124,6 +124,7 @@ fun AnalyticsScreen(
     onLedgerChange: ((String?) -> Unit)? = null,
     onTransaction: ((String) -> Unit)? = null,
     onPlanning: (() -> Unit)? = null,
+    haptics: Boolean = true,
 ) {
     var modeKey by rememberSaveable { mutableStateOf(AnalyticsMode.ExpenseBreakdown.name) }
     var categoryId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -145,14 +146,20 @@ fun AnalyticsScreen(
     val selectedId = categoryId
     if (selectedId != null) {
         BackHandler { categoryId = null }
-        AnalyticsCategoryScreen(state, selectedId, selectedMonth, onMonthChange, currentRows, onTransaction) {
-            categoryId = null
-        }
+        AnalyticsCategoryScreen(
+            state, selectedId, selectedMonth, onMonthChange, currentRows, onTransaction, onBack = { categoryId = null },
+            swipeOwner = Triple(ledgerId, mode, selectedId), haptics = haptics,
+        )
         return
     }
     val kindLabel = mode.kindLabel
     val total = currentRows.sumOf(AnalyticsEntry::amount)
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+    LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize()
+            .monthHorizontalSwipe(selectedMonth, ledgerId to mode, haptics) { onMonthChange(it.toString()) }
+            .padding(horizontal = 16.dp),
+    ) {
         if (onLedgerChange != null) {
             item {
                 AnalyticsLedgerFilter(state, ledgerId, onLedgerChange)
@@ -256,10 +263,17 @@ private fun AnalyticsCategoryScreen(
     entries: List<AnalyticsEntry>,
     onTransaction: ((String) -> Unit)?,
     onBack: () -> Unit,
+    swipeOwner: Any?,
+    haptics: Boolean,
 ) {
     val name = analyticsCategoryName(FinanceDomain.category(state, categoryId), categoryId)
     val transactions = entries.filter { it.categoryId == categoryId }.sortedByDescending { it.transaction.optString("date") }
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+    LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxSize()
+            .monthHorizontalSwipe(month, swipeOwner, haptics) { onMonthChange(it.toString()) }
+            .padding(horizontal = 16.dp),
+    ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onBack) { Text("戻る") }
