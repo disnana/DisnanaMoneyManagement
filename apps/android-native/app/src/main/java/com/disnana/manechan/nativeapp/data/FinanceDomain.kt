@@ -40,6 +40,14 @@ object FinanceDomain {
         }
     }
 
+    fun orderedLedgers(state: JSONObject): List<JSONObject> {
+        val ledgers = ledgers(state)
+        val order = state.optJSONArray("ledgerOrder") ?: return ledgers
+        if (order.length() == 0) return ledgers
+        val ranks = (0 until order.length()).associateBy { order.getString(it) }
+        return ledgers.sortedBy { ranks[it.getString("id")] ?: order.length() }
+    }
+
     fun accountLedger(account: JSONObject, ledgers: List<JSONObject>): JSONObject =
         ledgers.firstOrNull { string(it, "id") == string(account, "ledgerId") }
             ?: ledgers.firstOrNull { it.getString("kind") == (string(account, "usageScope") ?: "personal") }

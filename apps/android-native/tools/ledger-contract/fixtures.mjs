@@ -2,7 +2,7 @@ import { writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const { getLedgers, removeLedger } = await import(pathToFileURL(resolve(process.argv[2])));
+const { getLedgers, getOrderedLedgers, removeLedger } = await import(pathToFileURL(resolve(process.argv[2])));
 const expense = (id, accountId, extra = {}) => ({
   id, accountId, title: id, date: '2026-12-01', type: 'expense', amount: 50, categoryId: 'food', ...extra,
 });
@@ -82,6 +82,8 @@ remove('nonexistent target', custom, 'home', 'absent');
 remove('source and target identical', custom, 'home', 'home');
 remove('last group cannot be removed', singleton, 'only', 'only');
 rename('implicit group rename materializes defaults', implicit, 'household', { name: '生活費' });
-rename('rename keeps tax and unknown fields', custom, 'work', { name: '事業用', color: '#0f766e' });
+rename('rename keeps tax and unknown fields', custom, 'work', { name: '事業用', icon: 'star', color: '#0f766e' });
 rename('explicit clear of appearance', custom, 'other-home', { name: '生活用', color: null });
-await writeFile(process.argv[3], JSON.stringify(cases));
+await writeFile(process.argv[3], JSON.stringify(cases.map((fixture) => ({
+  ...fixture, expectedOrder: getOrderedLedgers(fixture.expected).map(({ id }) => id),
+}))));

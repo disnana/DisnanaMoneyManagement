@@ -319,19 +319,23 @@ fun LedgerSettingsScreen(
     var editId by rememberSaveable { mutableStateOf<String?>(null) }
     var name by rememberSaveable { mutableStateOf("") }
     var kind by rememberSaveable { mutableStateOf("personal") }
+    var icon by rememberSaveable { mutableStateOf<String?>(null) }
     var color by rememberSaveable { mutableStateOf("") }
+    var appearancePicker by rememberSaveable { mutableStateOf<String?>(null) }
     var failed by rememberSaveable { mutableStateOf(false) }
     var choosingDestination by rememberSaveable { mutableStateOf(false) }
     var destinationId by rememberSaveable { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val ledgers = FinanceDomain.ledgers(state)
+    val ledgers = remember(state) { FinanceDomain.orderedLedgers(state) }
 
     fun open(row: JSONObject?) {
         editId = row?.optString("id") ?: ""
         name = row?.optString("name").orEmpty()
         kind = row?.optString("kind") ?: "personal"
+        icon = row?.let { FinanceDomain.string(it, "icon") }
         color = row?.optString("color")?.takeIf(settingsColorPattern::matches).orEmpty()
+        appearancePicker = null
         choosingDestination = false
         destinationId = null
         failed = false
@@ -342,12 +346,19 @@ fun LedgerSettingsScreen(
         items(ledgers, key = { it.optString("id") }) { ledger ->
             val label = ledgerKinds.find { it.first == ledger.optString("kind") }?.second
             val title = ledger.optString("name")
-            SettingsGroup { SettingsRow(title, label?.takeUnless { it == title }) { open(ledger) } }
+            SettingsGroup {
+                SettingsRow(
+                    title, label?.takeUnless { it == title },
+                    leading = { LedgerIcon(ledger, Modifier.size(24.dp)) },
+                ) { open(ledger) }
+            }
         }
     }
 
     val editing = editId
-    if (editing != null && !choosingDestination && destinationId == null) {
+    val selectedSymbol = ledgerSymbol(kind, icon)
+    val selectedColor = ledgerColors.firstOrNull { (id, _) -> id.equals(color, ignoreCase = true) }?.first ?: color
+    if (editing != null && !choosingDestination && destinationId == null && appearancePicker == null) {
         val existing = ledgers.find { it.optString("id") == editing }
         val valid = name.trim().let { trimmed ->
             trimmed.isNotEmpty() && trimmed != "すべて" &&
@@ -358,7 +369,11 @@ fun LedgerSettingsScreen(
             title = { Text(if (existing == null) "家計グループを追加" else "家計グループを編集") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(name, { name = it.take(40) }, label = { Text("グループ名") }, singleLine = true)
+                    val tint = ledgerColor(color) ?: MaterialTheme.colorScheme.primary
+                    OutlinedTextField(
+                        name, { name = it.take(40) }, label = { Text("グループ名") }, singleLine = true,
+                        leadingIcon = { LedgerIcon(selectedSymbol, tint, Modifier.size(20.dp)) },
+                    )
                     if (existing == null) {
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             ledgerKinds.forEach { (id, label) ->
@@ -366,7 +381,14 @@ fun LedgerSettingsScreen(
                             }
                         }
                     }
-                    SettingsColors(color) { color = it }
+                    SettingsRow(
+                        "アイコン", value = selectedSymbol.label,
+                        leading = { LedgerIcon(selectedSymbol, tint, Modifier.size(20.dp)) },
+                    ) { appearancePicker = "icon" }
+                    SettingsRow(
+                        "色", value = ledgerColors.firstOrNull { it.first == selectedColor }?.second ?: "カスタム",
+                        leading = { LedgerColorDot(color) },
+                    ) { appearancePicker = "color" }
                     if (existing != null && ledgers.size > 1) {
                         TextButton(enabled = !saving, onClick = { choosingDestination = true }) {
                             Text("グループを削除", color = MaterialTheme.colorScheme.error)
@@ -379,14 +401,17 @@ fun LedgerSettingsScreen(
                 TextButton(enabled = valid && !saving, onClick = {
                     val id = editing.ifEmpty { "ledger_${UUID.randomUUID()}" }
                     val replacement = JSONObject(existing?.toString() ?: "{}").put("id", id).put("kind", kind).put("name", name.trim())
-                    if (color.isNotEmpty()) replacement.put("color", color)
+                    if (icon != null || existing?.has("icon") == true) replacement.put("icon", icon ?: JSONObject.NULL)
+                    if (color.isNotEmpty() || existing?.has("color") == true) {
+                        replacement.put("color", color.takeIf(String::isNotEmpty) ?: JSONObject.NULL)
+                    }
                     saving = true
                     failed = false
                     scope.launch {
                         try {
                             val result = withContext(Dispatchers.IO) {
                                 if (existing == null) repository.saveMetadata(
-                                    JSONObject().put("ledgers", JSONArray(ledgers + replacement)), expectedState = state,
+                                    JSONObject().put("ledgers", JSONArray(FinanceDomain.ledgers(state) + replacement)), expectedState = state,
                                 )
                                 else repository.updateLedger(id, replacement, state)
                             }
@@ -403,6 +428,19 @@ fun LedgerSettingsScreen(
             },
             dismissButton = { TextButton(enabled = !saving, onClick = { editId = null }) { Text("キャンセル") } },
         )
+    }
+    when (appearancePicker) {
+        "icon" -> FinanceChoices(
+            "アイコン", LedgerSymbol.entries.map { it.id to it.label }, selectedSymbol.id,
+            onClose = { appearancePicker = null },
+            leading = { id ->
+                LedgerIcon(ledgerSymbol(kind, id), ledgerColor(color) ?: MaterialTheme.colorScheme.primary, Modifier.size(20.dp))
+            },
+        ) { icon = it }
+        "color" -> FinanceChoices(
+            "色", ledgerColors, selectedColor, onClose = { appearancePicker = null },
+            leading = { LedgerColorDot(it) },
+        ) { color = it }
     }
     val source = ledgers.firstOrNull { it.optString("id") == editing }
     val destination = ledgers.firstOrNull { it.optString("id") == destinationId }
@@ -479,6 +517,11 @@ private fun SettingsColors(value: String, onSelect: (String) -> Unit) {
 }
 
 @Composable
+private fun LedgerColorDot(value: String) {
+    Box(Modifier.size(20.dp).background(ledgerColor(value) ?: MaterialTheme.colorScheme.primary, RoundedCornerShape(100)))
+}
+
+@Composable
 internal fun SettingsTitle(title: String, onBack: () -> Unit, action: @Composable RowScope.() -> Unit = {}) {
     val shape = RoundedCornerShape(10.dp)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -520,13 +563,17 @@ private fun SettingsCaption(text: String) {
 }
 
 @Composable
-private fun SettingsRow(title: String, description: String? = null, value: String? = null, onClick: (() -> Unit)? = null) {
+private fun SettingsRow(
+    title: String, description: String? = null, value: String? = null,
+    leading: (@Composable () -> Unit)? = null, onClick: (() -> Unit)? = null,
+) {
     val click = if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick)
     Row(
         Modifier.fillMaxWidth().then(click).heightIn(min = 58.dp).padding(horizontal = 14.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        leading?.invoke()
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall)
             if (description != null) Text(description, style = MaterialTheme.typography.bodySmall,

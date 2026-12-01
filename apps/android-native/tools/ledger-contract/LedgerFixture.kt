@@ -19,6 +19,9 @@ fun main(args: Array<String>) {
         }
         val name = fixture.getString("name")
         check(result.similar(fixture.getJSONObject("expected"))) { "Native result differed from Expo: $name" }
+        val expectedOrder = fixture.getJSONArray("expectedOrder")
+        val orderedIds = FinanceDomain.orderedLedgers(result).map { it.getString("id") }
+        check(orderedIds == List(expectedOrder.length(), expectedOrder::getString)) { "Ledger order differed from Expo: $name" }
         check(state.toString() == original) { "Migration mutated input: $name" }
         check(FinanceDomain.balances(result) == FinanceDomain.balances(state)) { "Migration changed value: $name" }
         println("PASS $name")

@@ -1084,10 +1084,12 @@ private fun FinanceMonthCalendar(month: YearMonth, rows: List<JSONObject>, selec
 @Composable
 private fun LedgerControl(state: JSONObject, ledger: String, homeStyle: Boolean = false, onChange: (String) -> Unit) {
     var selecting by remember { mutableStateOf(false) }
-    val choices = remember(state) { listOf("" to "すべて") + FinanceDomain.ledgers(state).map { it.field("id") to it.field("name") } }
+    val ledgers = remember(state) { FinanceDomain.orderedLedgers(state).associateBy { it.getString("id") } }
+    val choices = remember(ledgers) { listOf("" to "すべて") + ledgers.map { (id, value) -> id to value.getString("name") } }
+    val selectedLedger = ledgers[ledger]
+    val label = selectedLedger?.getString("name") ?: "すべて"
     if (homeStyle) {
         val palette = MaterialTheme.colorScheme
-        val label = choices.firstOrNull { it.first == ledger }?.second ?: "すべて"
         Box(
             Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) { selecting = true }
                 .semantics { contentDescription = "家計グループ: $label" },
@@ -1096,7 +1098,7 @@ private fun LedgerControl(state: JSONObject, ledger: String, homeStyle: Boolean 
             Surface(Modifier.heightIn(min = 32.dp), shape = CircleShape, color = palette.surfaceVariant) {
                 Row(Modifier.padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FinanceGlyph(Glyph.Group, palette.primary, Modifier.size(13.dp))
+                    LedgerIcon(selectedLedger, Modifier.size(13.dp))
                     Text(label, Modifier.widthIn(max = 120.dp), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1,
                         overflow = TextOverflow.Ellipsis)
                     FinanceGlyph(Glyph.Down, palette.onSurfaceVariant, Modifier.size(10.dp))
@@ -1107,13 +1109,17 @@ private fun LedgerControl(state: JSONObject, ledger: String, homeStyle: Boolean 
         onClick = { selecting = true }) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            FinanceGlyph(Glyph.Group, MaterialTheme.colorScheme.primary, Modifier.size(14.dp))
-            Text(choices.firstOrNull { it.first == ledger }?.second ?: "すべて", fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            LedgerIcon(selectedLedger, Modifier.size(14.dp))
+            Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             FinanceGlyph(Glyph.Down, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(12.dp))
         }
     }
-    if (selecting) FinanceChoices("家計グループ", choices, ledger, { selecting = false }, onChange)
+    if (selecting) FinanceChoices(
+        "家計グループ", choices, ledger, { selecting = false },
+        leading = { id -> LedgerIcon(ledgers[id], Modifier.size(20.dp)) },
+        onSelect = onChange,
+    )
 }
 
 @Composable
@@ -1205,7 +1211,9 @@ internal fun FinanceSegment(options: List<Pair<String, String>>, selected: Strin
 @Composable
 internal fun FinanceChoices(
     title: String, choices: List<Pair<String, String>>, selected: String,
-    onClose: () -> Unit, onSelect: (String) -> Unit,
+    onClose: () -> Unit,
+    leading: (@Composable (String) -> Unit)? = null,
+    onSelect: (String) -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onClose, containerColor = MaterialTheme.colorScheme.surface) {
         Text(title, Modifier.padding(horizontal = 20.dp, vertical = 8.dp).semantics { heading() },
@@ -1219,6 +1227,10 @@ internal fun FinanceChoices(
                     ).clickable { onSelect(value); onClose() }.padding(horizontal = 16.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (leading != null) {
+                        leading(value)
+                        Spacer(Modifier.width(10.dp))
+                    }
                     Text(label, Modifier.weight(1f), fontWeight = if (selected == value) FontWeight.Bold else FontWeight.Normal)
                     if (selected == value) FinanceGlyph(Glyph.Check, MaterialTheme.colorScheme.primary, Modifier.size(18.dp))
                 }

@@ -380,8 +380,8 @@ internal fun AdvancesSettingsScreen(
         if (accountPicker) {
             FinanceChoices(
                 "回収した口座", accounts.values.map { it.getString("id") to it.getString("name") }, "",
-                { accountPicker = false }, { account -> collect(selection, account) },
-            )
+                onClose = { accountPicker = false },
+            ) { account -> collect(selection, account) }
         } else if (!busy && error.isEmpty()) {
             val person = tx.optJSONObject("advance")?.optString("for").orEmpty()
             AlertDialog(
