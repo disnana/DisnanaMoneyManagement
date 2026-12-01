@@ -170,9 +170,17 @@ private fun NativeRoot(
                 ),
             ) {
                 when {
-                    page == Page.Backup -> BackupScreen(repository, state != null,
-                        { activeLedgerId = null; update(it) }, ::back,
-                        archiveAvailable = owner != null, attachmentGeneration = owner?.generation)
+                    page == Page.Backup -> BackupScreen(
+                        repository, state,
+                        onReplaced = { next, resetMonth ->
+                            activeLedgerId = null
+                            tabStates.removeState(MainTab.Transactions.name)
+                            if (resetMonth) updateMonth(YearMonth.now())
+                            update(next)
+                        },
+                        onImported = ::update, onBack = ::back,
+                        archiveAvailable = owner != null, attachmentGeneration = owner?.generation,
+                    )
                     state == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         if (!loadError) CircularProgressIndicator()
                         else Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {

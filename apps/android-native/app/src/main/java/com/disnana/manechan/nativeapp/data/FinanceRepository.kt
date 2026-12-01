@@ -20,6 +20,31 @@ import java.util.UUID
 
 class FinanceConflictException : IllegalStateException("家計データが更新されました。画面を開き直してください。")
 
+internal class MonemyPreview(
+    private val repositoryToken: Any,
+    private val generation: String?,
+    private val source: JSONObject,
+    private val rows: List<MonemyRow>,
+    internal val accountId: String,
+    summary: MonemyPlan,
+) {
+    val added = summary.added
+    val duplicates = summary.duplicates
+    val income = summary.income
+    val expense = summary.expense
+    val startDate = summary.startDate
+    val endDate = summary.endDate
+
+    internal fun planFor(
+        token: Any, activeGeneration: String?, current: JSONObject, matches: (JSONObject, JSONObject) -> Boolean,
+    ): MonemyPlan {
+        if (token !== repositoryToken || generation != activeGeneration || !matches(source, current)) {
+            throw FinanceConflictException()
+        }
+        return MonemyImport.plan(current, rows, accountId)
+    }
+}
+
 /**
  * Local storage for the existing dmm-finance.db. Call off the UI thread. Access to
  * the ledger and its indexes uses the same transaction, including legacy migration.
@@ -27,6 +52,7 @@ class FinanceConflictException : IllegalStateException("家計データが更新
 class FinanceRepository(context: Context) : Closeable {
     private val directory = File(context.applicationContext.filesDir, "SQLite")
     private val database = FinanceOpenHelper(context.applicationContext, File(directory, "dmm-finance.db"))
+    private val monemyToken = Any()
 
     @Synchronized
     fun load(): JSONObject = transaction { db ->
@@ -47,7 +73,7 @@ class FinanceRepository(context: Context) : Closeable {
 
     private fun writeTransactionChanges(
         db: SQLiteDatabase, snapshot: Snapshot, transactions: List<JSONObject>,
-        expected: JSONObject? = null, validateExisting: Boolean = true,
+        expected: JSONObject? = null, validateExisting: Boolean = true, monemyAccountId: String? = null,
     ): JSONObject {
         val entries = snapshot.transactions.associateBy { it.data.getString("id") }
         if (expected != null && transactions.none { FinanceDomain.string(it, "id") == expected.optString("id") }) {
@@ -67,8 +93,14 @@ class FinanceRepository(context: Context) : Closeable {
                 else -> "other_expense"
             })
             if (row.optString("type") != "transfer") row.remove("toAccountId")
-            if (original == null || validateExisting) FinanceDomain.requireUserTransaction(row, snapshot.state)
-            else FinanceDomain.requireStoredTransaction(row)
+            when {
+                monemyAccountId != null -> {
+                    check(original == null)
+                    FinanceDomain.requireMonemyTransaction(row, monemyAccountId)
+                }
+                original == null || validateExisting -> FinanceDomain.requireUserTransaction(row, snapshot.state)
+                else -> FinanceDomain.requireStoredTransaction(row)
+            }
             row to original?.position
         }
         val newCount = changes.count { (_, previous) -> previous == null }
@@ -92,6 +124,31 @@ class FinanceRepository(context: Context) : Closeable {
         val updated = changes.associate { (row, _) -> row.getString("id") to row }
         val existing = snapshot.transactions.map { row -> updated[row.data.getString("id")] ?: row.data }
         return snapshot.state.put("transactions", JSONArray(additions + existing))
+    }
+
+    @Synchronized
+    internal fun previewMonemy(rows: List<MonemyRow>, accountId: String): MonemyPreview = transaction { db ->
+        val snapshot = loadOrCreate(db).state
+        val validatedRows = rows.toList()
+        val plan = MonemyImport.plan(snapshot, validatedRows, accountId)
+        MonemyPreview(monemyToken, readAttachmentGeneration(db), snapshot, validatedRows, accountId, plan)
+    }
+
+    /** The approved snapshot and attachment generation must still match when the write lock is held. */
+    @Synchronized
+    internal fun applyMonemy(preview: MonemyPreview): JSONObject = transaction { db ->
+        val snapshot = loadOrCreate(db)
+        val plan = preview.planFor(monemyToken, readAttachmentGeneration(db), snapshot.state, ::sameJson)
+        if (plan.added == 0) return@transaction snapshot.state
+
+        val meta = merged(JSONObject(), snapshot.state, excluded = "transactions")
+            .put("customCategories", JSONArray(plan.customCategories)).put("transactions", JSONArray())
+        val checkedMetadata = FinanceDomain.normalizeState(meta)
+        val batch = "tx_monemy_${System.currentTimeMillis()}_${UUID.randomUUID().toString().replace("-", "")}"
+        val additions = plan.transactions.mapIndexed { index, row -> row.put("id", "${batch}_$index") }
+        val imported = writeTransactionChanges(db, snapshot, additions, monemyAccountId = preview.accountId)
+        writeMetadata(db, checkedMetadata)
+        checkedMetadata.put("transactions", imported.getJSONArray("transactions"))
     }
 
     /** Record the expense and close the purchase candidate in one write transaction. */

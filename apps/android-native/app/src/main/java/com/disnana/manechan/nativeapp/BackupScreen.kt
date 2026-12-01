@@ -13,22 +13,31 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.disnana.manechan.nativeapp.data.FinanceDomain
 import com.disnana.manechan.nativeapp.data.FinanceRepository
+import com.disnana.manechan.nativeapp.data.financeSample
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.time.YearMonth
+
+private enum class DataReplacement { Sample, Empty }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BackupScreen(
-    repository: FinanceRepository, hasData: Boolean, onChange: (JSONObject) -> Unit, onBack: () -> Unit,
+    repository: FinanceRepository, state: JSONObject?, onReplaced: (JSONObject, Boolean) -> Unit,
+    onImported: (JSONObject) -> Unit, onBack: () -> Unit,
     archiveAvailable: Boolean = false, attachmentGeneration: String? = null,
 ) {
-    val resolver = LocalContext.current.contentResolver
+    val context = LocalContext.current.applicationContext
+    val resolver = context.contentResolver
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<JSONObject?>(null) }
+    var replacement by remember { mutableStateOf<DataReplacement?>(null) }
+    var notice by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     BackHandler(enabled = busy) {}
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { selected ->
@@ -72,8 +81,9 @@ internal fun BackupScreen(
             windowInsets = WindowInsets(0),
         )
         Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (state != null) MonemyImportControls(repository, busy, { busy = it }, onImported)
             Card {
-                if (hasData) ListItem(
+                if (state != null) ListItem(
                     headlineContent = { TextButton(onClick = { save.launch("dmm-backup-${System.currentTimeMillis()}.json") },
                         enabled = !busy) { Text("バックアップを書き出す") } },
                     supportingContent = { Text("口座・取引・予算などをJSONファイルに保存") },
@@ -86,8 +96,23 @@ internal fun BackupScreen(
                 )
             }
             if (archiveAvailable) AttachmentArchiveControls(repository, attachmentGeneration, busy) { busy = it }
+            if (state != null) Card {
+                ListItem(
+                    headlineContent = { TextButton(enabled = !busy, onClick = { replacement = DataReplacement.Sample }) {
+                        Text("サンプルデータに置き換える")
+                    } },
+                    supportingContent = { Text("今月を基準にした口座・取引・貯金目標で試す") },
+                )
+                ListItem(
+                    headlineContent = { TextButton(enabled = !busy, onClick = { replacement = DataReplacement.Empty }) {
+                        Text("家計データを初期化", color = MaterialTheme.colorScheme.error)
+                    } },
+                    supportingContent = { Text("残高0円の現金口座から始める") },
+                )
+            }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
+            if (notice.isNotEmpty()) Text(notice, color = MaterialTheme.colorScheme.primary)
         }
     }
     pending?.let { data ->
@@ -106,7 +131,7 @@ internal fun BackupScreen(
                         val result = withContext(Dispatchers.IO) {
                             runCatching { repository.restoreState(data) }
                         }
-                        result.onSuccess(onChange).onFailure {
+                        result.onSuccess { onReplaced(it, false) }.onFailure {
                             error = "復元できませんでした。家計データのJSONファイルと空き容量を確認してください。"
                         }
                         busy = false
@@ -114,5 +139,43 @@ internal fun BackupScreen(
                 }) { Text("復元する") }
             },
             dismissButton = { TextButton(onClick = { pending = null }) { Text("キャンセル") } })
+    }
+    replacement?.let { mode ->
+        val sample = mode == DataReplacement.Sample
+        AlertDialog(
+            onDismissRequest = { replacement = null },
+            title = { Text(if (sample) "サンプルデータに置き換えますか？" else "家計データを初期化しますか？") },
+            text = {
+                val accounts = state?.let { FinanceDomain.rows(it, "accounts").size } ?: 0
+                val transactions = state?.let { FinanceDomain.rows(it, "transactions").size } ?: 0
+                Text("口座 ${accounts}件 · 取引 ${transactions}件\n現在の口座・取引・予算・貯金目標などが消えます。この操作は元に戻せません。添付を引き継ぐ場合は、先に画像を書き出してください。")
+            },
+            confirmButton = { TextButton(enabled = !busy, onClick = {
+                replacement = null
+                busy = true
+                error = ""
+                notice = ""
+                scope.launch {
+                    try {
+                        val updated = withContext(Dispatchers.IO) {
+                            if (!sample) repository.reset()
+                            else {
+                                val template = context.assets.open("sample-finance.json").bufferedReader().use { it.readText() }
+                                repository.restoreState(financeSample(template, YearMonth.now()))
+                            }
+                        }
+                        onReplaced(updated, true)
+                        notice = if (sample) "サンプルデータに置き換えました。" else "家計データを初期化しました。"
+                    } catch (error: kotlinx.coroutines.CancellationException) {
+                        throw error
+                    } catch (failure: Exception) {
+                        error = "家計データを変更できませんでした。"
+                    } finally {
+                        busy = false
+                    }
+                }
+            }) { Text(if (sample) "置き換える" else "初期化する") } },
+            dismissButton = { TextButton(onClick = { replacement = null }) { Text("キャンセル") } },
+        )
     }
 }

@@ -115,16 +115,35 @@ object FinanceDomain {
         requireStoredTransaction(transaction)
         require(transaction.getString("id").isNotBlank()) { "取引IDを確認してください。" }
         require(transaction.getDouble("amount") > 0) { "0円より大きい金額を入力してください。" }
-        val date = transaction.getString("date")
-        require(Regex("\\d{4}-\\d{2}-\\d{2}").matches(date) && runCatching { LocalDate.parse(date) }.isSuccess) {
-            "取引の日付を確認してください。"
-        }
+        requireTransactionDate(transaction.getString("date"))
         val accounts = rows(state, "accounts").map { it.getString("id") }.toSet()
         val source = transaction.getString("accountId")
         require(source in accounts) { "口座を確認してください。" }
         if (transaction.getString("type") == "transfer") {
             val destination = string(transaction, "toAccountId")
             require(destination != null && destination in accounts && destination != source) { "振替先の口座を確認してください。" }
+        }
+    }
+
+    /** Only the repository's checked Monemy planner may insert a zero-yen row. */
+    internal fun requireMonemyTransaction(transaction: JSONObject, accountId: String) {
+        requireStoredTransaction(transaction)
+        val amount = transaction.getDouble("amount")
+        val source = transaction.optJSONObject("monemySource")
+        require(transaction.getString("id").startsWith("tx_monemy_") &&
+            transaction.getString("type") in setOf("expense", "income") &&
+            amount in 0.0..maxSafeInteger && amount % 1 == 0.0 &&
+            transaction.getString("accountId") == accountId && source != null && source.optString("accountId") == accountId &&
+            monemyFingerprint.matches(source.optString("fingerprint"))) { invalidData }
+        requireTransactionDate(transaction.getString("date"))
+    }
+
+    private val transactionDate = Regex("\\d{4}-\\d{2}-\\d{2}")
+    private val monemyFingerprint = Regex("[a-f0-9]{64}:[1-9][0-9]{0,4}")
+
+    private fun requireTransactionDate(date: String) {
+        require(transactionDate.matches(date) && runCatching { LocalDate.parse(date) }.isSuccess) {
+            "取引の日付を確認してください。"
         }
     }
 
