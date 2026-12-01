@@ -3,7 +3,6 @@ package com.disnana.manechan.nativeapp.flows
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -73,10 +72,6 @@ fun SettingsScreen(
     onLedgers: (() -> Unit)? = null,
     onAdvances: (() -> Unit)? = null,
     onTax: (() -> Unit)? = null,
-    onBrowseAccounts: (() -> Unit)? = null,
-    onRecord: (() -> Unit)? = null,
-    onPlanning: (() -> Unit)? = null,
-    onReceipt: (() -> Unit)? = null,
     reduceMotion: Boolean = false,
     onReduceMotionChange: ((Boolean) -> Unit)? = null,
     haptics: Boolean = true,
@@ -89,13 +84,7 @@ fun SettingsScreen(
     val context = LocalContext.current
     var showGuide by rememberSaveable { mutableStateOf(false) }
     if (showGuide) {
-        SettingsGuide(
-            onBack = { showGuide = false },
-            onBrowseAccounts = onBrowseAccounts,
-            onRecord = onRecord,
-            onPlanning = onPlanning,
-            onReceipt = onReceipt,
-        )
+        NativeGuide(review = true, onClose = { showGuide = false })
         return
     }
 
@@ -183,69 +172,6 @@ fun SettingsScreen(
                 SettingsRow("利用規約") { openExternal("https://dmm.disnana.com/terms/") }
                 SettingsRow("プライバシーポリシー") { openExternal("https://dmm.disnana.com/privacy/") }
                 SettingsRow("サポート") { openExternal("mailto:support@disnana.com") }
-            }
-        }
-    }
-}
-
-private data class GuideTopic(val title: String, val summary: String, val instructions: List<String>, val action: String?)
-
-private val guideTopics = listOf(
-    GuideTopic("口座を準備する", "現金や銀行の残高を管理する",
-        listOf("「口座」で追加を開きます。", "現金・銀行・カードなどの種類を選び、名前と利用開始時点の残高を入力します。", "口座を開くと現在の残高と取引を確認できます。"), "口座を開く"),
-    GuideTopic("収入・支出・振替を記録する", "支払いとお金の移動を残す",
-        listOf("登録画面で、支出・収入・振替から選びます。", "日付と金額を入力し、使った口座を選びます。振替では出金元と入金先を指定します。", "内容を確認して登録します。取引一覧から登録済みの内容を編集できます。"), "取引を記録"),
-    GuideTopic("収入・支出を分析する", "月ごとの内訳や推移を見る",
-        listOf("「分析」を開き、支出内訳・収入内訳・支出推移・収入推移を選びます。", "前月・翌月で対象月を切り替えます。", "内訳のカテゴリを選ぶと、その月の取引を確認できます。"), null),
-    GuideTopic("予算・計画を使う", "カテゴリ別の予算や目標を見る",
-        listOf("「分析」から「予算・計画」を開きます。", "カテゴリの月間予算や貯蓄目標を設定して、使用額や進み具合を確認します。"), "予算・計画を開く"),
-    GuideTopic("書類をAIで読み取る", "レシートなどを撮影して記録に使う",
-        listOf("「AIレシート」で書類の写真を選び、必要なら手動で範囲を調整します。", "料金と送る画像を確認して解析を開始します。", "読み取った内容を明細と見比べてから取引を登録します。"), "AIレシートを開く"),
-)
-
-@Composable
-private fun SettingsGuide(
-    onBack: () -> Unit,
-    onBrowseAccounts: (() -> Unit)?,
-    onRecord: (() -> Unit)?,
-    onPlanning: (() -> Unit)?,
-    onReceipt: (() -> Unit)?,
-) {
-    var selection by rememberSaveable { mutableStateOf<Int?>(null) }
-    val back = { if (selection != null) selection = null else onBack() }
-    BackHandler(onBack = back)
-    val topics = guideTopics.filterIndexed { index, _ -> when (index) {
-        3 -> onPlanning != null
-        4 -> onReceipt != null
-        else -> true
-    } }
-    val topic = selection?.let { topics.getOrNull(it) }
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        item { SettingsTitle(topic?.title ?: "使い方", back) }
-        if (topic == null) {
-            items(topics.withIndex().toList(), key = { it.value.title }) { (index, entry) ->
-                SettingsGroup { SettingsRow(entry.title, entry.summary) { selection = index } }
-            }
-        } else {
-            item {
-                SettingsGroup {
-                    topic.instructions.forEachIndexed { index, step ->
-                        Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text((index + 1).toString(), color = MaterialTheme.colorScheme.primary)
-                            Text(step, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                        }
-                    }
-                }
-            }
-            val action = when (topic) {
-                guideTopics[0] -> onBrowseAccounts
-                guideTopics[1] -> onRecord
-                guideTopics[3] -> onPlanning
-                guideTopics[4] -> onReceipt
-                else -> null
-            }
-            if (action != null && topic.action != null) {
-                item { TextButton(onClick = { onBack(); action() }) { Text(topic.action) } }
             }
         }
     }

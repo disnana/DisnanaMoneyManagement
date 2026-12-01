@@ -1,5 +1,6 @@
 package com.disnana.manechan.nativeapp
 
+import android.content.SharedPreferences
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -28,11 +29,14 @@ import com.disnana.manechan.nativeapp.flows.CardStatementEditorScreen
 import com.disnana.manechan.nativeapp.flows.CategorySettingsScreen
 import com.disnana.manechan.nativeapp.flows.HomeScreen
 import com.disnana.manechan.nativeapp.flows.LedgerSettingsScreen
+import com.disnana.manechan.nativeapp.flows.NativeGuide
 import com.disnana.manechan.nativeapp.flows.PlanningScreen
 import com.disnana.manechan.nativeapp.flows.SettingsScreen
 import com.disnana.manechan.nativeapp.flows.TaxSettingsScreen
 import com.disnana.manechan.nativeapp.flows.TransactionEditorScreen
 import com.disnana.manechan.nativeapp.flows.TransactionsScreen
+import com.disnana.manechan.nativeapp.flows.finishNativeGuide
+import com.disnana.manechan.nativeapp.flows.shouldShowNativeGuide
 import com.disnana.manechan.nativeapp.receipt.ReceiptScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -61,6 +65,7 @@ class MainActivity : ComponentActivity() {
             ManeTheme(dark) {
                 NativeRoot(
                     repository = repository,
+                    preferences = preferences,
                     appearance = appearance,
                     onAppearanceChange = {
                         preferences.edit().putString("appearance", it).apply()
@@ -85,7 +90,8 @@ private data class AttachmentOwner(val state: JSONObject, val generation: String
 
 @Composable
 private fun NativeRoot(
-    repository: FinanceRepository, appearance: String, onAppearanceChange: (String) -> Unit,
+    repository: FinanceRepository, preferences: SharedPreferences,
+    appearance: String, onAppearanceChange: (String) -> Unit,
     haptics: Boolean, onHapticsChange: (Boolean) -> Unit,
     reduceMotion: Boolean, onReduceMotionChange: (Boolean) -> Unit,
 ) {
@@ -93,6 +99,7 @@ private fun NativeRoot(
     var attachmentOwner by remember { mutableStateOf<AttachmentOwner?>(null) }
     var loadError by remember { mutableStateOf(false) }
     var loadAttempt by remember { mutableIntStateOf(0) }
+    var guideClosed by rememberSaveable { mutableStateOf(false) }
     var page by rememberSaveable { mutableStateOf(Page.Tab) }
     var tab by rememberSaveable { mutableStateOf(MainTab.Home) }
     var tabHistory by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
@@ -155,6 +162,7 @@ private fun NativeRoot(
     }
     LaunchedEffect(snapshot) {
         val loaded = snapshot ?: return@LaunchedEffect
+        if ((loaded.optJSONArray("transactions")?.length() ?: 0) > 0) finishNativeGuide(preferences)
         withContext(Dispatchers.IO) { runCatching { repository.attachmentGeneration() } }
             .onSuccess { attachmentOwner = AttachmentOwner(loaded, it) }
     }
@@ -162,11 +170,14 @@ private fun NativeRoot(
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         val state = snapshot
         val owner = attachmentOwner?.takeIf { it.state === state }
+        val showGuide = page == Page.Tab && tab == MainTab.Home && !guideClosed &&
+            shouldShowNativeGuide(preferences, state)
         Column(Modifier.fillMaxSize()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
             Box(
                 Modifier.fillMaxWidth().weight(1f).then(
-                    if (page != Page.Tab || state == null) Modifier.navigationBarsPadding().imePadding() else Modifier,
+                    if (page != Page.Tab || state == null || showGuide) Modifier.navigationBarsPadding().imePadding()
+                    else Modifier,
                 ),
             ) {
                 when {
@@ -189,6 +200,10 @@ private fun NativeRoot(
                             OutlinedButton(onClick = { navigate(Page.Backup) }) { Text("バックアップから復元") }
                         }
                     }
+                    showGuide -> NativeGuide(review = false, onClose = {
+                        finishNativeGuide(preferences)
+                        guideClosed = true
+                    })
                     page == Page.Tab -> tabStates.SaveableStateProvider(tab.name) {
                         when (tab) {
                             MainTab.Home -> HomeScreen(state, month, ::updateMonth,
@@ -228,8 +243,6 @@ private fun NativeRoot(
                     page == Page.Settings -> SettingsScreen(onBack = ::back, appearance = appearance,
                         onAppearanceChange = onAppearanceChange, onDataManagement = { navigate(Page.Backup) },
                         onCategories = { navigate(Page.Categories) }, onLedgers = { navigate(Page.Ledgers) },
-                        onRecord = { navigate(Page.EditTransaction) }, onReceipt = { navigate(Page.Receipt) },
-                        onPlanning = { navigate(Page.Planning) },
                         onTax = { navigate(Page.Tax) }, onAdvances = { navigate(Page.Advances) },
                         onAttachmentCompression = { navigate(Page.AttachmentCompression) },
                         haptics = haptics, onHapticsChange = onHapticsChange,
@@ -262,7 +275,7 @@ private fun NativeRoot(
                     page == Page.Receipt -> ReceiptScreen(client = null, onBack = ::back)
                 }
             }
-            if (state != null && page == Page.Tab) {
+            if (state != null && page == Page.Tab && !showGuide) {
                 BottomTabs(tab, reduceMotion, haptics, ::tabSelected, { navigate(Page.EditTransaction) })
             }
         }
