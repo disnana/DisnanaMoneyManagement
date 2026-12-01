@@ -81,7 +81,11 @@ export default function AccountEditor() {
                 placeholder="金融機関・サービス名" value={institution} onChangeText={setInstitution} style={inputSurface} />
               <TransactionInput label="開始残高" icon={{ ios: 'yensign', android: 'currency_yen' }} unit="円"
                 placeholder="0" keyboardType="number-pad" value={balance} style={inputSurface}
-                onChangeText={(v) => setBalance(v.normalize('NFKC').replace(/[^0-9]/g, '').slice(0, 13))} />
+                onChangeText={(v) => {
+                  const normalized = v.normalize('NFKC');
+                  if (/^\s*[-−]\s*[0-9]/.test(normalized)) setNegativeBalance(true);
+                  setBalance(normalized.replace(/[^0-9]/g, '').slice(0, 13));
+                }} />
               <View style={{ paddingHorizontal: 16, minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                 <Text style={{ color: p.textSecondary, fontSize: 14 }}>開始残高をマイナスにする</Text>
                 <Switch accessibilityLabel="開始残高をマイナスにする"
