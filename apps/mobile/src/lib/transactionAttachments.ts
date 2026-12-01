@@ -33,7 +33,7 @@ export function listTransactionAttachments(id: string): TransactionAttachment[] 
     .sort((left, right) => right.name.localeCompare(left.name));
 }
 
-export async function attachTransactionImage(id: string, uri: string, canAttach: () => boolean): Promise<void> {
+export async function attachTransactionImage(id: string, uri: string, canAttach: () => boolean): Promise<TransactionAttachment | undefined> {
   const active = () => committedTransactions?.some((row) => row.id === id) && canAttach();
   if (!transactionAttachmentsAvailable || !active()) return;
   const directory = directoryFor(id);
@@ -64,6 +64,7 @@ export async function attachTransactionImage(id: string, uri: string, canAttach:
     // The marker publishes the image only after the copy finishes, including on Android releases without atomic rename.
     marker.create();
     incomplete = undefined;
+    return { name, uri: destination.uri };
   } finally {
     try {
       if (incomplete?.exists) incomplete.delete();

@@ -12,6 +12,7 @@ import { SettingsSwitchRow } from '@/ui/SettingsSwitchRow';
 import { Group, Row, Screen } from '@/ui/kit';
 
 import { LocalFinanceBackup } from '@/ui/LocalFinanceBackup';
+import { TransactionAttachmentBackup } from '@/ui/TransactionAttachmentBackup';
 import { MonemyImport } from '@/ui/MonemyImport';
 
 type Mode = 'clear' | 'sample';
@@ -39,6 +40,7 @@ export default function DataSettings() {
           setActiveLedgerId(null);
           setTransactionFilter('all');
         }} />
+        {Platform.OS === 'android' ? <TransactionAttachmentBackup transactions={state.transactions} /> : null}
         {Platform.OS === 'android' ? (
           <Group>
             {financeBackup ? (

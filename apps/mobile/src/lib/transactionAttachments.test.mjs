@@ -33,7 +33,25 @@ vi.mock('expo-file-system', () => {
     get name() { return this.uri.split('/').at(-1); }
     get exists() { return fs.files.has(this.uri); }
     get size() { return fs.files.get(this.uri)?.length ?? 0; }
-    open() { return { readBytes: (size) => fs.files.get(this.uri).slice(0, size), close: () => {} }; }
+    open() {
+      let offset = 0;
+      return {
+        readBytes: (size) => {
+          const part = fs.files.get(this.uri).slice(offset, offset + size);
+          offset += part.length;
+          return part;
+        },
+        writeBytes: (part) => {
+          const previous = fs.files.get(this.uri);
+          const bytes = new Uint8Array(offset + part.length);
+          bytes.set(previous);
+          bytes.set(part, offset);
+          fs.files.set(this.uri, bytes);
+          offset += part.length;
+        },
+        close: () => {},
+      };
+    }
     async copy(target) {
       fs.files.set(target.uri, fs.files.get(this.uri).slice());
       await fs.copy?.(target);
@@ -42,13 +60,16 @@ vi.mock('expo-file-system', () => {
     delete() { fs.files.delete(this.uri); }
   }
 
-  return { Directory, File, Paths: { document: 'file:///documents' } };
+  return { Directory, File, FileMode: { ReadOnly: 'r', WriteOnly: 'w' }, Paths: { document: 'file:///documents', cache: 'file:///cache' } };
 });
 
 import {
   attachTransactionImage, listTransactionAttachments, reconcileTransactionAttachments,
   removeTransactionAttachment, transactionAttachmentLimit, transactionAttachmentMaxBytes,
 } from './transactionAttachments';
+import {
+  discardAttachmentBackup, exportAttachmentBackup, restoreAttachmentBackup, stageAttachmentBackup,
+} from './transactionAttachmentBackup';
 
 const source = 'file:///cache/photo.jpg';
 const image = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
@@ -59,6 +80,7 @@ beforeEach(() => {
   fs.files.set(source, image);
   fs.directories.clear();
   fs.directories.add('file:///documents');
+  fs.directories.add('file:///cache');
   fs.copy = undefined;
   reconcileTransactionAttachments(['../../different/取引', 'retained', 'deleted', 'other', 'id'].map((id) => ({ id })));
 });
@@ -127,5 +149,65 @@ describe('transaction image attachments', () => {
     expect([...fs.files.keys()]).toEqual([source, retained.uri, `${retained.uri}.ready`]);
     reconcileTransactionAttachments([], { updatedId: 'retained' });
     expect([...fs.files.keys()]).toEqual([source]);
+  });
+});
+
+describe('attachment backup', () => {
+  const first = { id: '../../different/取引' };
+  const second = { id: 'other' };
+  const transactions = [first, second];
+
+  async function archive() {
+    await attachTransactionImage(first.id, source, visible);
+    await attachTransactionImage(second.id, source, visible);
+    let file;
+    await expect(exportAttachmentBackup(transactions, visible, (saved) => { file = saved; })).resolves.toBe(2);
+    return file;
+  }
+
+  it('restores matching IDs and skips the same content on retry', async () => {
+    const file = await archive();
+    const [existing] = listTransactionAttachments(first.id);
+    const [removed] = listTransactionAttachments(second.id);
+    removeTransactionAttachment(second.id, removed.name);
+
+    const backup = await stageAttachmentBackup(file, transactions, visible);
+    await expect(restoreAttachmentBackup(backup, visible)).resolves.toEqual({ added: 1, skipped: 1 });
+    expect(listTransactionAttachments(first.id)).toEqual([existing]);
+    expect(fs.files.get(listTransactionAttachments(second.id)[0].uri)).toEqual(image);
+    await expect(restoreAttachmentBackup(backup, visible)).resolves.toEqual({ added: 0, skipped: 2 });
+    discardAttachmentBackup(backup);
+    expect(backup.images.some(({ file: staged }) => staged.exists)).toBe(false);
+  });
+
+  it('rejects different ledgers, truncation and corruption before changing attachments', async () => {
+    const file = await archive();
+    const original = fs.files.get(file.uri).slice();
+    const before = listTransactionAttachments(first.id);
+    await expect(stageAttachmentBackup(file, [first], visible)).rejects.toThrow('対応する取引');
+    fs.files.set(file.uri, original.slice(0, -1));
+    await expect(stageAttachmentBackup(file, transactions, visible)).rejects.toThrow('途中');
+    const corrupt = original.slice();
+    corrupt[corrupt.length - 33] ^= 0xff;
+    fs.files.set(file.uri, corrupt);
+    await expect(stageAttachmentBackup(file, transactions, visible)).rejects.toThrow('破損');
+    expect(listTransactionAttachments(first.id)).toEqual(before);
+    expect(Array.from(fs.directories).some((uri) => /\/import-/.test(uri))).toBe(false);
+  });
+
+  it('removes only its own newly added images when a later save fails', async () => {
+    const file = await archive();
+    for (const { id } of transactions) {
+      for (const old of listTransactionAttachments(id)) removeTransactionAttachment(id, old.name);
+    }
+    const backup = await stageAttachmentBackup(file, transactions, visible);
+    let copies = 0;
+    fs.copy = () => {
+      if (++copies === 2) throw new Error('disk full');
+    };
+    await expect(restoreAttachmentBackup(backup, visible)).rejects.toThrow('disk full');
+    expect(transactions.flatMap(({ id }) => listTransactionAttachments(id))).toEqual([]);
+    expect(file.exists).toBe(true);
+    discardAttachmentBackup(backup);
   });
 });
