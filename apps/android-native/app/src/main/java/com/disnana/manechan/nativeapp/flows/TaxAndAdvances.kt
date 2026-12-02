@@ -505,12 +505,6 @@ private fun deductible(tx: JSONObject): Double = when (tx.optString("type")) {
     else -> 0.0
 }
 
-internal fun roundLikeJs(value: Double): Double {
-    if (!value.isFinite()) return value
-    val down = floor(value)
-    return if (value - down < 0.5) down else down + 1.0
-}
-
 private val taxCsvHeader = listOf(
     "日付", "種別", "区分(個人/事業)", "タイトル", "カテゴリ", "勘定科目", "取引先・支払元", "出金/入金元口座", "振替先口座",
     "金額(円)", "ポイント充当(円)", "実支払・請求額(円)", "振替手数料(円)", "第1段階移行手数料(円)",

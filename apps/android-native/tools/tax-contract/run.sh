@@ -51,5 +51,5 @@ KT
 } > "$work/NativeTaxProbe.kt"
 java -Xmx300m -cp "$gradle_libraries/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect \
     -classpath "$kotlin_stdlib:$json_jar" -d "$work/classes" \
-    "$android_java/data/FinanceDomain.kt" "$work/NativeTaxProbe.kt"
+    "$android_java/data/FinanceDomain.kt" "$android_java/flows/CurrencyFormatting.kt" "$work/NativeTaxProbe.kt"
 java -cp "$work/classes:$kotlin_stdlib:$json_jar" com.disnana.manechan.nativeapp.flows.NativeTaxProbeKt "$work"

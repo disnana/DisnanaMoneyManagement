@@ -77,7 +77,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.disnana.manechan.nativeapp.data.FinanceDomain
-import java.text.NumberFormat
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -100,11 +99,6 @@ internal val accountTypes = listOf(
 )
 
 internal fun accountTypeName(type: String): String = accountTypes.toMap()[type] ?: "口座"
-internal fun yen(value: Number): String {
-    val amount = value.toDouble()
-    val formatted = NumberFormat.getIntegerInstance(japanese).format(kotlin.math.abs(roundLikeJs(amount)))
-    return if (amount < 0) "-¥$formatted" else "¥$formatted"
-}
 internal fun monthLabel(month: YearMonth) = "${month.year}年${month.monthValue}月"
 private fun onMonth(row: JSONObject, month: YearMonth) = row.field("date").startsWith("$month-")
 private fun paymentCard(row: JSONObject) = row.field("type") in listOf("credit", "debit")
@@ -651,8 +645,9 @@ internal fun FinanceTransactionRow(
     val accounts = remember(state) { FinanceDomain.rows(state, "accounts").associateBy { it.field("id") } }
     val category = FinanceDomain.category(state, tx.field("categoryId"))
     val type = tx.field("type")
-    val account = accounts[tx.field("accountId")]?.field("name").orEmpty()
-    val other = accounts[tx.field("toAccountId")]?.field("name").orEmpty()
+    val account = accounts[tx.field("accountId")]?.field("name") ?: "口座"
+    val destination = tx.field("toAccountId")
+    val other = if (destination.isBlank()) "" else accounts[destination]?.field("name") ?: "口座"
     val amount = tx.amount()
     val subtitle = when {
         type == "transfer" -> "$account → $other"
@@ -660,20 +655,23 @@ internal fun FinanceTransactionRow(
         else -> "${category.field("name")} · $account"
     }
     val date = if (showDate) dateOf(tx)?.format(if (homeStyle) homeDayLabel else dayLabel)?.plus(" · ").orEmpty() else ""
-    val memo = if (showMemo && tx.field("memo").isNotBlank()) "\n${tx.field("memo")}" else ""
-    val points = tx.amount("pointUsed")
-    val pointsLabel = if (points > 0) "\nポイント充当 ${yen(points)} · 実支払 ${yen((amount - points).coerceAtLeast(0.0))}" else ""
-    val display = when (type) {
-        "expense" -> yen(-amount)
-        "income" -> if (amount > 0) "+${yen(amount)}" else yen(amount)
-        else -> yen(amount)
+    val memo = if (showMemo) tx.field("memo").trim() else ""
+    val fees = if (type == "transfer") {
+        tx.amount("transferFee") + tx.amount("platformTransferFee") + tx.amount("fxConversionFee")
+    } else 0.0
+    val detail = listOf(transactionPointDetail(type, amount, tx.amount("pointUsed"), fees), memo)
+        .filter(String::isNotEmpty).joinToString("\n")
+    val colors = MaterialTheme.colorScheme
+    val amountTint = when {
+        amount == 0.0 || type == "income" -> colors.secondary
+        type == "expense" -> colors.error
+        else -> colors.onSurface
     }
     FinanceValueRow(
         tx.field("title").ifBlank { category.field("name") },
-        "$date$subtitle$pointsLabel$memo",
-        display,
-        if (type == "expense") MaterialTheme.colorScheme.error else if (type == "income") amountColor(amount)
-            else MaterialTheme.colorScheme.onSurface,
+        "$date$subtitle",
+        transactionListAmount(type, amount),
+        amountTint,
         when {
             type == "transfer" -> Glyph.Transfer
             tx.field("categoryId") == "food" -> Glyph.Food
@@ -684,6 +682,7 @@ internal fun FinanceTransactionRow(
         badgeTone = if (homeStyle) runCatching { Color(android.graphics.Color.parseColor(category.field("color"))) }
             .getOrDefault(MaterialTheme.colorScheme.primary) else MaterialTheme.colorScheme.primary,
         onLongClick = onActions?.let { show -> { show(tx) } },
+        detail = detail,
     )
 }
 
@@ -692,6 +691,7 @@ private fun FinanceValueRow(
     title: String, subtitle: String, value: String, valueColor: Color, glyph: Glyph, onClick: () -> Unit,
     homeStyle: Boolean = false, transactionStyle: Boolean = false, badgeTone: Color = MaterialTheme.colorScheme.primary,
     onLongClick: (() -> Unit)? = null,
+    detail: String = "",
 ) {
     Row(
         Modifier.fillMaxWidth().then(
@@ -717,6 +717,9 @@ private fun FinanceValueRow(
             else Text(title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (subtitle.isNotEmpty()) Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = if (transactionStyle) 13.sp else 12.sp, maxLines = if (homeStyle) 2 else Int.MAX_VALUE)
+            if (detail.isNotEmpty()) Text(detail, Modifier.padding(top = 2.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, lineHeight = 18.sp,
+                maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
         if (homeStyle) Text(value, color = valueColor, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1,
             style = TextStyle(fontFeatureSettings = "tnum"))
