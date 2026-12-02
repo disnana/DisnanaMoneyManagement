@@ -16,7 +16,7 @@ def check_attachments(android):
     from android10_receipt_qa import DOCUMENT_PICKERS, check_offline, find_label, make_fixture, tap, wait_for
 
     check_offline(android)
-    android.shell("run-as", PACKAGE, "test", "-f", "files/SQLite/dmm-finance.db")
+    android.shell("run-as", PACKAGE, "sh", "-c", "test -f files/SQLite/dmm-finance.db")
     sizes = re.findall(r"(\d+)x(\d+)", android.shell("wm", "size"))
     if not sizes:
         raise AssertionError("Could not read the Android test viewport")
