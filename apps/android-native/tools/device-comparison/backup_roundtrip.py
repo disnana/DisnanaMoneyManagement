@@ -21,8 +21,9 @@ EXPO_PACKAGE = EXPO.split("/", 1)[0]
 NATIVE_PACKAGE = NATIVE.split("/", 1)[0]
 DOCUMENT_PICKERS = ("com.android.documentsui", "com.google.android.documentsui")
 DOWNLOAD = "/sdcard/Download"
-BACKUP_NAME = re.compile(r"dmm-backup-\d+\.json")
+BACKUP_NAME = re.compile(r"dmm-backup-\d+(?: \(\d+\))?\.json")
 EXPORT = "バックアップを書き出す"
+EXPORT_ERROR = "バックアップを保存できませんでした。"
 RESTORE = "バックアップから復元"
 CONFIRM = "バックアップから復元しますか？"
 RESTORED = "バックアップから復元しました。"
@@ -197,8 +198,8 @@ def restore(android, launcher, filename, expected):
 
 
 def available_exports(android, directory):
-    files = android.shell("find", directory, "-maxdepth", "1", "-type", "f", "-name", "dmm-backup-*.json", optional=True)
-    return {path for path in files.splitlines() if BACKUP_NAME.fullmatch(Path(path).name)}
+    entries = android.shell("ls", "-1", directory, timeout=8).splitlines()
+    return {f"{directory}/{entry}" for entry in entries if BACKUP_NAME.fullmatch(entry)}
 
 
 def pull_new_export(android, directory, previous, pathname, expected):
@@ -215,7 +216,9 @@ def pull_new_export(android, directory, previous, pathname, expected):
             except (OSError, RuntimeError, json.JSONDecodeError) as error:
                 last_error = str(error)
         time.sleep(0.4)
-    raise AssertionError(f"No complete generated JSON export in {directory}. {last_error}")
+    entries = android.shell("ls", "-1", directory, timeout=8).splitlines()
+    backups = [name for name in entries if name.startswith(("dmm-backup-", "mane-"))]
+    raise AssertionError(f"No complete generated JSON export in {directory}. Backup files: {backups}. {last_error}")
 
 
 def export_expo(android, destination, expected):
@@ -236,6 +239,10 @@ def export_native(android, destination, expected):
     tap(android, wait_for(android, (NATIVE_PACKAGE,), (EXPORT,), prefix=True))
     download_picker(android)
     tap(android, wait_for(android, DOCUMENT_PICKERS, ("SAVE", "Save", "保存")))
+    returned = wait_for(android, (NATIVE_PACKAGE,), (EXPORT_ERROR, EXPORT), prefix=True)
+    if returned[0] == EXPORT_ERROR:
+        raise AssertionError("Native displayed the backup write error after returning from DocumentsUI")
+    print("Native returned from DocumentsUI to backup settings", flush=True)
     remote, evidence = pull_new_export(android, DOWNLOAD, before, destination, expected)
     return Path(remote).name, evidence
 
