@@ -265,8 +265,16 @@ class FinanceRepository(context: Context) : Closeable {
         if (expectedState != null && patch.keys().asSequence().any { key ->
                 key != "transactions" && !sameJson(previous.state.opt(key), expectedState.opt(key))
             }) throw FinanceConflictException()
-        val state = FinanceDomain.normalizeState(merged(previous.state, patch, excluded = "transactions"))
-        writeMetadataAndReindex(db, previous, state)
+        // readSnapshot has already validated the stored rows inside this transaction.
+        val metadata = metadataOf(previous.state)
+        for (key in patch.keys()) {
+            if (key != "transactions") metadata.put(key, patch.get(key))
+        }
+        val state = FinanceDomain.normalizeState(metadata.put("transactions", JSONArray()))
+            .put("transactions", previous.state.getJSONArray("transactions"))
+        val ownershipChanged = !sameJson(previous.state.opt("accounts"), state.opt("accounts")) ||
+            !sameJson(previous.state.opt("ledgers"), state.opt("ledgers"))
+        if (ownershipChanged) writeMetadataAndReindex(db, previous, state) else writeMetadata(db, state)
         state
     }
 
@@ -660,7 +668,9 @@ class FinanceRepository(context: Context) : Closeable {
         for (row in previous.transactions) {
             val next = transactions.getValue(row.data.getString("id"))
             val ledger = FinanceDomain.transactionLedger(next, accounts, ledgers).getString("id")
-            if (ledger != row.ledgerId || next.toString() != row.data.toString()) writeTransaction(db, next, ledger, row.position)
+            if (ledger != row.ledgerId || (next !== row.data && next.toString() != row.data.toString())) {
+                writeTransaction(db, next, ledger, row.position)
+            }
         }
     }
 
@@ -679,10 +689,9 @@ class FinanceRepository(context: Context) : Closeable {
     }
 
     private fun writeMetadata(db: SQLiteDatabase, state: JSONObject) {
-        val metadata = merged(JSONObject(), state, excluded = "transactions")
         val values = ContentValues().apply {
             put("singleton", 1)
-            put("data", boundedJson(metadata))
+            put("data", boundedJson(metadataOf(state)))
         }
         check(db.insertWithOnConflict("finance_snapshot", null, values, SQLiteDatabase.CONFLICT_REPLACE) != -1L) { corrupt }
     }
@@ -745,6 +754,15 @@ class FinanceRepository(context: Context) : Closeable {
             schema.forEach { db.execSQL(it) }
         }
 
+        override fun onOpen(db: SQLiteDatabase) {
+            super.onOpen(db)
+            if (!db.isReadOnly) {
+                checkLayout(db)
+                // Existing v1 databases can add this index without rewriting any finance rows.
+                db.execSQL("CREATE INDEX IF NOT EXISTS finance_tx_position ON finance_transactions(position)")
+            }
+        }
+
         override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = error(unsupported)
         override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = error(unsupported)
     }
@@ -789,6 +807,12 @@ class FinanceRepository(context: Context) : Closeable {
 
         private fun freshId(prefix: String) = "${prefix}_${UUID.randomUUID()}"
         private fun accounts(state: JSONObject) = FinanceDomain.rows(state, "accounts").associateBy { it.getString("id") }
+
+        private fun metadataOf(state: JSONObject): JSONObject = JSONObject().apply {
+            for (key in state.keys()) {
+                if (key != "transactions") put(key, state.get(key))
+            }
+        }
 
         private fun sameJson(left: Any?, right: Any?): Boolean {
             if (left === right) return true
