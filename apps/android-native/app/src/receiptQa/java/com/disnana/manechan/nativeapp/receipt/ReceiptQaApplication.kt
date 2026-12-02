@@ -1,0 +1,119 @@
+package com.disnana.manechan.nativeapp.receipt
+
+import android.app.Application
+import android.content.pm.ApplicationInfo
+import android.util.AtomicFile
+import java.io.File
+import java.io.FileNotFoundException
+import java.util.Base64
+import org.json.JSONException
+import org.json.JSONObject
+
+internal class ReceiptQaApplication : Application(), ReceiptConnectionOwner {
+    override val receiptConnection by lazy {
+        check(packageName == "com.disnana.mane_chan.native.receiptqa" &&
+            applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+        )
+        val result = AtomicFile(File(noBackupFilesDir, "synthetic-receipt-server-v1.json"))
+        val transport = ReceiptQaTransport(result)
+        ReceiptConnection(ReceiptClient(transport), qaAccountId)
+    }
+}
+
+private const val qaAccountId = "synthetic-receipt-qa"
+private const val qaPriceVersion = "synthetic-receipt-qa-v1"
+private const val qaMaximumImageBytes = 2_000_000L
+private const val qaConfig =
+    """{"price_version":"$qaPriceVersion","credits_per_image":1,"max_groups":4,"max_images_per_group":2,"max_total_images":4,"max_image_bytes":$qaMaximumImageBytes,"max_total_image_bytes":8000000,"max_image_pixels":4000000,"max_json_bytes":4194304}"""
+private const val qaJobBase = "/v1/ai/receipt-jobs/"
+
+/** Simulates the receipt protocol locally. Only the synthetic response is retained. */
+private class ReceiptQaTransport(private val result: AtomicFile) : ReceiptTransport {
+    override suspend fun execute(request: ReceiptTransportRequest): ReceiptTransportResponse = synchronized(result) {
+        if (request.method == ReceiptHttpMethod.GET && request.path == "/v1/ai/receipt-config" &&
+            request.expectedAccountId == null
+        ) return@synchronized qaResponse(200, qaConfig)
+        if (request.expectedAccountId != qaAccountId || !request.path.startsWith(qaJobBase)) {
+            return@synchronized qaResponse(403, """{"error":"receipt_auth_failed"}""")
+        }
+        val id = request.path.removePrefix(qaJobBase)
+        if (!receiptIdentifier.matches(id)) return@synchronized qaInvalidRequest()
+        if (request.method == ReceiptHttpMethod.GET) {
+            val stored = try {
+                result.readFully().takeIf { ReceiptJson.parseJob(it, id).id == id }
+            } catch (_: FileNotFoundException) {
+                null
+            } catch (_: IllegalArgumentException) {
+                null
+            } catch (_: JSONException) {
+                null
+            }
+            return@synchronized stored?.let { ReceiptTransportResponse(200, it) }
+                ?: qaResponse(404, """{"error":"receipt_not_found"}""")
+        }
+        val job = try {
+            createSyntheticJob(id, checkNotNull(request.body))
+        } catch (_: IllegalArgumentException) {
+            return@synchronized qaInvalidRequest()
+        } catch (_: IllegalStateException) {
+            return@synchronized qaInvalidRequest()
+        } catch (_: JSONException) {
+            return@synchronized qaInvalidRequest()
+        }
+        val body = receiptLocalResultJson(job).toString().toByteArray(Charsets.UTF_8)
+        val stream = result.startWrite()
+        try {
+            stream.write(body)
+            result.finishWrite(stream)
+        } catch (error: Exception) {
+            result.failWrite(stream)
+            throw error
+        }
+        ReceiptTransportResponse(200, body)
+    }
+}
+
+private fun createSyntheticJob(id: String, body: String): ReceiptJob {
+    val raw = JSONObject(body)
+    val mode = ReceiptMode.Standard
+    require(raw.getString("price_version") == qaPriceVersion && raw.getString("mode") == mode.wireName)
+    val groups = raw.getJSONObject("request").getJSONArray("groups")
+    require(groups.length() in 1..4)
+    var imageCount = 0L
+    val results = List(groups.length()) { index ->
+        val group = groups.getJSONObject(index)
+        val groupId = group.getString("id")
+        require(receiptIdentifier.matches(groupId))
+        val images = group.getJSONArray("images")
+        require(images.length() in 1..2)
+        imageCount += images.length()
+        val sourceIds = List(images.length()) { page ->
+            val image = images.getJSONObject(page)
+            val imageId = image.getString("id")
+            require(receiptIdentifier.matches(imageId))
+            val mimeType = image.getString("mime_type")
+            val type = requireNotNull(ReceiptImageType.entries.firstOrNull { it.mimeType == mimeType })
+            val bytes = Base64.getDecoder().decode(image.getString("data"))
+            require(bytes.size.toLong() in 1..qaMaximumImageBytes && type.matches(bytes))
+            imageId
+        }
+        val amount = (index + 1) * 120L
+        val document = ReceiptDocument(
+            sourceImageIds = sourceIds, documentType = "itemized_receipt", status = ReceiptDocumentStatus.Success,
+            quality = null, merchant = "端末内QAの合成書類 ${index + 1}", date = "2026-11-24", currency = "JPY",
+            subtotalMinor = amount, discountMinor = null, taxMinor = null, totalMinor = amount,
+            items = listOf(ReceiptItem("合成の品目", amount)), payments = emptyList(),
+        )
+        ReceiptGroupResult(groupId, ReceiptJobState.COMPLETED, listOf(document), null)
+    }
+    require(imageCount in 1..4 && raw.getLong("maximum_credit") == imageCount)
+    return ReceiptJob(
+        id = id, state = ReceiptJobState.COMPLETED, accepted = true, settled = true,
+        priceVersion = qaPriceVersion, maximumCredit = imageCount, finalCredit = imageCount, mode = mode,
+        deadline = null, resultExpiresAt = null, resultExpired = false, groups = results,
+    )
+}
+
+private fun qaInvalidRequest() = qaResponse(400, """{"error":"invalid_receipt_request"}""")
+
+private fun qaResponse(status: Int, body: String) = ReceiptTransportResponse(status, body.toByteArray(Charsets.UTF_8))

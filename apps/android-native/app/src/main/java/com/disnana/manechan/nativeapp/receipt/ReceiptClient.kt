@@ -9,6 +9,12 @@ private const val maxClientJsonBytes = 4 * 1024 * 1024
 private const val maxConfigResponseBytes = 64 * 1024
 private const val maxJobResponseBytes = 2 * 1024 * 1024
 
+internal data class ReceiptConnection(val client: ReceiptClient, val accountId: String)
+
+internal interface ReceiptConnectionOwner {
+    val receiptConnection: ReceiptConnection
+}
+
 enum class ReceiptHttpMethod { GET, POST }
 
 /** The transport signs and sends these exact UTF-8 bytes, without reserializing the body. */

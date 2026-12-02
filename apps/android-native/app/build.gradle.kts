@@ -34,6 +34,14 @@ android {
     buildFeatures {
         compose = true
     }
+    buildTypes {
+        create("receiptQa") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".receiptqa"
+            versionNameSuffix = "-receipt-qa"
+            matchingFallbacks += "debug"
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

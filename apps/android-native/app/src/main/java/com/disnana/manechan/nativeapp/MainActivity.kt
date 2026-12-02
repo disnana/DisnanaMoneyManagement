@@ -52,6 +52,7 @@ import com.disnana.manechan.nativeapp.lock.DocumentScope
 import com.disnana.manechan.nativeapp.lock.LocalDocumentResults
 import com.disnana.manechan.nativeapp.lock.LockSession
 import com.disnana.manechan.nativeapp.receipt.ReceiptScreen
+import com.disnana.manechan.nativeapp.receipt.ReceiptConnectionOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -385,10 +386,13 @@ private fun NativeRoot(
                     page == Page.Search -> pageStates.SaveableStateProvider(Page.Search.name) {
                         TransactionSearchScreen(state, activeLedgerId, ::selectLedger, { navigate(Page.EditTransaction, it) }, ::back)
                     }
-                    page == Page.Receipt -> ReceiptScreen(
-                        client = null, accountId = null,
-                        finance = ReceiptFinanceTarget(state, repository, activeLedgerId, ::update), onBack = ::back,
-                    )
+                    page == Page.Receipt -> {
+                        val connection = (application as? ReceiptConnectionOwner)?.receiptConnection
+                        ReceiptScreen(
+                            client = connection?.client, accountId = connection?.accountId,
+                            finance = ReceiptFinanceTarget(state, repository, activeLedgerId, ::update), onBack = ::back,
+                        )
+                    }
                 }
             }
             if (state != null && page == Page.Tab && !showGuide) {
