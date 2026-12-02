@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { Alert } from 'react-native';
 import { formatJPY } from '@dmm/core/utils/format';
-import { pickOne } from '@/lib/pick';
+import { pickOne, type PickOption } from '@/lib/pick';
 import {
   deleteTransactionTemplate, readTransactionTemplates, saveTransactionTemplate, type TransactionTemplateFields,
 } from '@/lib/transactionTemplates';
@@ -24,34 +24,41 @@ export function TransactionTemplates({ fields, name, onApply }: {
     picking.current = true;
     try {
       const templates = readTransactionTemplates();
+      const options = templates.map<PickOption>((item) => ({
+        id: item.id,
+        label: item.name,
+        subtitle: item.fields.amount ? `${typeLabels[item.fields.type]} · ${formatJPY(Number(item.fields.amount))}` :
+          typeLabels[item.fields.type],
+        icon: templateIcon,
+      }));
       const picked = await pickOne('取引テンプレート', [
+        ...options,
         { id: 'save', label: '現在の入力をテンプレートに保存', icon: { ios: 'plus', android: 'add' } },
-        ...templates.map((item) => ({
-          id: item.id,
-          label: item.name,
-          subtitle: item.fields.amount ? `${typeLabels[item.fields.type]} · ${formatJPY(Number(item.fields.amount))}` :
-            typeLabels[item.fields.type],
-          icon: templateIcon,
-        })),
+        ...(options.length ? [{
+          id: 'delete', label: 'テンプレートを削除', icon: { ios: 'trash', android: 'delete' },
+        } satisfies PickOption] : []),
       ]);
       if (picked === 'save') {
-        saveTransactionTemplate(name, fields);
-        Alert.alert('テンプレートを保存しました');
+        const destination = options.length ? await pickOne('テンプレートの保存先', [
+          { id: 'new', label: '新しいテンプレートとして保存', icon: { ios: 'plus', android: 'add' } },
+          ...options.map<PickOption>((option) => ({
+            ...option, label: `${option.label}に上書き`, icon: { ios: 'pencil', android: 'edit' },
+          })),
+        ]) : 'new';
+        if (!destination) return;
+        const existingId = destination === 'new' ? undefined : destination;
+        saveTransactionTemplate(name, fields, existingId);
+        Alert.alert(existingId ? 'テンプレートを更新しました' : 'テンプレートを保存しました');
+        return;
+      }
+      if (picked === 'delete') {
+        const selection = await pickOne('削除するテンプレート', options);
+        const item = templates.find((template) => template.id === selection);
+        if (item) setPendingDeletion(item);
         return;
       }
       const item = templates.find((template) => template.id === picked);
-      if (!item) return;
-      const action = await pickOne(item.name, [
-        { id: 'apply', label: '入力欄に呼び出す', subtitle: '取引の内容を確認して登録', icon: templateIcon },
-        { id: 'update', label: '現在の入力で更新', icon: { ios: 'pencil', android: 'edit' } },
-        { id: 'delete', label: 'テンプレートを削除', destructive: true, icon: { ios: 'trash', android: 'delete' } },
-      ]);
-      if (action === 'apply') onApply(item.fields);
-      if (action === 'update') {
-        saveTransactionTemplate(name, fields, item.id);
-        Alert.alert('テンプレートを更新しました');
-      }
-      if (action === 'delete') setPendingDeletion(item);
+      if (item) onApply(item.fields);
     } catch {
       Alert.alert('テンプレートを操作できませんでした');
     } finally {
