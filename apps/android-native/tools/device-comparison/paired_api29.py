@@ -111,7 +111,7 @@ def capture_screen(android, output):
     output.write_bytes(png)
 
 
-def capture_screens(android, launcher, points, folder):
+def capture_screens(android, launcher, points, folder, include_guide=True):
     package = launcher.split("/")[0]
     folder.mkdir(parents=True)
     android.shell("am", "force-stop", package)
@@ -121,6 +121,8 @@ def capture_screens(android, launcher, points, folder):
     android.shell("input", "tap", *wait_for_label(android, package, "設定"))
     wait_for_label(android, package, "Googleアカウント")
     capture_screen(android, folder / "settings.png")
+    if not include_guide:
+        return
     android.shell("input", "tap", *wait_for_label(android, package, "使い方", scroll=True))
     wait_for_label(android, package, "取引を記録")
     capture_screen(android, folder / "guide.png")
@@ -167,6 +169,13 @@ def launch_and_check(android, launcher, totals):
     raise RuntimeError(f"Could not verify fixture and tab targets in {package}: {last_labels[:50]} ({last_error})")
 
 
+def set_night_mode(android, mode):
+    android.shell("cmd", "uimode", "night", mode)
+    actual = android.shell("cmd", "uimode", "night").strip()
+    if actual != f"Night mode: {mode}":
+        raise RuntimeError(f"Expected Android night mode {mode}, got {actual!r}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True)
@@ -182,6 +191,7 @@ def main():
                 android.shell("settings", "get", "global", "airplane_mode_on").strip())
     if observed != expected:
         raise RuntimeError("Expected a disposable offline API 29 emulator")
+    set_night_mode(android, "no")
     args.output.mkdir(parents=True, exist_ok=False)
     tools = Path(__file__).parent
     fixture = args.output / "fixture.json"
@@ -214,6 +224,12 @@ def main():
     screenshots = args.output / "screenshots"
     capture_screens(android, EXPO, expo_points, screenshots / "expo")
     capture_screens(android, NATIVE, native_points, screenshots / "native")
+    try:
+        set_night_mode(android, "yes")
+        capture_screens(android, EXPO, expo_points, screenshots / "dark" / "expo", include_guide=False)
+        capture_screens(android, NATIVE, native_points, screenshots / "dark" / "native", include_guide=False)
+    finally:
+        set_night_mode(android, "no")
     (screenshots / "builds.json").write_text(json.dumps({"expo": BASELINE, "native": args.native_sha}, indent=2) + "\n")
 
 
