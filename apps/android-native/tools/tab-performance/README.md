@@ -22,6 +22,18 @@ Rustの既存索引は検索と日付別集計を保持する。索引の作成�
 
 合成取引10,000件の再計測では、4タブ相当の重複計算の中央値が18.66 ms、共有データ作成が7.18 msだった。同じRust索引からの月別照会は1.67 µs、索引の作成込みは18.56 msだった。同時に別のビルドが動いていたホストでの計測値。
 
+## WindowsからRustの家計処理を使う
+
+Windows x64のMSVC向けRustツールチェーンで、`mane_finance` のデフォルト機能を無効にする。`FinanceIndex` の検索と収支集計をRustから呼び出せる。取引の検索順序、全角・半角をまたぐ日本語検索、振替手数料、立替・精算、整数の境界はテストで照合する。
+
+```powershell
+cd apps/android-native/rust
+cargo test --locked --release --no-default-features --test finance_parity
+cargo run --locked --release --no-default-features --example large_ledger -- 10000
+```
+
+同じコマンドを専用ブランチへの変更時にWindowsのGitHub Actionsランナーで実行する。10,000件の例では100件の検索結果を期待する。ランナー上の実行時間は参考値として記録する。Windows UIとSQLiteの接続はこの照合の範囲外。
+
 ## Androidでフレーム時間を比較する
 
 合成データはこのコマンドで作る。`--sqlite` を省くと両版が読み込めるJSONバックアップになる。端末の現在月と日付を指定し、同じ出力を両版の検証用データとして使う。
