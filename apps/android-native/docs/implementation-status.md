@@ -61,6 +61,14 @@ Expo基準の `creditCard.ts` とNativeの `CardCalculations.kt` に同じ144件
 
 ## ビルド確認
 
+アプリのコードが `c1e0d5b` のAndroid 10操作試験と同一の `d52c04d352c5b08fc4921b7828c255c526e9f384` から、Rust 1.100.1、JDK 21、Android SDK 36とNDK 28.2で次の成果物を生成しました。リリースLint、4 ABIのRustライブラリ、APKの16 KiB整列、デバッグ署名、リリースAPK／AABに署名が含まれないこと、AABのbundletool検証が通過しました。
+
+| 成果物 | サイズ | SHA-256 |
+| --- | ---: | --- |
+| デバッグAPK | 19,547,877 B | `8938b187ae75be7fc7b531ec22cccdc36e55e1dace300016e89500bfced895d0` |
+| 未署名リリースAPK | 15,680,785 B | `d211f4219854513afa97af8e67a5287d027e3676567371227ca63e97915a130d` |
+| 未署名リリースAAB | 14,994,258 B | `72995f12f4df3fda371d496ae491fc99d76c0be6740f773c221aa754f1587a48` |
+
 ソース `c38a7025a4ba206b7e9d5ca5149dcff5cf288cd0` から、JDK 21・Android SDK 36・NDK 28でデバッグAPK、未署名リリースAPK、未署名AABを生成しました。APKのID・表示名、4 ABIのRustライブラリ、デバッグ署名とリリース署名の有無、AABの構造を確認しました。
 
 | 成果物 | サイズ |
