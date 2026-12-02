@@ -536,8 +536,8 @@ fun AccountDetailScreen(
             item {
                 CreditStatementCard(
                     account, statement, today, onMonthChange,
-                    onEditBilling?.let { edit -> { edit(accountId, month) } },
-                    onRecordPayment?.let { record -> { record(accountId, month) } },
+                    onEditBilling?.let { edit -> { if (!savingLedger) edit(accountId, month) } },
+                    onRecordPayment?.let { record -> { if (!savingLedger) record(accountId, month) } },
                 )
             }
             item {
@@ -616,7 +616,9 @@ fun AccountDetailScreen(
             }
         }
         // The account history uses the same inset day groups as the transaction calendar.
-        transactionDayItems(days, state, accountNames, calendar = true, onEdit = onEditTransaction, onActions = onRowActions)
+        transactionDayItems(days, state, accountNames, calendar = true,
+            onEdit = { id -> if (!savingLedger) onEditTransaction(id) },
+            onActions = onRowActions?.let { actions -> { row -> if (!savingLedger) actions(row) } })
     }
     val currentLedger = ledger.field("id")
     if (choosingLedger) FinanceChoices(
@@ -719,7 +721,7 @@ private fun CreditStatementCard(
     val nextAmount = yen(statement.nextRemaining)
     FinanceCard(border = true) {
         FinanceMonthHeader(statement.month, onMonthChange, homeStyle = true)
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("支払残額", Modifier.semantics { heading() }, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 Text(

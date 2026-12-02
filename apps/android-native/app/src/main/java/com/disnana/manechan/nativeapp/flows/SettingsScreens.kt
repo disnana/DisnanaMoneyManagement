@@ -26,12 +26,16 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -240,23 +244,21 @@ fun CategorySettingsScreen(
     var name by rememberSaveable { mutableStateOf("") }
     var memo by rememberSaveable { mutableStateOf("") }
     var color by rememberSaveable { mutableStateOf("") }
-    var hidden by rememberSaveable { mutableStateOf(false) }
+    var menuId by remember { mutableStateOf<String?>(null) }
+    var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
     var failed by rememberSaveable { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val categories = FinanceDomain.categories(state, kind)
+    val shownRows = FinanceDomain.categories(state, kind)
     val hiddenIds = state.optJSONArray("hiddenCategoryIds").settingsStrings()
     val hiddenCategories = hiddenIds.map { FinanceDomain.category(state, it) }
-        .filter { it.optString("type") == kind && categories.none { category -> category.optString("id") == it.optString("id") } }
-    val shownRows = categories.filter { it.optString("id") !in hiddenIds }
-    val rows = shownRows + (categories.filter { it.optString("id") in hiddenIds } + hiddenCategories).distinctBy { it.optString("id") }
+        .filter { it.optString("type") == kind }
 
     fun open(row: JSONObject?) {
         editId = row?.optString("id") ?: ""
         name = row?.optString("name").orEmpty()
         memo = row?.let { FinanceDomain.string(it, "memo") }.orEmpty()
         color = row?.optString("color")?.takeIf(settingsColorPattern::matches) ?: "#0F766E"
-        hidden = row?.optString("id")?.let(hiddenIds::contains) == true
         failed = false
     }
 
@@ -278,21 +280,43 @@ fun CategorySettingsScreen(
         }
     }
 
+    fun saveVisibility(ids: Set<String>) {
+        save(JSONObject().put("hiddenCategoryIds", JSONArray(ids))) {}
+    }
+
     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         item {
-            SettingsTitle("カテゴリ", onBack) { TextButton(onClick = { open(null) }, enabled = !saving) { Text("追加") } }
+            SettingsTitle("カテゴリ管理", onBack) { TextButton(onClick = { open(null) }, enabled = !saving) { Text("追加") } }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = kind == "expense", onClick = { kind = "expense" }, label = { Text("支出") })
-                FilterChip(selected = kind == "income", onClick = { kind = "income" }, label = { Text("収入") })
+                FilterChip(selected = kind == "expense", onClick = { kind = "expense" }, enabled = !saving, label = { Text("支出") })
+                FilterChip(selected = kind == "income", onClick = { kind = "income" }, enabled = !saving, label = { Text("収入") })
             }
             if (failed && editId == null) Text("変更を保存できませんでした", color = MaterialTheme.colorScheme.error)
+            if (shownRows.isEmpty()) SettingsCaption("表示中のカテゴリはありません")
         }
-        items(rows, key = { it.optString("id") }) { row ->
+        items(shownRows, key = { it.optString("id") }) { row ->
             val id = row.optString("id")
             val index = shownRows.indexOf(row)
             SettingsGroup {
-                SettingsRow(row.optString("name"), if (id in hiddenIds) "選択リストで非表示" else null) { open(row) }
-                if (index >= 0 && shownRows.size > 1) {
+                Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        SettingsRow(row.optString("name"), FinanceDomain.string(row, "memo"), showChevron = false,
+                            onClick = if (saving) null else ({ open(row) }))
+                    }
+                    Box {
+                        IconButton(onClick = { menuId = id }, enabled = !saving) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "${row.optString("name")}のメニュー")
+                        }
+                        DropdownMenu(expanded = menuId == id, onDismissRequest = { menuId = null }) {
+                            DropdownMenuItem(text = { Text("編集") }, onClick = { menuId = null; open(row) })
+                            DropdownMenuItem(
+                                text = { Text("削除", color = MaterialTheme.colorScheme.error) },
+                                onClick = { menuId = null; deleteId = id },
+                            )
+                        }
+                    }
+                }
+                if (shownRows.size > 1) {
                     Row(Modifier.padding(horizontal = 8.dp)) {
                         listOf(-1 to "上へ", 1 to "下へ").forEach { (delta, label) ->
                             TextButton(enabled = !saving && index + delta in shownRows.indices, onClick = {
@@ -307,12 +331,38 @@ fun CategorySettingsScreen(
                 }
             }
         }
+        if (hiddenCategories.isNotEmpty()) {
+            item { SettingsSection("削除したカテゴリ") }
+            item {
+                SettingsGroup {
+                    hiddenCategories.forEach { row ->
+                        val id = row.optString("id")
+                        SettingsRow(row.optString("name"), value = "復元", showChevron = false, onClick = if (saving) null else ({
+                            saveVisibility(hiddenIds - id)
+                        }))
+                    }
+                }
+            }
+        }
+    }
+
+    val deleted = shownRows.find { it.optString("id") == deleteId }
+    if (deleted != null) {
+        FinanceConfirm(
+            "カテゴリを削除しますか？",
+            "「${deleted.optString("name")}」\n過去の取引にはカテゴリ名が残ります。",
+            onCancel = { deleteId = null },
+            onConfirm = {
+                deleteId = null
+                saveVisibility(hiddenIds + deleted.optString("id"))
+            },
+        )
     }
 
     val editing = editId
     if (editing != null) {
-        val existing = rows.find { it.optString("id") == editing }
-        val duplicate = rows.any { it.optString("id") != editing && it.optString("name") == name.trim() }
+        val existing = shownRows.find { it.optString("id") == editing }
+        val duplicate = (shownRows + hiddenCategories).any { it.optString("id") != editing && it.optString("name") == name.trim() }
         val valid = name.trim().isNotEmpty() && !duplicate && settingsColorPattern.matches(color)
         AlertDialog(
             onDismissRequest = { if (!saving) editId = null },
@@ -324,10 +374,6 @@ fun CategorySettingsScreen(
                     if (duplicate) Text("同じ名前のカテゴリがあります", color = MaterialTheme.colorScheme.error)
                     OutlinedTextField(memo, { memo = it.take(100) }, label = { Text("メモ（任意）") })
                     SettingsColors(color) { color = it }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = hidden, onCheckedChange = { hidden = it })
-                        Text("選択リストで非表示にする")
-                    }
                     if (failed) Text("変更を保存できませんでした", color = MaterialTheme.colorScheme.error)
                 }
             },
@@ -341,8 +387,7 @@ fun CategorySettingsScreen(
                     val updated = if (customs.any { it.optString("id") == id }) {
                         customs.map { if (it.optString("id") == id) replacement else it }
                     } else customs + replacement
-                    val hiddenAfter = if (hidden) hiddenIds + id else hiddenIds - id
-                    save(JSONObject().put("customCategories", JSONArray(updated)).put("hiddenCategoryIds", JSONArray(hiddenAfter))) {
+                    save(JSONObject().put("customCategories", JSONArray(updated)).put("hiddenCategoryIds", JSONArray(hiddenIds))) {
                         editId = null
                     }
                 }) { Text("保存") }
@@ -599,7 +644,7 @@ private fun SettingsCaption(text: String) {
 @Composable
 private fun SettingsRow(
     title: String, description: String? = null, value: String? = null,
-    leading: (@Composable () -> Unit)? = null, icon: Int? = null, onClick: (() -> Unit)? = null,
+    leading: (@Composable () -> Unit)? = null, icon: Int? = null, showChevron: Boolean = true, onClick: (() -> Unit)? = null,
 ) {
     val palette = MaterialTheme.colorScheme
     val click = if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick)
@@ -622,7 +667,7 @@ private fun SettingsRow(
                 overflow = TextOverflow.Ellipsis, color = palette.onSurfaceVariant)
         }
         if (value != null) Text(value, fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold, color = palette.onSurface)
-        if (onClick != null) {
+        if (onClick != null && showChevron) {
             Icon(painterResource(R.drawable.guide_chevron_right), contentDescription = null,
                 modifier = Modifier.size(14.dp), tint = palette.onSurfaceVariant)
         }

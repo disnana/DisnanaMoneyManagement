@@ -127,7 +127,9 @@ internal fun AnalyticsScreen(
 ) {
     var modeKey by rememberSaveable { mutableStateOf(AnalyticsMode.ExpenseBreakdown.name) }
     var categoryId by rememberSaveable { mutableStateOf<String?>(null) }
-    var sort by rememberSaveable { mutableStateOf(preferences.getString(analyticsSortPreference, "amount") ?: "amount") }
+    var sort by rememberSaveable {
+        mutableStateOf(if (preferences.getString(analyticsSortPreference, null) == "custom") "custom" else "amount")
+    }
     val mode = AnalyticsMode.valueOf(modeKey)
     val selectedMonth = remember(month) { runCatching { YearMonth.parse(month) }.getOrElse { YearMonth.now() } }
     val selectedMonthKey = selectedMonth.toString()
@@ -293,7 +295,7 @@ internal fun AnalyticsScreen(
 @Composable
 private fun AnalyticsLedgerPicker(state: JSONObject, ledgerId: String?, onChange: (String?) -> Unit) {
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 36.dp) {
-        LedgerControl(state, ledgerId.orEmpty()) { onChange(it.ifBlank { null }) }
+        LedgerControl(state, ledgerId.orEmpty(), transactionStyle = true) { onChange(it.ifBlank { null }) }
     }
 }
 
