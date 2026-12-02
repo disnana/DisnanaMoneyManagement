@@ -34,6 +34,8 @@ cargo run --locked --release --no-default-features --example large_ledger -- 100
 
 同じコマンドを専用ブランチへの変更時にWindowsのGitHub Actionsランナーで実行する。10,000件の例では100件の検索結果を期待する。ランナー上の実行時間は参考値として記録する。Windows UIとSQLiteの接続はこの照合の範囲外。
 
+`a8c2547` を Windows Server 2022 x64、Rust 1.100.1 (`x86_64-pc-windows-msvc`) で実行した。家計処理の3テストが通り、合成取引10,000件から100件を検索した。索引作成19.085 ms、初回全件検索0.835 ms、再検索の中央値0.760 ms、月別収支照会の中央値0.100 µs。仮想ランナー1回での観測で、Androidとの性能比較には使わない。[Actionsの検証ログ](https://github.com/disnana/DisnanaMoneyManagement/actions/runs/46862775347)
+
 ## Androidでフレーム時間を比較する
 
 合成データはこのコマンドで作る。`--sqlite` を省くと両版が読み込めるJSONバックアップになる。端末の現在月と日付を指定し、同じ出力を両版の検証用データとして使う。
