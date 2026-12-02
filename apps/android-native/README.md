@@ -21,6 +21,17 @@ cargo test --manifest-path rust/Cargo.toml --locked
 cargo run --release --manifest-path rust/Cargo.toml --example large_ledger
 ```
 
+Python 3.11以降、SDK Build Toolsとbundletoolを使って、3種類を同じコマンドで検証できます。アプリIDと表示名、Android 10への対応、Rustライブラリの4 ABI、ZIP整列、署名を照合し、SHA-256とサイズを出力します。
+
+```sh
+python3 tools/artifacts/verify.py \
+  --build-tools "$ANDROID_HOME/build-tools/36.0.0" \
+  --bundletool /path/to/bundletool.jar \
+  app/build/outputs/apk/debug/app-debug.apk \
+  app/build/outputs/apk/release/app-release-unsigned.apk \
+  app/build/outputs/bundle/release/app-release.aab
+```
+
 ## 構成
 
 - Composeの画面・ダイアログ・システムファイル選択をKotlinで管理します。配色の基準はExpoのAndroid用テーマです。
