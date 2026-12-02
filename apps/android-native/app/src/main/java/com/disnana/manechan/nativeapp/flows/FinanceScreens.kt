@@ -1103,7 +1103,7 @@ internal fun LedgerControl(
     state: JSONObject, ledger: String, homeStyle: Boolean = false, transactionStyle: Boolean = false,
     onChange: (String) -> Unit,
 ) {
-    var selecting by remember { mutableStateOf(false) }
+    var selecting by rememberSaveable { mutableStateOf(false) }
     val ledgers = remember(state) { FinanceDomain.orderedLedgers(state) }
     val selectedLedger = remember(ledgers, ledger) { ledgers.firstOrNull { it.getString("id") == ledger } }
     val label = selectedLedger?.getString("name") ?: "すべて"

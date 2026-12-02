@@ -355,6 +355,18 @@ class FinanceRepository(context: Context) : Closeable {
     }
 
     @Synchronized
+    fun reorderLedgers(ids: List<String>, expectedIds: List<String>): JSONObject = transaction { db ->
+        val snapshot = loadOrCreate(db).state
+        val currentIds = FinanceDomain.orderedLedgers(snapshot).map { it.getString("id") }
+        if (currentIds != expectedIds) throw FinanceConflictException()
+        require(ids.size == currentIds.size && ids.toSet() == currentIds.toSet()) { FinanceDomain.invalidData }
+        if (ids == currentIds) return@transaction snapshot
+        snapshot.put("ledgerOrder", JSONArray(ids))
+        writeMetadata(db, snapshot)
+        snapshot
+    }
+
+    @Synchronized
     fun upsertAccount(account: JSONObject, expected: JSONObject? = null): JSONObject = transaction { db ->
         val previous = loadOrCreate(db)
         require(!account.has("id") || FinanceDomain.string(account, "id") != null) { FinanceDomain.invalidData }

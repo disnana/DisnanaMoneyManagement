@@ -37,6 +37,7 @@ import com.disnana.manechan.nativeapp.flows.CategorySettingsScreen
 import com.disnana.manechan.nativeapp.flows.FinanceTabCache
 import com.disnana.manechan.nativeapp.flows.HomeScreen
 import com.disnana.manechan.nativeapp.flows.LedgerSettingsScreen
+import com.disnana.manechan.nativeapp.flows.LedgerOrderSurface
 import com.disnana.manechan.nativeapp.flows.NativeGuide
 import com.disnana.manechan.nativeapp.flows.PlanningScreen
 import com.disnana.manechan.nativeapp.flows.SettingsScreen
@@ -270,7 +271,7 @@ private fun NativeRoot(
             .onFailure { attachmentOwnerError = loaded }
     }
 
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+    LedgerOrderSurface(repository, ::update) {
         val state = snapshot
         val owner = attachmentOwner?.takeIf { it.state === state }
         val ownerUnavailable = (state != null && attachmentOwnerError === state) || loadError
