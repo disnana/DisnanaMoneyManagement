@@ -162,6 +162,8 @@ jobs:
               echo 'backup_ready=true' >> "$GITHUB_OUTPUT"
             else
               backup_status=$?
+              adb -s emulator-5554 logcat -d -t 400 -s DocumentsUI:W DownloadStorageProvider:W AndroidRuntime:E || true
+              echo 'Android 10: バックアップ相互復元の試験が停止しました。' >> "$GITHUB_STEP_SUMMARY"
             fi
           fi
           (( pair_status == 0 && summary_status == 0 && backup_status == 0 ))
