@@ -278,8 +278,11 @@ def check_backup_roundtrip(android, paired_fixture, output):
         paired = directory / "paired"
         paired.mkdir()
         for launcher in (EXPO, NATIVE):
+            package = launcher.split("/", 1)[0]
+            # The preceding screenshot run leaves its final settings/guide route in the app task.
+            android.shell("am", "force-stop", package)
             launch_and_check(android, launcher, totals(fixture))
-            android.shell("am", "force-stop", launcher.split("/", 1)[0])
+            android.shell("am", "force-stop", package)
         with root_emulator(android):
             verify_sqlite(android, paired, EXPO_PACKAGE, fixture)
             verify_sqlite(android, paired, NATIVE_PACKAGE, fixture)
