@@ -296,6 +296,7 @@ internal fun TransactionsScreen(
     FinanceList(
         "取引",
         listModifier = Modifier.monthHorizontalSwipe(month, Triple(ledger, calendar, filter), haptics, onMonthChange),
+        itemSpacing = 0.dp,
         actions = {
             if (onReceipt != null) FinanceIconAction("レシートを読み取る", Glyph.Receipt, onReceipt, outlined = false)
             if (onSearch != null) FinanceIconAction("取引を検索", Glyph.Search, onSearch, outlined = false)
@@ -303,37 +304,32 @@ internal fun TransactionsScreen(
             FinanceIconAction("カレンダー表示", Glyph.Calendar, { calendar = true }, outlined = false, selected = calendar)
         },
     ) {
-        item { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { LedgerControl(state, ledger) { onActiveLedgerChange(it.takeIf(String::isNotBlank)) } } }
+        item {
+            Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.End) {
+                LedgerControl(state, ledger) { onActiveLedgerChange(it.takeIf(String::isNotBlank)) }
+            }
+        }
         if (!calendar) item {
             FinanceSegment(listOf("all" to "すべて", "expense" to "支出", "income" to "収入", "transfer" to "振替"), filter) {
                 filter = it
             }
+            Spacer(Modifier.height(10.dp))
         }
-        item { CashFlowCard(month, data.monthTotals, onMonthChange, showNetSign = false) }
+        item {
+            CashFlowCard(month, data.monthTotals, onMonthChange, showNetSign = false)
+            Spacer(Modifier.height(10.dp))
+        }
         if (calendar) item {
             TransactionCalendar(month, data.days, selected, today, haptics) { pickedDay = it.toString() }
+            Spacer(Modifier.height(10.dp))
         }
         if (days.isEmpty()) item {
-            FinanceCard { EmptyFinanceRow(if (calendar) "この日の取引はありません" else "${monthLabel(month)}の該当する取引はありません") }
-        }
-        items(days.entries.toList(), key = { it.key }) { (date, rows) ->
-            val parsed = dateOf(rows.first())
-            val net = cashFlow(rows).net
-            FinanceCard(border = true) {
-                Row(
-                    Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(parsed?.format(dayLabel) ?: date, fontWeight = FontWeight.Bold)
-                    Text("日計 ${yen(net)}", color = amountColor(net), fontSize = 13.sp)
-                }
-                rows.forEachIndexed { index, tx ->
-                    if (index > 0) FinanceDivider()
-                    FinanceTransactionRow(state, tx, false, true, onActions = onRowActions) { onEdit(tx.field("id")) }
-                }
+            Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
+                Text(if (calendar) "この日の取引はありません" else "${monthLabel(month)}の該当する取引はありません",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        transactionDayItems(days, state, calendar, onEdit, onRowActions)
     }
 }
 
@@ -660,8 +656,8 @@ internal fun FinanceTransactionRow(
     val amount = tx.amount()
     val subtitle = when {
         type == "transfer" -> "$account → $other"
-        homeStyle -> "${category.field("name")} · $account"
-        else -> "$account · ${category.field("name")}"
+        showMemo -> "$account · ${category.field("name")}"
+        else -> "${category.field("name")} · $account"
     }
     val date = if (showDate) dateOf(tx)?.format(if (homeStyle) homeDayLabel else dayLabel)?.plus(" · ").orEmpty() else ""
     val memo = if (showMemo && tx.field("memo").isNotBlank()) "\n${tx.field("memo")}" else ""
@@ -933,6 +929,7 @@ internal fun FinanceList(
     actions: @Composable () -> Unit = {},
     homeStyle: Boolean = false,
     listModifier: Modifier = Modifier,
+    itemSpacing: Dp = if (homeStyle) 0.dp else 10.dp,
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
@@ -941,7 +938,7 @@ internal fun FinanceList(
             modifier = listModifier.fillMaxWidth().weight(1f),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp,
                 top = if (homeStyle) 16.dp else 8.dp, bottom = if (homeStyle) 48.dp else 16.dp),
-            verticalArrangement = Arrangement.spacedBy(if (homeStyle) 0.dp else 10.dp),
+            verticalArrangement = Arrangement.spacedBy(itemSpacing),
             content = content,
         )
     }
