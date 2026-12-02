@@ -36,6 +36,10 @@ fun main(args: Array<String>) {
     }
     check(receiptCropPixels(ReceiptCropFrame.Full, ReceiptCropSize(1, 1)) ==
         ReceiptPixelCrop(0, 0, ReceiptCropSize(1, 1)))
+    check(receiptCropOutputSize(8000, 2000, 4096, 8L * 1024 * 1024) == ReceiptCropSize(4096, 1024))
+    check(receiptCropOutputSize(32_768, 1, 4096, 1024) == ReceiptCropSize(1024, 1))
+    val largeSquare = receiptCropOutputSize(8000, 8000, 4096, 8L * 1024 * 1024)
+    check(largeSquare.width == largeSquare.height && largeSquare.width == 2896)
     for (edge in listOf(0, -1, receiptCropWorkingEdge + 1, Int.MAX_VALUE)) {
         check(runCatching { ReceiptCropSize(edge, 1) }.isFailure)
         check(runCatching { receiptCropOutputSize(ReceiptCropSize(1, 1), edge, 1) }.isFailure)

@@ -1,6 +1,7 @@
 package com.disnana.manechan.nativeapp.lock
 
 import android.net.Uri
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -18,6 +19,10 @@ internal val LocalDocumentResults = compositionLocalOf<AndroidDocumentResults> {
 }
 
 internal class DocumentLaunch<Input>(val launch: (Input) -> Boolean)
+
+internal enum class ManeImageSource { File, Gallery }
+
+internal data class ImagePickerRequest(val source: ManeImageSource, val limit: Int)
 
 internal class AndroidDocumentResults(
     activity: FragmentActivity,
@@ -41,6 +46,18 @@ internal class AndroidDocumentResults(
         activity,
         ActivityResultContracts.OpenMultipleDocuments(),
     ) { selected -> receive(DocumentOperation.OPEN_MULTIPLE, selected.takeIf { it.isNotEmpty() }) }
+
+    private val pickPhoto = registry.register(
+        DocumentOperation.PICK_PHOTO.registryKey,
+        activity,
+        ActivityResultContracts.PickVisualMedia(),
+    ) { selected -> receive(DocumentOperation.PICK_PHOTO, selected?.let(::listOf)) }
+
+    private val pickMultiplePhotos = registry.register(
+        DocumentOperation.PICK_MULTIPLE_PHOTOS.registryKey,
+        activity,
+        ActivityResultContracts.PickMultipleVisualMedia(),
+    ) { selected -> receive(DocumentOperation.PICK_MULTIPLE_PHOTOS, selected.takeIf { it.isNotEmpty() }) }
 
     private val create = DocumentOperation.entries.mapNotNull { operation ->
         operation.mimeType?.let { mime ->
@@ -95,7 +112,17 @@ internal class AndroidDocumentResults(
     fun open(owner: Any, types: Array<String>, destination: DocumentDestination?, onResult: (Uri?) -> Unit): Boolean =
         launch(DocumentOperation.OPEN, owner, { onResult(it?.singleOrNull()) }, destination) { pick.launch(types) }
 
-    fun openImages(owner: Any, multiple: Boolean, onResult: (List<Uri>) -> Unit): Boolean {
+    fun openImages(owner: Any, request: ImagePickerRequest, onResult: (List<Uri>) -> Unit): Boolean {
+        val multiple = request.limit > 1
+        if (request.source == ManeImageSource.Gallery) {
+            val operation = if (multiple) DocumentOperation.PICK_MULTIPLE_PHOTOS else DocumentOperation.PICK_PHOTO
+            val picker = if (multiple) pickMultiplePhotos else pickPhoto
+            val images = PickVisualMediaRequest.Builder()
+                .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                .apply { if (multiple) setMaxItems(request.limit) }
+                .build()
+            return launch(operation, owner, { onResult(it.orEmpty()) }) { picker.launch(images) }
+        }
         val types = arrayOf("image/jpeg", "image/png")
         return if (multiple) {
             launch(DocumentOperation.OPEN_MULTIPLE, owner, { onResult(it.orEmpty()) }) { pickMultiple.launch(types) }
@@ -150,12 +177,12 @@ internal class AndroidDocumentResults(
 }
 
 @Composable
-internal fun rememberOpenManeImages(onResult: (List<Uri>) -> Unit): DocumentLaunch<Boolean> {
+internal fun rememberOpenManeImages(onResult: (List<Uri>) -> Unit): DocumentLaunch<ImagePickerRequest> {
     val broker = LocalDocumentResults.current
     val owner = rememberDocumentOwner(broker)
     val handler = rememberUpdatedState(onResult)
     return remember(broker, owner) {
-        DocumentLaunch { multiple -> broker.openImages(owner, multiple) { handler.value(it) } }
+        DocumentLaunch { request -> broker.openImages(owner, request) { handler.value(it) } }
     }
 }
 

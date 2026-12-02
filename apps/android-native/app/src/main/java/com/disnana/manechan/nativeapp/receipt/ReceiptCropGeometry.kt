@@ -59,15 +59,19 @@ internal fun receiptCropOutputSize(
     source: ReceiptCropSize,
     maximumEdge: Int = receiptCropWorkingEdge,
     maximumPixels: Long = Long.MAX_VALUE,
+): ReceiptCropSize = receiptCropOutputSize(source.width, source.height, maximumEdge, maximumPixels)
+
+internal fun receiptCropOutputSize(
+    sourceWidth: Int, sourceHeight: Int, maximumEdge: Int, maximumPixels: Long,
 ): ReceiptCropSize {
-    require(maximumEdge in 1..receiptCropWorkingEdge && maximumPixels > 0)
+    require(sourceWidth > 0 && sourceHeight > 0 && maximumEdge in 1..receiptCropWorkingEdge && maximumPixels > 0)
     val scale = minOf(
         1.0,
-        maximumEdge.toDouble() / maxOf(source.width, source.height),
-        sqrt(maximumPixels.toDouble() / (source.width.toLong() * source.height)),
+        maximumEdge.toDouble() / maxOf(sourceWidth, sourceHeight),
+        sqrt(maximumPixels.toDouble() / (sourceWidth.toLong() * sourceHeight)),
     )
-    val width = maxOf(1, floor(source.width * scale).toInt())
-    val height = maxOf(1, floor(source.height * scale).toInt())
+    val width = maxOf(1, floor(sourceWidth * scale).toInt())
+    val height = maxOf(1, floor(sourceHeight * scale).toInt())
     return if (height > width) {
         ReceiptCropSize(width, minOf(height.toLong(), maximumPixels / width).toInt())
     } else {

@@ -1,8 +1,13 @@
 package com.disnana.manechan.nativeapp.receipt
 
+import android.annotation.TargetApi
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.ColorSpace
+import android.graphics.ImageDecoder
 import android.net.Uri
+import android.os.Build
+import com.disnana.manechan.nativeapp.attachments.AttachmentException
 import com.disnana.manechan.nativeapp.attachments.AttachmentImageFormat
 import com.disnana.manechan.nativeapp.attachments.BoundedAttachmentBitmap
 import java.io.Closeable
@@ -24,6 +29,7 @@ internal class ReceiptCropMedia private constructor(
     private var previewBitmap: Bitmap?,
     val workingSize: ReceiptCropSize,
     private val imageType: ReceiptImageType,
+    private val platformPhoto: Boolean,
 ) : Closeable {
     private val lock = Any()
     private var encoding = false
@@ -77,7 +83,7 @@ internal class ReceiptCropMedia private constructor(
 
     private fun decodeCrop(frame: ReceiptCropFrame, ensureActive: () -> Unit): Bitmap {
         ensureActive()
-        val working = decodeReceiptCropSource(source)
+        val working = decodeReceiptCropSource(source, platformPhoto)
         var cropped: Bitmap? = null
         try {
             ensureActive()
@@ -125,16 +131,24 @@ internal class ReceiptCropMedia private constructor(
     }
 
     companion object {
-        fun open(context: Context, uri: Uri, ensureActive: () -> Unit = {}): ReceiptCropMedia {
+        fun open(
+            context: Context, uri: Uri, allowPlatformPhoto: Boolean = false, ensureActive: () -> Unit = {},
+        ): ReceiptCropMedia {
             val source = copyReceiptMediaSource(context, uri, ensureActive, receiptCropCache(context))
             var transferred = false
             try {
-                val type = when (BoundedAttachmentBitmap.format(source)) {
+                val type = when (try {
+                    BoundedAttachmentBitmap.format(source)
+                } catch (error: AttachmentException) {
+                    if (!allowPlatformPhoto || Build.VERSION.SDK_INT < 28) throw error
+                    null
+                }) {
                     AttachmentImageFormat.Jpeg -> ReceiptImageType.Jpeg
                     AttachmentImageFormat.Png -> ReceiptImageType.Png
+                    null -> null
                 }
                 ensureActive()
-                val working = decodeReceiptCropSource(source)
+                val working = decodeReceiptCropSource(source, platformPhoto = type == null)
                 var preview: Bitmap? = null
                 try {
                     ensureActive()
@@ -143,7 +157,7 @@ internal class ReceiptCropMedia private constructor(
                     val scaled = Bitmap.createScaledBitmap(working, small.width, small.height, true)
                     preview = scaled
                     ensureActive()
-                    val session = ReceiptCropMedia(source, scaled, size, type)
+                    val session = ReceiptCropMedia(source, scaled, size, type ?: ReceiptImageType.Jpeg, type == null)
                     transferred = true
                     return session
                 } finally {
@@ -172,8 +186,24 @@ private fun receiptCropCache(context: Context): File = synchronized(initializedC
     directory
 }
 
-private fun decodeReceiptCropSource(source: File): Bitmap =
-    BoundedAttachmentBitmap.decode(source, receiptCropWorkingEdge, maximumDecodedPixels = receiptCropMaxWorkingPixels)
+private fun decodeReceiptCropSource(source: File, platformPhoto: Boolean): Bitmap {
+    if (platformPhoto && Build.VERSION.SDK_INT >= 28) return decodePlatformReceiptPhoto(source)
+    return BoundedAttachmentBitmap.decode(source, receiptCropWorkingEdge, maximumDecodedPixels = receiptCropMaxWorkingPixels)
+}
+
+@TargetApi(28)
+private fun decodePlatformReceiptPhoto(source: File): Bitmap =
+    ImageDecoder.decodeBitmap(ImageDecoder.createSource(source)) { decoder, info, _ ->
+        val (width, height) = info.size.let { it.width to it.height }
+        // JPEG and PNG must pass the same validation as files, including the APNG rejection.
+        if (info.isAnimated || info.mimeType in setOf("image/jpeg", "image/png") ||
+            width !in 1..32_768 || height !in 1..32_768 || width.toLong() * height > 200_000_000L
+        ) throw invalidReceiptInput()
+        val size = receiptCropOutputSize(width, height, receiptCropWorkingEdge, receiptCropMaxWorkingPixels)
+        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
+        decoder.setTargetSize(size.width, size.height)
+    }
 
 private data class ReceiptCropProfile(val scale: Double, val quality: Int)
 private val pngProfiles = listOf(1.0, 0.84, 0.70, 0.55).map { ReceiptCropProfile(it, 100) }
