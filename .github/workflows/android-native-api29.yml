@@ -6,6 +6,7 @@ on:
       - research/android-native-parity
     paths:
       - .github/workflows/android-native-api29.yml
+      - apps/android-native/*.gradle.kts
       - apps/android-native/app/**
       - apps/android-native/rust/**
       - apps/android-native/tools/tab-performance/*.py
