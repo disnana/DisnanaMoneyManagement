@@ -359,7 +359,7 @@ private fun NativeRoot(
                     page == Page.AccountExpense -> TransactionEditorScreen(state, repository, null, ::update, ::back,
                         presetAccountId = requireNotNull(activeId), activeLedgerId = activeLedgerId,
                         onSaved = ::showSavedTransaction)
-                    page == Page.Settings -> SettingsScreen(onBack = ::back, appearance = appearance,
+                    page == Page.Settings -> SettingsScreen(state = state, onBack = ::back, appearance = appearance,
                         onAppearanceChange = onAppearanceChange, onDataManagement = { navigate(Page.Backup) },
                         onCategories = { navigate(Page.Categories) }, onLedgers = { navigate(Page.Ledgers) },
                         onTax = { navigate(Page.Tax) }, onAdvances = { navigate(Page.Advances) },

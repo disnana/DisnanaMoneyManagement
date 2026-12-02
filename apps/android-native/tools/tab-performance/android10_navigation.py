@@ -204,9 +204,13 @@ def check_appearance(android):
     def open_appearance():
         home = android.wait_for("Home", lambda nodes: shown(nodes, "現在の総資産"))
         android.tap(home, "設定")
-        android.wait_for("Settings", lambda nodes: shown(nodes, "使い方"))
+        settings = android.wait_for("Settings", lambda nodes: shown(nodes, "使い方"))
+        back_bounds = next((rect(node) for node in settings if has(node, "戻る") and rect(node)), None)
         android.shell("input", "swipe", "360", "1240", "360", "510", "500")
-        return android.wait_for("Appearance", lambda nodes: all(shown(nodes, label) for label in ("自動", "ライト", "ダーク")))
+        appearance = android.wait_for("Appearance", lambda nodes: all(shown(nodes, label) for label in ("自動", "ライト", "ダーク")))
+        if back_bounds is None or not any(has(node, "戻る") and rect(node) == back_bounds for node in appearance):
+            raise AssertionError("Settings back button moved when the content scrolled")
+        return appearance
 
     def stored_appearance():
         xml = android.shell("run-as", PACKAGE, "cat", "shared_prefs/mane-native-preferences.xml")
@@ -240,6 +244,30 @@ def check_appearance(android):
     print("PASS Settings appearance selection recovered after Android Back", flush=True)
 
 
+def check_settings_toggle(android):
+    home = android.wait_for("Home", lambda nodes: shown(nodes, "現在の総資産"))
+    android.tap(home, "設定")
+    title = "操作時の振動"
+
+    def stored(value):
+        xml = android.shell("run-as", PACKAGE, "cat", "shared_prefs/mane-native-preferences.xml")
+        toggle = ET.fromstring(xml).find("./boolean[@name='haptics']")
+        return toggle is not None and toggle.get("value") == value
+
+    def tap_label(nodes):
+        bounds = next((rect(node) for node in nodes if has(node, title) and rect(node)), None)
+        if bounds is None:
+            raise AssertionError(f"Missing {title} switch")
+        android.shell("input", "tap", "110", str((bounds[1] + bounds[3]) // 2))
+
+    tap_label(android.wait_for(title, lambda nodes: shown(nodes, title)))
+    after = android.wait_for("Haptics off", lambda nodes: shown(nodes, title) and stored("false"))
+    tap_label(after)
+    android.wait_for("Haptics on", lambda nodes: shown(nodes, title) and stored("true"))
+    android.back()
+    print("PASS Settings switch toggles and persists when tapped on the label side", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True)
@@ -255,6 +283,7 @@ def main():
     seeded_app(android, args.apk, today)
     check_guide(android)
     check_appearance(android)
+    check_settings_toggle(android)
     check_navigation(android, today)
 
 

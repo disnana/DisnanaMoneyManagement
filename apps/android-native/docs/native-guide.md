@@ -6,7 +6,7 @@
 
 `NativeGuide.kt` は初回ガイドと設定の「使い方」で共通です。空の家計を読み込んだホームでだけ初回ガイドを表示します。表示中は下部タブを隠します。スキップ、はじめる、Androidの戻る、既存取引を含む家計の読み込みで完了を端末内に保存します。判定には家計グループで絞る前の件数を使用します。設定からの参照は完了状態を更新しません。
 
-画面素材がない間は「操作の位置」と実際の画面名を使う案内図が表示される。実画面へ差し替えるには、合成データのみでネイティブ画面のライト・ダークをそれぞれ撮影し、`drawable-nodpi` に収録する。`images = mapOf("record/0" to NativeGuideImage(R.drawable.guide_record, R.drawable.guide_record_dark), ...)` の形式で渡す。必要なキーは `record/0`、`vibration/0`、`vibration/1`、`analysis/0`、`card/0`、`savings/0`、`search/0`、`planning/0`、`categories/0`、`backups/0`。旧ExpoのスクリーンショットはUIが異なるため流用しない。縦長の画像を使用し、拡大画面のスクロールと縦長・文字拡大を確認する。
+Expoの `apps/mobile/assets/start-guide` にある20枚をNative版の `drawable-nodpi` に収録し、明暗に応じて同じ案内画像を表示する。10手順と両外観のJPEGは基準コミットとバイト単位で照合済み。手順一覧のサムネイルと拡大画像は同じ素材を使用する。ガイドと設定のアイコンにはExpoが参照するMaterial Symbolsの輪郭を使用する。設定の行アイコンはロックファイルの `@expo-google-fonts/material-symbols@0.4.54` の400 Regularから抽出した。
 
 ## 検証条件
 

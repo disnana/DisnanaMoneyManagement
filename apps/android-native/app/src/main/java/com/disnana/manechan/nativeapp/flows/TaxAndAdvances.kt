@@ -312,9 +312,7 @@ internal fun AdvancesSettingsScreen(
     onBack: () -> Unit,
 ) {
     val pending = remember(state) {
-        FinanceDomain.rows(state, "transactions").filter { tx ->
-            tx.optString("type") == "expense" && truthy(tx.opt("advance")) && !truthy(tx.optJSONObject("advance")?.opt("reimbursedAt"))
-        }.sortedByDescending { it.optString("date") }
+        FinanceDomain.rows(state, "transactions").filter(::isPendingAdvance).sortedByDescending { it.optString("date") }
     }
     val byPerson = remember(pending) {
         pending.groupingBy { it.optJSONObject("advance")?.optString("for")?.trim().orEmpty().ifEmpty { "未設定" } }
@@ -407,6 +405,11 @@ private fun safeSettingsError(failure: Throwable, fallback: String): String =
     if (failure is FinanceConflictException) failure.message ?: fallback else fallback
 
 private fun amount(row: JSONObject): Double = row.getDouble("amount")
+
+internal fun isPendingAdvance(transaction: JSONObject): Boolean =
+    transaction.optString("type") == "expense" &&
+        truthy(transaction.opt("advance")) &&
+        !truthy(transaction.optJSONObject("advance")?.opt("reimbursedAt"))
 
 private fun truthy(value: Any?): Boolean = when (value) {
     null, JSONObject.NULL -> false

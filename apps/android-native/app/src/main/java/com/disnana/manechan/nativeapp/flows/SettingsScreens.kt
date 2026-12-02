@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +22,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -28,9 +31,9 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,14 +46,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.disnana.manechan.nativeapp.R
 import com.disnana.manechan.nativeapp.data.FinanceDomain
 import com.disnana.manechan.nativeapp.data.FinanceRepository
 import kotlinx.coroutines.Dispatchers
@@ -64,6 +71,7 @@ private val appearances = listOf("system" to "自動", "light" to "ライト", "
 
 @Composable
 fun SettingsScreen(
+    state: JSONObject,
     onBack: () -> Unit,
     appearance: String,
     onAppearanceChange: (String) -> Unit,
@@ -91,6 +99,10 @@ fun SettingsScreen(
         NativeGuide(review = true, onClose = { showGuide = false })
         return
     }
+    val pendingTotal = remember(state) {
+        FinanceDomain.rows(state, "transactions").asSequence()
+            .filter(::isPendingAdvance).sumOf { it.optDouble("amount", 0.0) }
+    }
 
     fun openExternal(url: String) {
         runCatching {
@@ -100,82 +112,100 @@ fun SettingsScreen(
         }
     }
 
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        item { SettingsTitle("設定", onBack) }
-        if (onAccountSettings != null) {
-            item { SettingsSection("アカウント") }
-            item {
-                SettingsGroup { SettingsRow("Googleアカウント", value = accountStatus, onClick = onAccountSettings) }
-                SettingsCaption("アカウントは任意です。サインインしなくても、データはこの端末に保存されます。")
-            }
-        }
-        item { SettingsSection("操作") }
-        item {
-            SettingsGroup {
-                if (onReduceMotionChange != null) {
-                    SettingsToggle("モーションを抑える", "タップや画面切り替えの動きを減らす", reduceMotion, onReduceMotionChange)
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.padding(horizontal = 16.dp)) { SettingsTitle("設定", onBack) }
+        LazyColumn(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 48.dp),
+            modifier = Modifier.fillMaxWidth().weight(1f),
+        ) {
+            if (onAccountSettings != null) {
+                item { SettingsSection("アカウント") }
+                item {
+                    SettingsGroup {
+                        SettingsRow("Googleアカウント", value = accountStatus, icon = R.drawable.settings_account_circle,
+                            onClick = onAccountSettings)
+                    }
+                    SettingsCaption("アカウントは任意です。サインインしなくても、データはこの端末に保存されます。")
                 }
-                if (onHapticsChange != null) SettingsToggle("操作時の振動", null, haptics, onHapticsChange)
-                if (onLockChange != null) {
-                    SettingsToggle("アプリのロック", "起動時やしばらく離れたあとに端末認証で開く",
-                        lockEnabled, onLockChange, interactive = !lockBusy)
-                }
-                SettingsRow("使い方", "目的から機能の場所を探す") { showGuide = true }
             }
-        }
-        if (onCategories != null || onLedgers != null || onAdvances != null || onTax != null) {
-            item { SettingsSection("事業・精算") }
+            item { SettingsSection("操作") }
             item {
                 SettingsGroup {
-                    if (onCategories != null) SettingsRow("カテゴリ", "名前・色・表示順を設定", onClick = onCategories)
-                    if (onLedgers != null) SettingsRow("家計グループ", "個人・家庭・事業などを管理", onClick = onLedgers)
-                    if (onAdvances != null) SettingsRow("立て替え", "あとで回収する支払い", onClick = onAdvances)
-                    if (onTax != null) SettingsRow("確定申告の準備", "収入・経費・源泉徴収", onClick = onTax)
+                    if (onReduceMotionChange != null) {
+                        SettingsToggle("モーションを抑える", "タップや画面切り替えの動きを減らす", reduceMotion, onReduceMotionChange)
+                    }
+                    if (onHapticsChange != null) SettingsToggle("操作時の振動", null, haptics, onHapticsChange)
+                    if (onLockChange != null) {
+                        SettingsToggle("アプリのロック", "起動時に顔認証・パスコードで開く",
+                            lockEnabled, onLockChange, interactive = !lockBusy)
+                    }
+                    SettingsRow("使い方", "目的から機能の場所を探す", icon = R.drawable.settings_help_outline) { showGuide = true }
                 }
             }
-        }
-        if (onDataManagement != null || onAttachmentCompression != null) {
+            if (onCategories != null || onLedgers != null || onAdvances != null || onTax != null) {
+                item { SettingsSection("事業・精算") }
+                item {
+                    SettingsGroup {
+                        if (onCategories != null) SettingsRow("カテゴリ", "名前・アイコン・色を設定",
+                            icon = R.drawable.guide_label, onClick = onCategories)
+                        if (onLedgers != null) SettingsRow("家計グループ", "個人・家庭・事業などを管理",
+                            icon = R.drawable.settings_folder, onClick = onLedgers)
+                        if (onAdvances != null) SettingsRow("立て替え", "あとで回収する支払い",
+                            value = pendingTotal.takeIf { it > 0 }?.let(::yen), icon = R.drawable.settings_undo, onClick = onAdvances)
+                        if (onTax != null) SettingsRow("確定申告の準備", "収入・経費・源泉徴収・CSV",
+                            icon = R.drawable.settings_description, onClick = onTax)
+                    }
+                }
+            }
+            if (onDataManagement != null || onAttachmentCompression != null) {
+                item {
+                    SettingsGroup {
+                        if (onDataManagement != null) SettingsRow("データ管理", "初期化・サンプルデータ",
+                            icon = R.drawable.settings_storage, onClick = onDataManagement)
+                        if (onAttachmentCompression != null) SettingsRow("添付画像の圧縮", "保存形式とJPEGの圧縮を設定",
+                            onClick = onAttachmentCompression)
+                    }
+                }
+            }
+
             item {
-                SettingsGroup {
-                    if (onDataManagement != null) SettingsRow("データ管理", onClick = onDataManagement)
-                    if (onAttachmentCompression != null) SettingsRow("添付画像の圧縮", "保存形式とJPEGの圧縮を設定",
-                        onClick = onAttachmentCompression)
+                SettingsSection("外観")
+                FinanceSegment(appearances, appearance, onSelect = onAppearanceChange)
+                SettingsCaption("「自動」は端末の設定に合わせます。")
+            }
+
+            if (onAppIcon != null) {
+                item {
+                    SettingsGroup {
+                        SettingsRow("アプリアイコン", icon = R.drawable.settings_apps, onClick = onAppIcon)
+                    }
                 }
             }
-        }
 
-        item {
-            SettingsSection("外観")
-            FinanceSegment(appearances, appearance, onSelect = onAppearanceChange)
-            SettingsCaption("「自動」は端末の設定に合わせます。")
-        }
-
-        if (onAppIcon != null) {
-            item { SettingsGroup { SettingsRow("アプリアイコン", onClick = onAppIcon) } }
-        }
-
-        item { SettingsSection("情報") }
-        item {
-            val version = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
-                .getOrNull()
-            SettingsGroup {
-                if (version != null) SettingsRow("バージョン", value = version)
-                if (!buildCommit.isNullOrBlank()) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                        Text("ビルドコミット", style = MaterialTheme.typography.titleSmall)
-                        androidx.compose.foundation.text.selection.SelectionContainer {
-                            Text(buildCommit, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            item { SettingsSection("情報") }
+            item {
+                val version = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
+                    .getOrNull()
+                SettingsGroup {
+                    if (version != null) SettingsRow("バージョン", value = version)
+                    if (!buildCommit.isNullOrBlank()) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                            Text("ビルドコミット", style = MaterialTheme.typography.titleSmall)
+                            androidx.compose.foundation.text.selection.SelectionContainer {
+                                Text(buildCommit, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
                 }
             }
-        }
-        item { SettingsSection("公式情報") }
-        item {
-            SettingsGroup {
-                SettingsRow("利用規約") { openExternal("https://dmm.disnana.com/terms/") }
-                SettingsRow("プライバシーポリシー") { openExternal("https://dmm.disnana.com/privacy/") }
-                SettingsRow("サポート") { openExternal("mailto:support@disnana.com") }
+            item { SettingsSection("公式情報") }
+            item {
+                SettingsGroup {
+                    SettingsRow("利用規約") { openExternal("https://dmm.disnana.com/terms/") }
+                    SettingsRow("プライバシーポリシー") { openExternal("https://dmm.disnana.com/privacy/") }
+                    SettingsRow("サポート") { openExternal("mailto:support@disnana.com") }
+                }
             }
         }
     }
@@ -550,8 +580,8 @@ private fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 private fun SettingsSection(title: String) {
-    Text(title, Modifier.padding(start = 4.dp, top = 4.dp), style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(title, Modifier.padding(start = 4.dp, top = 4.dp), fontSize = 17.sp, fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurface)
 }
 
 @Composable
@@ -563,22 +593,32 @@ private fun SettingsCaption(text: String) {
 @Composable
 private fun SettingsRow(
     title: String, description: String? = null, value: String? = null,
-    leading: (@Composable () -> Unit)? = null, onClick: (() -> Unit)? = null,
+    leading: (@Composable () -> Unit)? = null, icon: Int? = null, onClick: (() -> Unit)? = null,
 ) {
+    val palette = MaterialTheme.colorScheme
     val click = if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick)
     Row(
-        Modifier.fillMaxWidth().then(click).heightIn(min = 58.dp).padding(horizontal = 14.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        Modifier.fillMaxWidth().then(click).heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         leading?.invoke()
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            if (description != null) Text(description, style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (icon != null) {
+            Box(Modifier.size(40.dp).background(palette.primary.copy(alpha = 36f / 255f), CircleShape),
+                contentAlignment = Alignment.Center) {
+                Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(19.2.dp), tint = palette.primary)
+            }
         }
-        if (value != null) Text(value, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (onClick != null) Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (description != null) Text(description, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = palette.onSurfaceVariant)
+        }
+        if (value != null) Text(value, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = palette.onSurface)
+        if (onClick != null) {
+            Icon(painterResource(R.drawable.guide_chevron_right), contentDescription = null,
+                modifier = Modifier.size(14.dp), tint = palette.onSurfaceVariant)
+        }
     }
 }
 
@@ -586,17 +626,31 @@ private fun SettingsRow(
 private fun SettingsToggle(
     title: String, description: String?, enabled: Boolean, onChange: (Boolean) -> Unit, interactive: Boolean = true,
 ) {
+    val palette = MaterialTheme.colorScheme
+    val outline = !enabled && palette.background.luminance() < 0.5f
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 14.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
+        Modifier.fillMaxWidth().toggleable(enabled, enabled = interactive, role = Role.Switch, onValueChange = onChange)
+            .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            if (description != null) Text(description, style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            if (description != null) Text(description, fontSize = 13.sp, color = palette.onSurfaceVariant)
         }
-        Switch(checked = enabled, enabled = interactive, onCheckedChange = onChange,
-            modifier = Modifier.semantics { contentDescription = title })
+        Box(
+            Modifier.size(width = 48.dp, height = 28.dp)
+                .background(if (enabled) palette.primary else palette.surfaceVariant, CircleShape)
+                .then(if (outline) Modifier.border(1.dp, palette.outline, CircleShape) else Modifier)
+                .padding(3.dp),
+            contentAlignment = if (enabled) Alignment.CenterEnd else Alignment.CenterStart,
+        ) {
+            val thumb = when {
+                enabled -> palette.onPrimary
+                outline -> palette.onSurfaceVariant
+                else -> palette.surface
+            }
+            Box(Modifier.size(22.dp).background(thumb, CircleShape))
+        }
     }
 }
 

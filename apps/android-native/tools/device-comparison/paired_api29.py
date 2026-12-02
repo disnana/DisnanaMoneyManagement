@@ -118,7 +118,7 @@ def capture_screens(android, launcher, points, folder):
     wait_for_label(android, package, "現在の総資産")
     verify_tab_routes(android, package, points.split(":"), folder)
     android.shell("input", "tap", *wait_for_label(android, package, "設定"))
-    wait_for_label(android, package, "外観")
+    wait_for_label(android, package, "Googleアカウント")
     capture_screen(android, folder / "settings.png")
     android.shell("input", "tap", *wait_for_label(android, package, "使い方", scroll=True))
     wait_for_label(android, package, "取引を記録")
