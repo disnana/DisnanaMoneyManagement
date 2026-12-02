@@ -102,10 +102,13 @@ jobs:
           adb -s emulator-5554 shell wm density 320
           adb -s emulator-5554 shell input keyevent KEYCODE_WAKEUP
           adb -s emulator-5554 shell wm dismiss-keyguard
-          adb -s emulator-5554 shell svc wifi disable
-          adb -s emulator-5554 shell svc data disable
-          adb -s emulator-5554 emu gsm data unregistered
-          adb -s emulator-5554 shell settings put global airplane_mode_on 1
+          prepare_offline_emulator() {
+            adb -s emulator-5554 shell cmd connectivity airplane-mode enable
+            adb -s emulator-5554 shell svc wifi disable
+            adb -s emulator-5554 shell svc data disable
+            adb -s emulator-5554 emu gsm data unregistered
+          }
+          prepare_offline_emulator
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
           keytool -genkeypair -storetype PKCS12 -keystore "$RUNNER_TEMP/measurement.p12" -storepass android \
@@ -137,6 +140,7 @@ jobs:
               > "$measurement/evidence/paired-summary.json"
           fi
           if (( pair_status != 0 )); then exit "$pair_status"; fi
+          prepare_offline_emulator
           python3 apps/android-native/tools/device-comparison/backup_roundtrip.py \
             --serial emulator-5554 --paired-fixture "$measurement/fixture.json" \
             --output "$measurement/backup-roundtrip"

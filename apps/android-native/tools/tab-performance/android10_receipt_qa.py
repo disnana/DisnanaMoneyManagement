@@ -42,9 +42,14 @@ def check_offline(android):
     if any(android.shell("getprop", key) != value for key, value in expected):
         raise RuntimeError("Expected an Android 10 emulator")
     airplane = android.shell("settings", "get", "global", "airplane_mode_on")
-    network = [android.shell("settings", "get", "global", key) for key in ("wifi_on", "mobile_data")]
-    if airplane != "1" or any(value not in ("0", "null") for value in network):
-        raise RuntimeError("Expected airplane mode with Wi-Fi and mobile data disabled")
+    wifi = android.shell("settings", "get", "global", "wifi_on")
+    mobile = android.shell("settings", "get", "global", "mobile_data")
+    # Android 10 uses 3 when airplane mode disabled previously enabled Wi-Fi.
+    if airplane != "1" or wifi not in ("0", "3", "null") or mobile not in ("0", "null"):
+        values = (airplane, wifi, mobile)
+        safe_values = [value if value in ("0", "1", "2", "3", "null") else "unexpected" for value in values]
+        raise RuntimeError("Expected airplane mode with Wi-Fi and mobile data disabled "
+                           "(airplane_mode_on={}, wifi_on={}, mobile_data={})".format(*safe_values))
 
 
 def make_fixture(path):

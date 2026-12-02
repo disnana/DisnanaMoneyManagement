@@ -86,16 +86,18 @@ jobs:
           adb -s emulator-5554 shell wm density 320
           adb -s emulator-5554 shell input keyevent KEYCODE_WAKEUP
           adb -s emulator-5554 shell wm dismiss-keyguard
-          for radio in wifi data; do
-            for attempt in 1 2 3; do
-              if adb -s emulator-5554 shell svc "$radio" disable; then break; fi
-              [[ "$attempt" != 3 ]]
-              kill -0 "$emulator_pid"
-              sleep 1
+          prepare_offline_emulator() {
+            adb -s emulator-5554 shell cmd connectivity airplane-mode enable || return 1
+            for radio in wifi data; do
+              for attempt in 1 2 3; do
+                if adb -s emulator-5554 shell svc "$radio" disable; then break; fi
+                [[ "$attempt" != 3 ]] && kill -0 "$emulator_pid" || return 1
+                sleep 1
+              done
             done
-          done
-          adb -s emulator-5554 emu gsm data unregistered
-          adb -s emulator-5554 shell settings put global airplane_mode_on 1
+            adb -s emulator-5554 emu gsm data unregistered
+          }
+          prepare_offline_emulator
           set +x
           failed=false
           if ! python3 tools/tab-performance/android10_navigation.py --serial emulator-5554 \
@@ -103,7 +105,8 @@ jobs:
             failed=true
           fi
           mapfile -t receipt_apks < <(find app/build/outputs/apk/receiptQa -maxdepth 1 -type f -name '*.apk')
-          if [[ "${#receipt_apks[@]}" != 1 ]] || ! MANE_RUN_RECEIPT_QA=1 python3 tools/tab-performance/android10_receipt_qa.py \
+          if [[ "${#receipt_apks[@]}" != 1 ]] || ! prepare_offline_emulator || \
+              ! MANE_RUN_RECEIPT_QA=1 python3 tools/tab-performance/android10_receipt_qa.py \
               --serial emulator-5554 --aapt "$ANDROID_HOME/build-tools/36.0.0/aapt" \
               --screenshots "$RUNNER_TEMP/mane-api29-receipt-qa" "${receipt_apks[0]}"; then
             failed=true

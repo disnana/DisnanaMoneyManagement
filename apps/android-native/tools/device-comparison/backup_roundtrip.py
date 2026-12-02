@@ -79,10 +79,17 @@ def read_export(path, expected):
 def verify_guest(android, fixture):
     props = tuple(android.shell(*command).strip() for command in (
         ("getprop", "ro.kernel.qemu"), ("getprop", "ro.build.version.sdk"), ("getprop", "ro.product.cpu.abi"),
-        ("settings", "get", "global", "airplane_mode_on"), ("settings", "get", "global", "wifi_on"),
     ))
-    if props != ("1", "29", "x86_64", "1", "0") or android.shell("id", "-u").strip() != "2000":
-        raise RuntimeError("Expected an offline paired API 29 x86_64 emulator running ADB as shell")
+    if props != ("1", "29", "x86_64") or android.shell("id", "-u").strip() != "2000":
+        raise RuntimeError("Expected a paired API 29 x86_64 emulator running ADB as shell")
+    airplane, wifi, mobile = [android.shell("settings", "get", "global", key).strip() for key in
+                              ("airplane_mode_on", "wifi_on", "mobile_data")]
+    # Android 10 uses 3 when airplane mode disabled previously enabled Wi-Fi.
+    if airplane != "1" or wifi not in ("0", "3", "null") or mobile not in ("0", "null"):
+        values = (airplane, wifi, mobile)
+        safe_values = [value if value in ("0", "1", "2", "3", "null") else "unexpected" for value in values]
+        raise RuntimeError("Expected airplane mode with Wi-Fi and mobile data disabled "
+                           "(airplane_mode_on={}, wifi_on={}, mobile_data={})".format(*safe_values))
     if set(android.shell("pm", "list", "packages", "-3").split()) != {f"package:{EXPO_PACKAGE}", f"package:{NATIVE_PACKAGE}"}:
         raise RuntimeError("Expected only the Expo and Native comparison APKs on the disposable emulator")
     state = fixture["state"]

@@ -204,10 +204,37 @@ def launch_and_check(android, launcher, totals):
 
 
 def set_night_mode(android, mode):
+    expected = f"Night mode: {mode}"
     android.shell("cmd", "uimode", "night", mode)
-    actual = android.shell("cmd", "uimode", "night").strip()
-    if actual != f"Night mode: {mode}":
-        raise RuntimeError(f"Expected Android night mode {mode}, got {actual!r}")
+    if android.shell("cmd", "uimode", "night").strip() == expected:
+        return
+
+    # On API 29, the default lock rejects the shell's request and the service also
+    # ignores requests until user setup completes. This harness owns a disposable guest.
+    android.run("root")
+    try:
+        android.run("wait-for-device", timeout=25)
+        if android.shell("id", "-u").strip() != "0":
+            raise RuntimeError("Disposable guest must support root to switch the Android 10 theme")
+        setup = android.shell("settings", "--user", "current", "get", "secure", "user_setup_complete").strip()
+        if setup != "1":
+            android.shell("settings", "--user", "current", "put", "secure", "user_setup_complete", "1")
+        for _ in range(12):
+            android.shell("cmd", "uimode", "night", mode)
+            actual = android.shell("cmd", "uimode", "night").strip()
+            if actual == expected:
+                break
+            time.sleep(0.25)
+        else:
+            detail = android.shell("dumpsys", "uimode").strip()
+            raise RuntimeError(f"Expected {expected}, got {actual!r} (initial user setup: {setup!r})\n{detail}")
+    finally:
+        android.run("unroot")
+        android.run("wait-for-device", timeout=25)
+    if android.shell("id", "-u").strip() != "2000":
+        raise RuntimeError("ADB must be back to the shell user before capturing a screen")
+    if android.shell("cmd", "uimode", "night").strip() != expected:
+        raise RuntimeError(f"Android did not retain {expected} after reconnecting ADB")
 
 
 def main():
