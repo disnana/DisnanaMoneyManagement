@@ -624,10 +624,9 @@ fun AccountDetailScreen(
             onActions = onRowActions?.let { actions -> { row -> if (!savingLedger) actions(row) } })
     }
     val currentLedger = ledger.field("id")
-    if (choosingLedger) FinanceChoices(
-        "家計グループ", ledgers.map { (id, value) -> id to value.field("name") }, currentLedger,
+    if (choosingLedger) LedgerChoiceSheet(
+        ledgers.values.toList(), currentLedger,
         onClose = { choosingLedger = false },
-        leading = { id -> LedgerIcon(ledgers[id], Modifier.size(20.dp)) },
     ) { selected ->
         if (!savingLedger && selected != currentLedger) {
             savingLedger = true
