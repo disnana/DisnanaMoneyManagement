@@ -26,8 +26,20 @@ def check_income_tax_entry(android):
         return next((node for node in nodes if rect(node) and has(node, label, prefix=prefix)), None)
 
     def field(nodes, label, text=None):
-        return next((node for node in nodes if rect(node) and node.get("class") == "android.widget.EditText"
-                     and has(node, label) and (text is None or node.get("text") == text)), None)
+        # The Compose input has its own content description next to the visible field label.
+        # Android 10 can expose the value on that node or a text node inside its bounds.
+        for node in nodes:
+            bounds = rect(node)
+            if not bounds or node.get("content-desc") != label:
+                continue
+            if text is None or node.get("text") == text:
+                return node
+            left, top, right, bottom = bounds
+            if any(child.get("text") == text and (child_bounds := rect(child)) and
+                   left <= child_bounds[0] and top <= child_bounds[1] and
+                   right >= child_bounds[2] and bottom >= child_bounds[3] for child in nodes):
+                return node
+        return None
 
     def reveal(screen, predicate, description):
         for _ in range(6):
