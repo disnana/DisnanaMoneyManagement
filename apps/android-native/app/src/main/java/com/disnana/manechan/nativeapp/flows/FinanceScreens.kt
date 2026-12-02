@@ -1102,9 +1102,8 @@ internal fun LedgerControl(
     onChange: (String) -> Unit,
 ) {
     var selecting by remember { mutableStateOf(false) }
-    val ledgers = remember(state) { FinanceDomain.orderedLedgers(state).associateBy { it.getString("id") } }
-    val choices = remember(ledgers) { listOf("" to "すべて") + ledgers.map { (id, value) -> id to value.getString("name") } }
-    val selectedLedger = ledgers[ledger]
+    val ledgers = remember(state) { FinanceDomain.orderedLedgers(state) }
+    val selectedLedger = remember(ledgers, ledger) { ledgers.firstOrNull { it.getString("id") == ledger } }
     val label = selectedLedger?.getString("name") ?: "すべて"
     if (homeStyle) {
         val palette = MaterialTheme.colorScheme
@@ -1135,11 +1134,7 @@ internal fun LedgerControl(
             FinanceGlyph(Glyph.Down, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(if (transactionStyle) 11.dp else 12.dp))
         }
     }
-    if (selecting) FinanceChoices(
-        "家計グループ", choices, ledger, { selecting = false },
-        leading = { id -> LedgerIcon(ledgers[id], Modifier.size(20.dp)) },
-        onSelect = onChange,
-    )
+    if (selecting) LedgerChoiceSheet(ledgers, ledger, onClose = { selecting = false }, allLabel = "すべて", onSelect = onChange)
 }
 
 @Composable

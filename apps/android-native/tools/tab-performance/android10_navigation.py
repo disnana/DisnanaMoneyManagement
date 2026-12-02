@@ -12,6 +12,8 @@ from tempfile import TemporaryDirectory
 import time
 import xml.etree.ElementTree as ET
 
+from android10_categories import check_categories
+
 
 PACKAGE = "com.disnana.mane_chan.native"
 BOUNDS = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
@@ -533,6 +535,7 @@ def main():
     check_appearance(android)
     check_settings_toggle(android)
     check_planning_modes(android, today)
+    check_categories(android)
     check_navigation(android, today)
     check_first_run_guide(android)
 
