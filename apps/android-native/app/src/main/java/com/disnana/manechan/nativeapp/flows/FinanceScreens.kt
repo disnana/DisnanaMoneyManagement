@@ -78,12 +78,10 @@ import java.text.NumberFormat
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
-import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
-import org.json.JSONArray
 import org.json.JSONObject
 
 internal val FinanceCardShape = RoundedCornerShape(20.dp)
@@ -98,8 +96,6 @@ internal val accountTypes = listOf(
     "debit" to "デビットカード",
 )
 
-internal fun JSONObject.field(name: String): String = if (isNull(name)) "" else optString(name)
-internal fun JSONObject.amount(name: String = "amount"): Double = optDouble(name, 0.0).takeIf { it.isFinite() } ?: 0.0
 internal fun accountTypeName(type: String): String = accountTypes.toMap()[type] ?: "口座"
 internal fun yen(value: Number): String {
     val amount = value.toDouble()
@@ -107,55 +103,12 @@ internal fun yen(value: Number): String {
     return if (amount < 0) "-¥$formatted" else "¥$formatted"
 }
 internal fun monthLabel(month: YearMonth) = "${month.year}年${month.monthValue}月"
-private fun dateOf(row: JSONObject) = runCatching { LocalDate.parse(row.field("date")) }.getOrNull()
 private fun onMonth(row: JSONObject, month: YearMonth) = row.field("date").startsWith("$month-")
 private fun paymentCard(row: JSONObject) = row.field("type") in listOf("credit", "debit")
-private fun accountId(row: JSONObject) = row.field("id")
-private fun visibleAccounts(state: JSONObject, accounts: List<JSONObject>, ledger: String): List<JSONObject> {
-    if (ledger.isBlank()) return accounts
-    val ledgers = FinanceDomain.ledgers(state)
-    return accounts.filter { FinanceDomain.accountLedger(it, ledgers).field("id") == ledger }
-}
-
-private fun visibleTransactions(state: JSONObject, transactions: List<JSONObject>, ledger: String): List<JSONObject> {
-    if (ledger.isBlank()) return transactions
-    val ledgers = FinanceDomain.ledgers(state)
-    val accounts = FinanceDomain.rows(state, "accounts").associateBy { it.field("id") }
-    return transactions.filter { FinanceDomain.transactionLedger(it, accounts, ledgers).field("id") == ledger }
-}
-
-private fun currentBalances(state: JSONObject, today: LocalDate): Map<String, Double> {
-    val transactions = FinanceDomain.rows(state, "transactions")
-    val until = today.toString()
-    if (transactions.none { it.field("date") > until }) return FinanceDomain.balances(state)
-    return FinanceDomain.balances(JSONObject()
-        .put("accounts", state.optJSONArray("accounts"))
-        .put("transactions", JSONArray(transactions.filter { it.field("date") <= until })))
-}
-
-private data class CashFlow(val income: Double, val expense: Double) {
-    val net: Double get() = income - expense
-}
-
-private fun cashFlow(rows: List<JSONObject>): CashFlow {
-    var income = 0.0
-    var expense = 0.0
-    for (row in rows) {
-        when (row.field("type")) {
-            "income" -> if (row.field("reimbursementOf").isBlank()) income += row.amount()
-            "expense" -> if (row.optJSONObject("advance") == null) expense += row.amount()
-            "transfer" -> {
-                val fees = row.amount("transferFee") + row.amount("platformTransferFee") + row.amount("fxConversionFee")
-                if (fees > 0) expense += fees
-            }
-        }
-    }
-    return CashFlow(income, expense)
-}
-
 @Composable
-fun HomeScreen(
+internal fun HomeScreen(
     state: JSONObject,
+    data: FinanceTabData,
     month: YearMonth,
     onMonthChange: (YearMonth) -> Unit,
     onTransactions: () -> Unit,
@@ -169,36 +122,31 @@ fun HomeScreen(
     haptics: Boolean = true,
 ) {
     val palette = MaterialTheme.colorScheme
-    val accounts = remember(state) { FinanceDomain.rows(state, "accounts") }
-    val transactions = remember(state) { FinanceDomain.rows(state, "transactions") }
     val today = LocalDate.now()
-    val balances = remember(state, today) { currentBalances(state, today) }
+    val balances = data.balances
     val ledger = activeLedgerId.orEmpty()
-    var revealAll by rememberSaveable(month) { mutableStateOf(false) }
-    var hidden by rememberSaveable { mutableStateOf(false) }
-    val shownAccounts = remember(state, ledger) { visibleAccounts(state, accounts, ledger) }
-    val monthTransactions = remember(state, ledger, month) {
-        visibleTransactions(state, transactions, ledger).filter { onMonth(it, month) }
+    var revealedMonth by rememberSaveable { mutableStateOf<String?>(null) }
+    val revealAll = revealedMonth == month.toString()
+    val changeMonth: (YearMonth) -> Unit = { selected ->
+        if (selected != month) revealedMonth = null
+        onMonthChange(selected)
     }
+    var hidden by rememberSaveable { mutableStateOf(false) }
+    val shownAccounts = data.accounts
     val ordinaryAccounts = shownAccounts.filter {
         it.field("type") != "credit" && (it.field("type") != "debit" ||
             it.field("linkedBankAccountId").isBlank() || (balances[accountId(it)] ?: 0.0) != 0.0)
     }
     val cards = shownAccounts.filter { it.field("type") == "credit" }
-    val activities = remember(transactions) { groupCardActivity(transactions) }
-    val statements = remember(state, month, ledger, today) {
-        cards.associate { card ->
-            val id = accountId(card)
-            id to cardStatement(card, activities[id].orEmpty(), balances[id] ?: 0.0, month)
-        }
-    }
+    val statements = data.statements
     val total = shownAccounts.sumOf { balances[accountId(it)] ?: 0.0 }
-    val recent = monthTransactions.sortedByDescending { it.field("date") }.take(6)
+    val recent = data.recent
+
 
     FinanceList(
         "ホーム",
         homeStyle = true,
-        listModifier = Modifier.monthHorizontalSwipe(month, ledger, haptics, onMonthChange),
+        listModifier = Modifier.monthHorizontalSwipe(month, ledger, haptics, changeMonth),
         actions = {
             if (onPlanning != null) HomeHeaderAction("予算・計画", settings = false, onClick = onPlanning)
             HomeHeaderAction("設定", settings = true, onClick = onSettings)
@@ -248,7 +196,7 @@ fun HomeScreen(
             Column(Modifier.padding(top = 16.dp)) {
                 HomeSectionTitle("月の収支")
                 Spacer(Modifier.height(8.dp))
-                CashFlowCard(month, monthTransactions, onMonthChange, homeStyle = true)
+                CashFlowCard(month, data.monthTotals, changeMonth, homeStyle = true)
             }
         }
         item {
@@ -265,7 +213,7 @@ fun HomeScreen(
                     }
                     if (ordinaryAccounts.size > 4) {
                         FinanceDivider()
-                        TextButton(onClick = { revealAll = !revealAll }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        TextButton(onClick = { revealedMonth = if (revealAll) null else month.toString() }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                             Text(if (revealAll) "口座を折りたたむ" else "残りの${ordinaryAccounts.size - 4}件を表示")
                         }
                     }
@@ -304,8 +252,9 @@ fun HomeScreen(
 }
 
 @Composable
-fun TransactionsScreen(
+internal fun TransactionsScreen(
     state: JSONObject,
+    data: FinanceTabData,
     month: YearMonth,
     onMonthChange: (YearMonth) -> Unit,
     onEdit: (String) -> Unit,
@@ -318,17 +267,25 @@ fun TransactionsScreen(
     val ledger = activeLedgerId.orEmpty()
     var filter by rememberSaveable { mutableStateOf("all") }
     var calendar by rememberSaveable { mutableStateOf(false) }
-    var day by rememberSaveable(month) { mutableStateOf("") }
-    val monthRows = remember(state, month, ledger) {
-        visibleTransactions(state, FinanceDomain.rows(state, "transactions"), ledger).filter { onMonth(it, month) }
+    var selectedDay by rememberSaveable { mutableStateOf("") }
+    val day = selectedDay.takeIf { it.startsWith("$month-") }.orEmpty()
+    val changeMonth: (YearMonth) -> Unit = { selected ->
+        if (selected != month) selectedDay = ""
+        onMonthChange(selected)
     }
-    val shown = if (calendar) monthRows.filter { it.field("date") == day } else
-        monthRows.filter { filter == "all" || it.field("type") == filter }
-    val days = shown.groupBy { it.field("date") }.toSortedMap(compareByDescending<String> { it })
+    val monthRows = data.monthRows
+    val days = remember(data, calendar, day, filter) {
+        when {
+            calendar -> data.days[day]?.let { mapOf(day to it) }.orEmpty()
+            filter == "all" -> data.days
+            else -> data.days.mapValues { (_, rows) -> rows.filter { it.field("type") == filter } }
+                .filterValues { it.isNotEmpty() }
+        }
+    }
 
     FinanceList(
         "取引",
-        listModifier = Modifier.monthHorizontalSwipe(month, Triple(ledger, calendar, filter), haptics, onMonthChange),
+        listModifier = Modifier.monthHorizontalSwipe(month, Triple(ledger, calendar, filter), haptics, changeMonth),
         actions = {
             if (onReceipt != null) FinanceIconAction("レシートを読み取る", Glyph.Receipt, onReceipt, outlined = false)
             if (onSearch != null) FinanceIconAction("取引を検索", Glyph.Search, onSearch, outlined = false)
@@ -342,9 +299,9 @@ fun TransactionsScreen(
                 filter = it
             }
         }
-        item { CashFlowCard(month, monthRows, onMonthChange, showNetSign = false) }
+        item { CashFlowCard(month, data.monthTotals, changeMonth, showNetSign = false) }
         if (calendar) item {
-            FinanceMonthCalendar(month, monthRows, day) { day = if (day == it) "" else it }
+            FinanceMonthCalendar(month, monthRows, day) { selectedDay = if (day == it) "" else it }
         }
         if (days.isEmpty()) item {
             FinanceCard { EmptyFinanceRow(if (calendar && day.isEmpty()) "日付を選択" else "${monthLabel(month)}の該当する取引はありません") }
@@ -371,8 +328,9 @@ fun TransactionsScreen(
 }
 
 @Composable
-fun AccountsScreen(
+internal fun AccountsScreen(
     state: JSONObject,
+    data: FinanceTabData,
     month: YearMonth,
     onEdit: (String?) -> Unit,
     onSettings: () -> Unit,
@@ -381,18 +339,12 @@ fun AccountsScreen(
     onActiveLedgerChange: (String?) -> Unit = {},
 ) {
     val ledger = activeLedgerId.orEmpty()
-    val accounts = remember(state, ledger) { visibleAccounts(state, FinanceDomain.rows(state, "accounts"), ledger) }
+    val accounts = data.accounts
     val today = LocalDate.now()
-    val balances = remember(state, today) { currentBalances(state, today) }
+    val balances = data.balances
     val cashAccounts = accounts.filterNot(::paymentCard)
     val cards = accounts.filter(::paymentCard)
-    val statements = remember(state, month, ledger, today) {
-        val activities = groupCardActivity(FinanceDomain.rows(state, "transactions"))
-        cards.filter { it.field("type") == "credit" }.associate { card ->
-            val id = accountId(card)
-            id to cardStatement(card, activities[id].orEmpty(), balances[id] ?: 0.0, month)
-        }
-    }
+    val statements = data.statements
     val total = cashAccounts.sumOf { balances[accountId(it)] ?: 0.0 }
     FinanceList("口座", actions = { FinanceIconAction("設定", Glyph.Settings, onSettings) }) {
         item { LedgerControl(state, ledger) { onActiveLedgerChange(it.takeIf(String::isNotBlank)) } }
@@ -665,136 +617,6 @@ private fun FinanceAccountList(
     }
 }
 
-private fun effectiveExpense(row: JSONObject) = (row.amount() - row.amount("pointUsed")).coerceAtLeast(0.0)
-private fun closingDay(card: JSONObject) = card.optInt("closingDay", 31).coerceIn(1, 31)
-private fun paymentOffset(card: JSONObject) = card.optLong("paymentMonthOffset", 1L).coerceIn(1L, 2L)
-
-internal fun cardDayLabel(day: Int) = if (day == 31) "末日" else "${day}日"
-
-internal fun cardBillingMonth(account: JSONObject, date: LocalDate): YearMonth =
-    YearMonth.from(date).plusMonths(paymentOffset(account) + if (date.dayOfMonth > closingDay(account)) 1 else 0)
-
-private fun cardCycleLabel(card: JSONObject, bill: YearMonth): String {
-    val close = bill.minusMonths(paymentOffset(card))
-    val previous = close.minusMonths(1)
-    val start = previous.atDay(closingDay(card).coerceAtMost(previous.lengthOfMonth())).plusDays(1)
-    return "${start.monthValue}/${start.dayOfMonth} 〜 ${close.monthValue}/${closingDay(card).coerceAtMost(close.lengthOfMonth())} 利用分"
-}
-
-private fun paymentWarning(card: JSONObject, month: YearMonth, remaining: Double, today: LocalDate): String? {
-    if (remaining <= 0) return null
-    val limit = card.optInt("paymentWarningDays", 0)
-    if (limit <= 0) return null
-    val due = month.atDay(card.optInt("paymentDay", 27).coerceIn(1, month.lengthOfMonth()))
-    val days = ChronoUnit.DAYS.between(today, due)
-    return if (days !in 0L..limit.toLong()) null else if (days == 0L) "今日が支払日" else "支払日まであと${days}日"
-}
-
-internal fun confirmedCardCharge(card: JSONObject, month: YearMonth): Double? =
-    (card.optJSONObject("confirmedBillings")?.opt(month.toString()) as? Number)?.toDouble()
-        ?.takeIf { it.isFinite() && it in 0.0..9_007_199_254_740_991.0 && it % 1 == 0.0 }
-
-private fun groupCardActivity(rows: List<JSONObject>): Map<String, List<JSONObject>> {
-    val byCard = mutableMapOf<String, MutableList<JSONObject>>()
-    for (tx in rows) {
-        val id = when (tx.field("type")) {
-            "expense" -> tx.field("accountId")
-            "transfer" -> tx.field("toAccountId")
-            else -> ""
-        }
-        if (id.isNotBlank()) byCard.getOrPut(id) { mutableListOf() }.add(tx)
-    }
-    return byCard
-}
-
-private data class CardActivity(
-    val charges: Map<YearMonth, Double>,
-    val usage: Map<YearMonth, Double>,
-    val assignedPayments: Map<YearMonth, Double>,
-    val unassignedPayments: Map<YearMonth, Double>,
-) {
-    fun settled(month: YearMonth): Double = assignedPayments.getOrDefault(month, 0.0) +
-        unassignedPayments.getOrDefault(month, 0.0)
-}
-
-private fun parseMonth(value: String): YearMonth? =
-    if (value.length == 7) runCatching { YearMonth.parse(value) }.getOrNull() else null
-
-private fun collectCardActivity(card: JSONObject, rows: List<JSONObject>): CardActivity {
-    val charges = mutableMapOf<YearMonth, Double>()
-    val usage = mutableMapOf<YearMonth, Double>()
-    val assignedPayments = mutableMapOf<YearMonth, Double>()
-    val unassignedPayments = mutableMapOf<YearMonth, Double>()
-    val id = card.field("id")
-    for (row in rows) {
-        val date = dateOf(row) ?: continue
-        val month = YearMonth.from(date)
-        if (row.field("type") == "expense" && row.field("accountId") == id) {
-            val amount = effectiveExpense(row)
-            usage.merge(month, amount, Double::plus)
-            charges.merge(cardBillingMonth(card, date), amount, Double::plus)
-        } else if (row.field("type") == "transfer" && row.field("toAccountId") == id) {
-            val target = row.field("targetBillingMonth")
-            if (target.isBlank()) unassignedPayments.merge(month, row.amount(), Double::plus)
-            else parseMonth(target)?.let { assignedPayments.merge(it, row.amount(), Double::plus) }
-        }
-    }
-    return CardActivity(charges, usage, assignedPayments, unassignedPayments)
-}
-
-internal data class CardStatement(
-    val month: YearMonth,
-    val gross: Double,
-    val settled: Double,
-    val remaining: Double,
-    val confirmed: Boolean,
-    val nextRemaining: Double,
-    val nextConfirmed: Boolean,
-    val usage: Double,
-    val unpaid: Double,
-    val limit: Double,
-)
-
-internal fun cardStatement(card: JSONObject, rows: List<JSONObject>, balance: Double, month: YearMonth): CardStatement {
-    val activity = collectCardActivity(card, rows)
-    val next = month.plusMonths(1)
-    val actual = confirmedCardCharge(card, month)
-    val actualNext = confirmedCardCharge(card, next)
-    val gross = actual ?: activity.charges.getOrDefault(month, 0.0)
-    val nextGross = actualNext ?: activity.charges.getOrDefault(next, 0.0)
-    val settled = activity.settled(month)
-    return CardStatement(
-        month, gross, settled, (gross - settled).coerceAtLeast(0.0), actual != null,
-        (nextGross - activity.assignedPayments.getOrDefault(next, 0.0)).coerceAtLeast(0.0), actualNext != null,
-        activity.usage.getOrDefault(month, 0.0), (-balance).coerceAtLeast(0.0), card.amount("creditLimit").coerceAtLeast(0.0),
-    )
-}
-
-internal data class BankCardWithdrawals(val confirmed: Double, val estimated: Double)
-
-internal fun bankCardWithdrawals(
-    cards: List<JSONObject>, posted: List<JSONObject>, bankId: String, currentMonth: YearMonth, throughMonth: YearMonth,
-): BankCardWithdrawals {
-    val byCard = groupCardActivity(posted)
-    var confirmed = 0.0
-    var estimated = 0.0
-    for (card in cards) {
-        if (card.field("type") != "credit" || card.field("linkedBankAccountId") != bankId) continue
-        val activity = collectCardActivity(card, byCard[accountId(card)].orEmpty())
-        val months = activity.charges.keys.filterTo(mutableSetOf()) { it in currentMonth..throughMonth }
-        val confirmedMonths = card.optJSONObject("confirmedBillings")?.keys()?.asSequence()
-            ?.mapNotNull(::parseMonth)?.filter { it <= throughMonth }?.toList().orEmpty()
-        months.addAll(confirmedMonths)
-        for (month in months) {
-            val actual = confirmedCardCharge(card, month)
-            val gross = actual ?: activity.charges.getOrDefault(month, 0.0)
-            val remaining = (gross - activity.settled(month)).coerceAtLeast(0.0)
-            if (actual != null) confirmed += remaining else if (month >= currentMonth) estimated += remaining
-        }
-    }
-    return BankCardWithdrawals(confirmed, estimated)
-}
-
 @Composable
 private fun FinanceAccountRow(
     account: JSONObject, balance: Double, valueLabel: String? = null, warning: String? = null,
@@ -890,10 +712,9 @@ private fun FinanceValueRow(
 
 @Composable
 private fun CashFlowCard(
-    month: YearMonth, rows: List<JSONObject>, onChange: (YearMonth) -> Unit,
+    month: YearMonth, stats: CashFlow, onChange: (YearMonth) -> Unit,
     showNetSign: Boolean = true, homeStyle: Boolean = false,
 ) {
-    val stats = remember(rows) { cashFlow(rows) }
     FinanceCard(border = true, homeStyle = homeStyle) {
         FinanceMonthHeader(month, onChange, homeStyle = homeStyle)
         Row(Modifier.fillMaxWidth().padding(horizontal = if (homeStyle) 8.dp else 0.dp, vertical = if (homeStyle) 11.dp else 10.dp)) {

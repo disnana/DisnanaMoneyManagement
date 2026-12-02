@@ -71,8 +71,6 @@ import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.PI
 
-private const val transferFeeCategory = "transfer_fee"
-
 private enum class AnalyticsMode(val label: String, val kind: String, val trend: Boolean) {
     ExpenseBreakdown("支出内訳", "expense", false),
     IncomeBreakdown("収入内訳", "income", false),
@@ -82,42 +80,12 @@ private enum class AnalyticsMode(val label: String, val kind: String, val trend:
     val kindLabel get() = if (kind == "income") "収入" else "支出"
 }
 
-internal data class AnalyticsEntry(
-    val transaction: JSONObject,
-    val kind: String,
-    val categoryId: String,
-    val amount: Double,
-) {
-    val month get() = transaction.optString("date").take(7)
-}
-
 private data class AnalyticsCategory(val id: String, val name: String, val color: Color, val amount: Double)
 
-internal fun analyticsEntries(state: JSONObject, ledgerId: String?): List<AnalyticsEntry> {
-    val ledgers = FinanceDomain.ledgers(state)
-    val accounts = FinanceDomain.rows(state, "accounts").associateBy { it.optString("id") }
-    return FinanceDomain.rows(state, "transactions").mapNotNull { row ->
-        if (ledgerId != null && FinanceDomain.transactionLedger(row, accounts, ledgers).optString("id") != ledgerId) {
-            return@mapNotNull null
-        }
-
-        val type = row.optString("type")
-        if (type == "expense" && row.optJSONObject("advance") != null) return@mapNotNull null
-        if (type == "income" && !row.isNull("reimbursementOf") && row.optString("reimbursementOf").isNotBlank()) {
-            return@mapNotNull null
-        }
-        if (type == "transfer") {
-            val fees = listOf("transferFee", "platformTransferFee", "fxConversionFee").sumOf { row.optDouble(it, 0.0) }
-            return@mapNotNull if (fees > 0) AnalyticsEntry(row, "expense", transferFeeCategory, fees) else null
-        }
-        val amount = row.optDouble("amount", 0.0)
-        AnalyticsEntry(row, type, row.optString("categoryId"), amount)
-    }
-}
-
 @Composable
-fun AnalyticsScreen(
+internal fun AnalyticsScreen(
     state: JSONObject,
+    data: FinanceTabData,
     month: String,
     onMonthChange: (String) -> Unit,
     ledgerId: String? = null,
@@ -132,9 +100,8 @@ fun AnalyticsScreen(
     val mode = AnalyticsMode.valueOf(modeKey)
     val selectedMonth = remember(month) { runCatching { YearMonth.parse(month) }.getOrElse { YearMonth.now() } }
     val selectedMonthKey = selectedMonth.toString()
-    val entries = remember(state, ledgerId) { analyticsEntries(state, ledgerId) }
-    val byKind = remember(entries, mode.kind) { entries.filter { it.kind == mode.kind } }
-    val currentRows = remember(byKind, selectedMonthKey) { byKind.filter { it.month == selectedMonthKey } }
+    val byKind = data.analyticsByKind[mode.kind].orEmpty()
+    val currentRows = data.monthAnalyticsByKind[mode.kind].orEmpty()
     val color = MaterialTheme.colorScheme.primary
     val breakdown = remember(currentRows, state, color) {
         currentRows.groupBy(AnalyticsEntry::categoryId).map { (id, rows) ->

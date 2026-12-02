@@ -31,6 +31,7 @@ import com.disnana.manechan.nativeapp.flows.AnalyticsScreen
 import com.disnana.manechan.nativeapp.flows.CardPaymentDraft
 import com.disnana.manechan.nativeapp.flows.CardStatementEditorScreen
 import com.disnana.manechan.nativeapp.flows.CategorySettingsScreen
+import com.disnana.manechan.nativeapp.flows.FinanceTabCache
 import com.disnana.manechan.nativeapp.flows.HomeScreen
 import com.disnana.manechan.nativeapp.flows.LedgerSettingsScreen
 import com.disnana.manechan.nativeapp.flows.NativeGuide
@@ -53,6 +54,7 @@ import com.disnana.manechan.nativeapp.receipt.ReceiptScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.time.LocalDate
 import java.time.YearMonth
 import java.util.UUID
 
@@ -168,6 +170,18 @@ private fun NativeRoot(
     val tabStates = rememberSaveableStateHolder()
     val pageStates = rememberSaveableStateHolder()
     val month = YearMonth.parse(monthKey)
+    val today = LocalDate.now()
+    val tabCache = remember(snapshot, today) { snapshot?.let { FinanceTabCache(it, today) } }
+    var preparedTab by remember(tabCache, month, activeLedgerId) {
+        mutableStateOf(tabCache?.cached(month, activeLedgerId))
+    }
+    LaunchedEffect(tabCache, month, activeLedgerId) {
+        val cache = tabCache ?: return@LaunchedEffect
+        val ledger = activeLedgerId
+        if (preparedTab == null) {
+            preparedTab = withContext(Dispatchers.Default) { cache.prepare(month, ledger) }
+        }
+    }
     fun updateMonth(selected: YearMonth) { monthKey = selected.toString() }
     fun update(next: JSONObject) {
         if (activeLedgerId != null && FinanceDomain.ledgers(next).none { it.optString("id") == activeLedgerId }) {
@@ -285,20 +299,24 @@ private fun NativeRoot(
                         finishNativeGuide(preferences)
                         guideClosed = true
                     })
+                    page == Page.Tab && preparedTab == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
                     page == Page.Tab -> tabStates.SaveableStateProvider(tab.name) {
+                        val tabData = requireNotNull(preparedTab)
                         when (tab) {
-                            MainTab.Home -> HomeScreen(state, month, ::updateMonth,
+                            MainTab.Home -> HomeScreen(state, tabData, month, ::updateMonth,
                                 { tabSelected(MainTab.Transactions) }, { tabSelected(MainTab.Accounts) },
                                 { navigate(Page.EditTransaction, it) }, { navigate(Page.Settings) },
                                 onOpenAccount = { navigate(Page.AccountDetails, it) }, onPlanning = { navigate(Page.Planning) },
                                 activeLedgerId = activeLedgerId, onActiveLedgerChange = ::selectLedger, haptics = haptics)
-                            MainTab.Transactions -> TransactionsScreen(state, month, ::updateMonth,
+                            MainTab.Transactions -> TransactionsScreen(state, tabData, month, ::updateMonth,
                                 { navigate(Page.EditTransaction, it) }, { navigate(Page.Receipt) }, { navigate(Page.Search) },
                                 activeLedgerId = activeLedgerId, onActiveLedgerChange = ::selectLedger, haptics = haptics)
-                            MainTab.Analytics -> AnalyticsScreen(state, monthKey, { monthKey = it }, activeLedgerId,
+                            MainTab.Analytics -> AnalyticsScreen(state, tabData, monthKey, { monthKey = it }, activeLedgerId,
                                 ::selectLedger, { navigate(Page.EditTransaction, it) }, onPlanning = { navigate(Page.Planning) },
                                 haptics = haptics)
-                            MainTab.Accounts -> AccountsScreen(state, month,
+                            MainTab.Accounts -> AccountsScreen(state, tabData, month,
                                 { navigate(if (it == null) Page.EditAccount else Page.AccountDetails, it) },
                                 { navigate(Page.Settings) }, onAddCard = { navigate(Page.AddCard) },
                                 activeLedgerId = activeLedgerId, onActiveLedgerChange = ::selectLedger)
