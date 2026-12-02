@@ -67,7 +67,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -1013,10 +1012,9 @@ internal fun FinanceSegment(
                     if (separator) colors.onSurfaceVariant.copy(alpha = 0.35f) else Color.Transparent,
                 ))
                 Surface(
-                    modifier = Modifier.weight(1f).heightIn(min = 36.dp).semantics {
-                        this.selected = active
-                        role = Role.Button
-                    },
+                    modifier = Modifier.weight(1f).heightIn(min = 36.dp)
+                        .clickable(role = Role.Button) { onSelect(value) }
+                        .semantics { this.selected = active },
                     shape = CircleShape,
                     shadowElevation = if (active && !dark) 2.dp else 0.dp,
                     color = when {
@@ -1025,7 +1023,6 @@ internal fun FinanceSegment(
                         dark -> Color.White.copy(alpha = 0.2f)
                         else -> colors.surface
                     },
-                    onClick = { onSelect(value) },
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(label, color = when {
