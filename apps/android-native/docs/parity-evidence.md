@@ -13,7 +13,7 @@
 | UI-02 | 4タブと＋ | ホーム・取引・分析・口座・中央の＋の順と役割が一致。過去月から別タブを直接押すと遷移先は現在月。＋をキャンセルすると開いていた画面へ戻る。Androidのシステム戻るはタブ履歴を辿る。Android 10でボタンの配置、文字のベースライン、選択時と押下時の画像を比較する | `(tabs)/_layout.tsx`、`AddButton`、`useFinanceSubmit` |
 | UI-03 | 設定の戻る | ホームと口座から設定を開いて戻る。直接開いた設定からは口座へ戻れる。Android 10の薄暗いテーマで白フレームを確認し、動画で比較する | `app/_layout.tsx`、`settings/_layout.tsx`、`motionPref.ts` |
 | UI-04 | ホーム | 現在残高と選んだ月の収支が独立。対象が5口座なら先頭4件から残りを展開できる。グループ変更、残高を隠す操作、カード支払い表示、最近の取引、各詳細遷移を確認する | `home/index.tsx`、`HeroCard`、`currentBalances`、`preferences.test.mjs` |
-| UI-05 | 取引一覧 | 月と家計グループを変更し、全て・収入・支出・振替を比較。同じ日に複数取引がある場合の順序と日別合計が一致。項目から編集して戻ると金額が更新される | `transactions/index.tsx`、`TxGroups`、`metrics.test.ts` |
+| UI-05 | 取引一覧 | 月と家計グループを変更し、すべて・収入・支出・振替を比較。同じ日に複数取引がある場合の順序と日別合計が一致。編集を確定すると取引日付の月を表示し、保存した種別が絞り込みに合わないときは「すべて」に戻す。家計の絞り込み中は保存した取引の家計を表示し、全家計の表示中は全家計のまま | `transactions/index.tsx`、`lib/store.tsx` の `showSavedTransaction`、`TxGroups`、`metrics.test.ts` |
 | UI-06 | カレンダー | 2026-11-23に「勤労感謝の日」と該当取引を表示。リストで支出だけ選んでもカレンダーは月内の全種類を表示。月境界と祝日のない日も比較 | `TransactionCalendar`、`TransactionDatePicker`、`japaneseHolidays.test.ts` |
 | UI-07 | 検索 | `ＡＢＣ` と `abc` が同じ結果。タイトル、メモ、取引先、勘定科目、分類、振替の両口座を検索。種類と期間・グループの組合せ、無条件・該当なし・開始日と終了日の逆転を表示し分ける | `app/search.tsx`、`transactionSearch.test.ts` |
 | UI-08 | 記録と編集 | 収入・支出・振替それぞれで保存、取消、編集、削除。取引行の長押しから編集と削除確認へ進める。日付の前後とカテゴリ／口座を選択。重複タップでも1件のみ、保存失敗時は入力が残る。長い名称と文字拡大で主要ボタンを利用できる | `app/add.tsx`、`TransactionForm`、`useFinanceSubmit`、`TxRow` |

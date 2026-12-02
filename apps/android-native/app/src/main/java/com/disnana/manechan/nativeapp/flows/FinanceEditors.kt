@@ -156,6 +156,7 @@ fun TransactionEditorScreen(
     cardPayment: CardPaymentDraft? = null,
     presetAccountId: String? = null,
     activeLedgerId: String? = null,
+    onSaved: (LocalDate, String, String) -> Unit,
 ) {
     val accountRows = remember(state) { FinanceDomain.rows(state, "accounts") }
     val accountsById = remember(accountRows) { accountRows.associateBy { it.field("id") } }
@@ -211,7 +212,7 @@ fun TransactionEditorScreen(
             if (paymentCard == null) activeLedger?.field("id").orEmpty() else ""
         } else FinanceDomain.transactionLedger(existing, accountsById, ledgers).field("id")
     }
-    var ledgerId by rememberSaveable(transactionId, paymentKey, activeLedgerId) { mutableStateOf(initialLedger) }
+    var ledgerId by rememberSaveable(transactionId, paymentKey) { mutableStateOf(initialLedger) }
     var amount by rememberSaveable(transactionId, paymentKey) { mutableStateOf(existing?.previousAmount("amount") ?: paymentAmount) }
     var points by rememberSaveable(transactionId) { mutableStateOf(existing?.previousAmount("pointUsed").orEmpty()) }
     var transferFee by rememberSaveable(transactionId) { mutableStateOf(existing?.previousAmount("transferFee").orEmpty()) }
@@ -220,7 +221,7 @@ fun TransactionEditorScreen(
             "${paymentCard.field("name")} ${monthLabel(cardPayment.statementMonth)}の支払い" else "")
     }
     var memo by rememberSaveable(transactionId, paymentKey) { mutableStateOf(existing?.field("memo").orEmpty()) }
-    var usage by rememberSaveable(transactionId, paymentKey, activeLedgerId, presetAccountId) {
+    var usage by rememberSaveable(transactionId, paymentKey, presetAccountId) {
         mutableStateOf(existing?.field("scope")?.ifBlank { "personal" } ?:
             if (paymentCard == null && (activeLedger?.field("kind") == "business" || draftAccount?.field("usageScope") == "business"))
                 "business" else "personal")
@@ -303,6 +304,7 @@ fun TransactionEditorScreen(
             try {
                 val saved = withContext(Dispatchers.IO) { repository.upsertTransaction(record, expected = existing) }
                 onChanged(saved)
+                onSaved(date, record.getString("type"), record.getString("ledgerId"))
                 if (keepEditing) {
                     draftId = "tx_${UUID.randomUUID()}"
                     amount = ""; points = ""; transferFee = ""; title = ""; memo = ""; advanceFor = ""; advance = false

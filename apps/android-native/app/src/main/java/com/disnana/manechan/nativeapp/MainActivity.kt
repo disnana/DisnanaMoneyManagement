@@ -199,6 +199,11 @@ private fun NativeRoot(
         loadError = false
     }
     fun selectLedger(id: String?) { activeLedgerId = id }
+    fun showSavedTransaction(date: LocalDate, type: String, ledgerId: String) {
+        updateMonth(YearMonth.from(date))
+        if (transactionFilter != type) transactionFilter = "all"
+        if (activeLedgerId != null) selectLedger(ledgerId)
+    }
     fun navigate(next: Page, id: String? = null, statementMonth: YearMonth? = null) {
         if (page == next && activeId == id && statementKey == statementMonth?.toString()) return
         if (next == Page.Search) pageStates.removeState(Page.Search.name)
@@ -334,7 +339,8 @@ private fun NativeRoot(
                         }
                     }
                     page == Page.EditTransaction -> TransactionEditorScreen(state, repository, activeId, ::update, ::back,
-                        onAttachments = { navigate(Page.Attachments, it) }, activeLedgerId = activeLedgerId)
+                        onAttachments = { navigate(Page.Attachments, it) }, activeLedgerId = activeLedgerId,
+                        onSaved = ::showSavedTransaction)
                     page == Page.AccountDetails -> AccountDetailScreen(state, requireNotNull(activeId), month,
                         { navigate(Page.EditAccount, it) }, { navigate(Page.EditTransaction, it) }, ::back,
                         onMonthChange = ::updateMonth, onEditBilling = { id, date -> navigate(Page.CardStatement, id, date) },
@@ -349,9 +355,10 @@ private fun NativeRoot(
                         statementKey?.let(YearMonth::parse) ?: month, ::update, ::back)
                     page == Page.CardPayment -> TransactionEditorScreen(state, repository, null, ::update, ::back,
                         cardPayment = CardPaymentDraft(requireNotNull(activeId), statementKey?.let(YearMonth::parse) ?: month),
-                        activeLedgerId = activeLedgerId)
+                        activeLedgerId = activeLedgerId, onSaved = ::showSavedTransaction)
                     page == Page.AccountExpense -> TransactionEditorScreen(state, repository, null, ::update, ::back,
-                        presetAccountId = requireNotNull(activeId), activeLedgerId = activeLedgerId)
+                        presetAccountId = requireNotNull(activeId), activeLedgerId = activeLedgerId,
+                        onSaved = ::showSavedTransaction)
                     page == Page.Settings -> SettingsScreen(onBack = ::back, appearance = appearance,
                         onAppearanceChange = onAppearanceChange, onDataManagement = { navigate(Page.Backup) },
                         onCategories = { navigate(Page.Categories) }, onLedgers = { navigate(Page.Ledgers) },
