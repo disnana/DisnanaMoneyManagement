@@ -49,7 +49,7 @@ android {
     if (prebuiltRustJni.isPresent) {
         sourceSets.getByName("main").jniLibs.srcDir(file(prebuiltRustJni.get()))
     } else if (!kotlinOnly.get()) {
-        sourceSets.getByName("main").jniLibs.srcDir(generatedRustJni)
+        sourceSets.getByName("main").jniLibs.srcDir(generatedRustJni.get().asFile)
     }
 }
 
