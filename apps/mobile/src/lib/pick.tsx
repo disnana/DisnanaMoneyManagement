@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { GestureDetector, GestureHandlerRootView, usePanGesture } from 'react-native-gesture-handler';
 import Animated, { cancelAnimation, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
@@ -142,7 +142,8 @@ export function PickerHost() {
 
   const dropOption = (id: string, destination: string) => {
     const request = pending.current;
-    if (!request?.onDrop || dismissal.current) return;
+    if (!request?.onDrop || dismissal.current ||
+      !request.options.some((option) => option.children && option.id === destination)) return;
     const options = request.onDrop(id, destination);
     if (options) {
       const updated = { ...request, options };
@@ -151,6 +152,7 @@ export function PickerHost() {
     }
   };
   const drop = usePickerDrop(dropOption);
+  useLayoutEffect(() => drop.reset(), [req?.resolve, drop.reset]);
 
   if (!req) return null;
   const normalized = query.trim().normalize('NFKC').toLowerCase();
@@ -202,7 +204,7 @@ export function PickerHost() {
   );
   const dropEnabled = !!req.onDrop && !normalized;
   const dropActions = req.onDrop ? req.options.filter((option) => option.children).map((option) => ({
-    name: option.id, label: `${option.label}へ移動`,
+    name: option.id, label: option.alwaysExpanded ? 'フォルダから出す' : `${option.label}へ移動`,
   })) : [];
   const content = (
     <>
@@ -281,7 +283,6 @@ export function PickerHost() {
             })} />
         ) : rows.length > 0 ? rows.map(({ option, nested, open }, index) => {
           const content = <>
-
             {divided && index > 0 ? <View style={{ height: StyleSheet.hairlineWidth, marginHorizontal: 10, backgroundColor: divider }} /> : null}
             <Pressable accessibilityRole="button"
               accessibilityState={{ selected: option.selected, expanded: option.alwaysExpanded ? undefined : open }}

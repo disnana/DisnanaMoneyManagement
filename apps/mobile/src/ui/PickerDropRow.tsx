@@ -49,6 +49,12 @@ export function usePickerDrop(onDrop: (item: string, target: string) => void) {
   }, false);
   const start = () => { tick(); frame.setActive(true); };
   const stop = () => frame.setActive(false);
+  const reset = useCallback(() => {
+    frame.setActive(false);
+    offset.value = 0;
+    source.value = null;
+    hover.value = null;
+  }, [frame, offset, source, hover]);
   const measureTarget = useCallback((id: string, event: LayoutChangeEvent) => {
     const { y, height } = event.nativeEvent.layout;
     targets.modify((current) => {
@@ -67,7 +73,7 @@ export function usePickerDrop(onDrop: (item: string, target: string) => void) {
 
   return {
     scrollRef, onScroll, source, hover, finger, startY, startOffset, offset, currentTarget,
-    start, stop, onDrop, measureTarget, removeTarget,
+    start, stop, reset, onDrop, measureTarget, removeTarget,
     onContentSizeChange: (_width: number, height: number) => { contentHeight.value = height; },
   };
 }
