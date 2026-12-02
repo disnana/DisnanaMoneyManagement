@@ -198,7 +198,7 @@ fun TransactionEditorScreen(
     val accountRows = remember(state) { FinanceDomain.rows(state, "accounts") }
     val accountsById = remember(accountRows) { accountRows.associateBy { it.field("id") } }
     val ledgers = remember(state) { FinanceDomain.ledgers(state) }
-    val activeLedger = ledgers.find { it.field("id") == activeLedgerId }
+    val activeLedger = remember(ledgers, activeLedgerId) { ledgers.find { it.field("id") == activeLedgerId } }
     val paymentCard = cardPayment?.let { accountsById[it.cardId] }?.takeIf {
         it.field("type") == "credit" && transactionId == null
     }
@@ -206,16 +206,22 @@ fun TransactionEditorScreen(
         FinanceEditorPage("カードの支払いを記録", onBack) { Text("対象のカードが見つかりません") }
         return
     }
-    val draftAccount = if (paymentCard != null) {
-        accountRows.find { it.field("id") == paymentCard.field("linkedBankAccountId") && it.field("type") == "bank" }
-            ?: accountRows.firstOrNull { it.field("type") == "bank" }
-    } else {
-        presetAccountId?.let(accountsById::get) ?: accountRows.firstOrNull {
-            activeLedger != null && FinanceDomain.accountLedger(it, ledgers).field("id") == activeLedgerId
-        } ?: accountRows.firstOrNull()
+    val draftAccount = remember(accountRows, ledgers, activeLedgerId, paymentCard, presetAccountId) {
+        if (paymentCard != null) {
+            accountRows.find { it.field("id") == paymentCard.field("linkedBankAccountId") && it.field("type") == "bank" }
+                ?: accountRows.firstOrNull { it.field("type") == "bank" }
+        } else {
+            presetAccountId?.let(accountsById::get) ?: accountRows.firstOrNull {
+                activeLedger != null && FinanceDomain.accountLedger(it, ledgers).field("id") == activeLedgerId
+            } ?: accountRows.firstOrNull()
+        }
     }
     val opened = rememberSaveable(transactionId) {
-        FinanceDomain.rows(state, "transactions").find { transactionId != null && it.field("id") == transactionId }?.toString().orEmpty()
+        val id = transactionId ?: return@rememberSaveable ""
+        val transactions = state.optJSONArray("transactions") ?: return@rememberSaveable ""
+        (0 until transactions.length()).firstNotNullOfOrNull { index ->
+            transactions.getJSONObject(index).takeIf { it.field("id") == id }
+        }?.toString().orEmpty()
     }
     val existing: JSONObject? = remember(opened) { opened.takeIf(String::isNotEmpty)?.let { JSONObject(it) } }
     if (transactionId != null && existing == null) {
@@ -233,10 +239,11 @@ fun TransactionEditorScreen(
     var kind by rememberSaveable(transactionId, paymentKey) {
         mutableStateOf(existing?.field("type")?.ifBlank { "expense" } ?: if (paymentCard != null) "transfer" else "expense")
     }
+    val categories = remember(state, kind) { FinanceDomain.categories(state, kind) }
     var dateText by rememberSaveable(transactionId) { mutableStateOf(existing?.field("date")?.ifBlank { LocalDate.now().toString() } ?: LocalDate.now().toString()) }
     val date = runCatching { LocalDate.parse(dateText) }.getOrElse { LocalDate.now() }
     var category by rememberSaveable(transactionId, paymentKey) {
-        mutableStateOf(existing?.field("categoryId") ?: FinanceDomain.categories(state, kind).firstOrNull()?.field("id").orEmpty())
+        mutableStateOf(existing?.field("categoryId") ?: categories.firstOrNull()?.field("id").orEmpty())
     }
     var accountId by rememberSaveable(transactionId, paymentKey, presetAccountId) {
         mutableStateOf(existing?.field("accountId") ?: draftAccount?.field("id").orEmpty())
@@ -266,7 +273,7 @@ fun TransactionEditorScreen(
     var incomeTaxCategory by rememberSaveable(transactionId) { mutableStateOf(existing?.field("incomeTaxCategory").orEmpty()) }
     var withholding by rememberSaveable(transactionId) { mutableStateOf(existing?.previousAmount("withholdingTax").orEmpty()) }
     val selectedIncomeTaxCategory = incomeTaxCategory.ifEmpty { if (usage == "business") "business" else "" }
-    val initialBusinessRatio = existing?.previousAmount("businessRatio").orEmpty().ifEmpty { "100" }
+    val initialBusinessRatio = remember(existing) { existing?.previousAmount("businessRatio").orEmpty().ifEmpty { "100" } }
     var ratio by rememberSaveable(transactionId) { mutableStateOf(initialBusinessRatio) }
     var subject by rememberSaveable(transactionId) { mutableStateOf(existing?.field("accountingSubject").orEmpty()) }
     var counterparty by rememberSaveable(transactionId) { mutableStateOf(existing?.field("counterparty").orEmpty()) }
@@ -279,8 +286,8 @@ fun TransactionEditorScreen(
     var refreshedConflict by remember { mutableStateOf(false) }
 
     val transferAccounts = remember(accountRows) { accountRows.filter { it.field("type") != "debit" } }
-    val from = accountRows.find { it.field("id") == accountId }
-    val to = accountRows.find { it.field("id") == toAccount }
+    val from = remember(accountRows, accountId) { accountRows.find { it.field("id") == accountId } }
+    val to = remember(accountRows, toAccount) { accountRows.find { it.field("id") == toAccount } }
     val ledger = remember(ledgerId, accountId, usage, accountsById, ledgers) {
         FinanceDomain.transactionLedger(
             JSONObject().put("accountId", accountId).put("ledgerId", ledgerId).put("scope", usage),
@@ -293,8 +300,9 @@ fun TransactionEditorScreen(
         paymentCard != null && cardPayment != null && paymentCard.field("id") == toAccount -> cardPayment.statementMonth.toString()
         else -> ""
     }
-    val categories = FinanceDomain.categories(state, kind)
-    val categoryDetails = category.takeIf { it.isNotBlank() }?.let { FinanceDomain.category(state, it) }
+    val categoryDetails = remember(state, category) {
+        category.takeIf { it.isNotBlank() }?.let { FinanceDomain.category(state, it) }
+    }
     val categoryName = categoryDetails?.field("name")
     val businessExpense = kind == "expense" && usage == "business" && !advance
     val accountingSubject = subject.ifBlank { categoryDetails?.field("defaultAccountingSubject").orEmpty() }

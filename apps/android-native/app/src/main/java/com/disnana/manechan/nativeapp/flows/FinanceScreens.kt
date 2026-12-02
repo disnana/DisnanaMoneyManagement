@@ -105,6 +105,7 @@ private val japanese = Locale.JAPAN
 private val dayLabel = DateTimeFormatter.ofPattern("M月d日（E）", japanese)
 private val homeDayLabel = DateTimeFormatter.ofPattern("M/d (E)", japanese)
 internal val transactionTypes = listOf("income" to "収入", "expense" to "支出", "transfer" to "振替")
+private val transactionFilterOptions = listOf("all" to "すべて", "expense" to "支出", "income" to "収入", "transfer" to "振替")
 internal val accountTypes = listOf(
     "bank" to "銀行口座", "cash" to "現金・財布", "emoney" to "電子マネー・QR",
     "investment" to "証券・貯蓄口座", "psp" to "決済サービス (Stripe等)",
@@ -327,8 +328,7 @@ internal fun TransactionsScreen(
             }
         }
         if (!calendar) item {
-            FinanceSegment(listOf("all" to "すべて", "expense" to "支出", "income" to "収入", "transfer" to "振替"),
-                filter, prominent = true, onSelect = onFilterChange)
+            FinanceSegment(transactionFilterOptions, filter, prominent = true, onSelect = onFilterChange)
             Spacer(Modifier.height(16.dp))
         }
         item {
@@ -879,8 +879,12 @@ internal fun FinanceTransactionRow(
     val fees = if (type == "transfer") {
         tx.amount("transferFee") + tx.amount("platformTransferFee") + tx.amount("fxConversionFee")
     } else 0.0
-    val detail = listOf(transactionPointDetail(type, amount, tx.amount("pointUsed"), fees), memo)
-        .filter(String::isNotEmpty).joinToString("\n")
+    val pointDetail = transactionPointDetail(type, amount, tx.amount("pointUsed"), fees)
+    val detail = when {
+        pointDetail.isEmpty() -> memo
+        memo.isEmpty() -> pointDetail
+        else -> "$pointDetail\n$memo"
+    }
     val colors = MaterialTheme.colorScheme
     val useCategoryBadge = homeStyle || listStyle
     val categoryIcon = FinanceDomain.string(category, "icon") ?: tx.field("categoryId")

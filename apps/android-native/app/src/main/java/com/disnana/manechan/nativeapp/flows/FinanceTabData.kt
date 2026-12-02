@@ -67,7 +67,7 @@ internal class FinanceTabCache(private val state: JSONObject, private val today:
         }
         val prepared = FinanceTabData(
             scope.accounts, balances, statements, monthly, days,
-            monthly.sortedByDescending { it.field("date") }.take(6),
+            days.values.asSequence().flatten().take(6).toList(),
             cashFlow(monthly),
             scope.analytics,
             scope.analytics.mapValues { (_, entries) -> entries.filter { it.month == monthKey } },
