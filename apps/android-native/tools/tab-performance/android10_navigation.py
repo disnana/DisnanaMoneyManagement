@@ -150,7 +150,9 @@ def check_navigation(android, today):
     android.tap(analytics, "口座", bottom=True)
     accounts = expect("口座残高の合計")
     android.capture("accounts")
-    accounts = check_account_detail(android, today, check_account_order(android))
+    accounts = check_account_order(android)
+    accounts = check_account_detail(android, today, accounts)
+    accounts = check_account_starting_balance_input(android, accounts)
     android.tap(accounts, "ホーム", bottom=True)
     home = expect("現在の総資産")
     print("PASS four tabs and direct selection resets the month", flush=True)
@@ -305,6 +307,41 @@ def check_account_detail(android, today, accounts):
     android.tap(personal, "戻る")
     result = listed()
     print("PASS account detail changes month, returns to Accounts and persists the selected ledger across a cold relaunch", flush=True)
+    return result
+
+
+def check_account_starting_balance_input(android, accounts):
+    title = "開始残高"
+
+    def fields(nodes):
+        return [node for node in nodes if has(node, title) and rect(node) and
+                node.get("class") == "android.widget.EditText"]
+
+    def save_visible(nodes):
+        return any(has(node, "保存") and (bounds := rect(node)) and bounds[1] < 160 for node in nodes)
+
+    def input_type():
+        dump = android.shell("dumpsys", "-t", "5", "input_method")
+        for block in re.split(r"(?m)^[ \t]*mCurrentTextBoxAttribute:[ \t]*\n", dump)[1:]:
+            attributes = "\n".join(block.splitlines()[:5])
+            input_value = re.search(r"\binputType=0x([\da-f]+)\b", attributes, re.IGNORECASE)
+            package = re.search(r"\bpackageName=(\S+)", attributes)
+            if input_value and package and package[1] == PACKAGE:
+                return int(input_value[1], 16)
+        return None
+
+    android.tap(accounts, "口座を追加")
+    editor = android.wait_for("Account editor starting balance", lambda nodes:
+                              save_visible(nodes) and bool(fields(nodes)))
+    android.tap(fields(editor), title)
+    focused = android.wait_for("Signed integer EditorInfo (0x1002)", lambda nodes:
+                               save_visible(nodes) and any(node.get("focused") == "true" for node in fields(nodes)) and
+                               input_type() == 0x1002)
+    android.capture("account-editor-starting-balance")
+    android.tap(focused, "戻る")
+    result = android.wait_for("Accounts after closing the balance editor", lambda nodes:
+                               shown(nodes, "口座残高の合計"))
+    print("PASS account starting balance uses signed numeric EditorInfo 0x1002 and keeps Save in the header", flush=True)
     return result
 
 
