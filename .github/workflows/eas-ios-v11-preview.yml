@@ -30,6 +30,7 @@ jobs:
         with:
           node-version: '22'
       - run: bun install --frozen-lockfile
+      - run: bunx tsc --noEmit
       - name: Publish the iOS update and verify its metadata
         env:
           EXPO_PROJECT_ID: ${{ vars.EXPO_PROJECT_ID }}

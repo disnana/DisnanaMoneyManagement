@@ -20,6 +20,7 @@ export interface PickOption {
   selected?: boolean;
   destructive?: boolean;
   reorderable?: false;
+  children?: PickOption[];
 }
 
 interface PickerPresentation {
@@ -57,6 +58,7 @@ export function PickerHost() {
   const dismissal = useRef<{ request: Request; result: string | null } | null>(null);
   const nextRequest = useRef<Request | null>(null);
   const [query, setQuery] = useState('');
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [draft, setDraft] = useState<PickOption[]>();
   const dragOffset = useSharedValue(0);
   const sheetStyle = useAnimatedStyle(() => ({ transform: [{ translateY: dragOffset.value }] }));
@@ -65,6 +67,7 @@ export function PickerHost() {
     pending.current = request;
     dragOffset.value = 0;
     setQuery('');
+    setExpanded(new Set());
     setDraft(undefined);
     setReq(request);
   }, [dragOffset]);
@@ -135,12 +138,19 @@ export function PickerHost() {
 
   if (!req) return null;
   const normalized = query.trim().normalize('NFKC').toLowerCase();
-  const options = req.options.filter((option) =>
-    `${option.label} ${option.subtitle ?? ''} ${option.searchText ?? ''}`.normalize('NFKC').toLowerCase().includes(normalized)
-  );
+  const matches = (option: PickOption) =>
+    `${option.label} ${option.subtitle ?? ''} ${option.searchText ?? ''}`.normalize('NFKC').toLowerCase().includes(normalized);
+  const rows = req.options.flatMap((option): { option: PickOption; nested?: boolean; open?: boolean }[] => {
+    if (!option.children) return matches(option) ? [{ option }] : [];
+    const groupMatches = matches(option);
+    const children = groupMatches ? option.children : option.children.filter(matches);
+    if (!groupMatches && !children.length) return [];
+    const open = !!normalized || expanded.has(option.id);
+    return [{ option, open }, ...(open ? children.map((child) => ({ option: child, nested: true })) : [])];
+  });
 
   const movable = req.options.filter((option) => option.reorderable !== false);
-  const searchable = movable.length >= 8;
+  const searchable = movable.reduce((count, option) => count + (option.children?.length ?? 1), 0) >= 8;
   const divided = req.layout === 'divided';
   const divider = p.outline;
   const searchLabel = req.searchLabel ?? '候補を検索';
@@ -246,14 +256,24 @@ export function PickerHost() {
               const updated = ids.flatMap((id) => byId.get(id) ?? []);
               return updated.length === current.length ? updated : current;
             })} />
-        ) : options.length > 0 ? options.map((option, index) => (
+        ) : rows.length > 0 ? rows.map(({ option, nested, open }, index) => (
           <View key={option.id}>
             {divided && index > 0 ? <View style={{ height: StyleSheet.hairlineWidth, marginHorizontal: 10, backgroundColor: divider }} /> : null}
-            <Pressable accessibilityRole="button" accessibilityState={{ selected: option.selected }}
-              aria-pressed={divided ? Boolean(option.selected) : undefined} onPress={() => close(option.id)}
+            <Pressable accessibilityRole="button"
+              accessibilityState={{ selected: option.selected, expanded: open }}
+              aria-pressed={divided ? Boolean(option.selected) : undefined}
+              disabled={open !== undefined && !!normalized}
+              onPress={() => {
+                if (!option.children) close(option.id);
+                else if (!normalized) setExpanded((current) => {
+                  const next = new Set(current);
+                  if (!next.delete(option.id)) next.add(option.id);
+                  return next;
+                });
+              }}
               style={({ pressed }) => ({
                 paddingHorizontal: 10, minHeight: divided ? 54 : 52, paddingVertical: 8, flexDirection: 'row',
-                alignItems: 'center', gap: 12, borderRadius: 12,
+                alignItems: 'center', gap: 12, borderRadius: 12, marginLeft: nested ? 22 : 0,
                 backgroundColor: pressed ? p.fill : option.selected ? (divided ? `${p.tint}0D` : p.fill) : 'transparent',
                 borderWidth: req.description ? 1 : 0, borderColor: option.selected ? p.tint : 'transparent',
                 marginBottom: req.description ? 6 : 0,
@@ -263,6 +283,10 @@ export function PickerHost() {
                   backgroundColor: p.tint, opacity: 0.5 }} />
               ) : null}
               {optionContent(option)}
+              {open !== undefined ? (
+                <SymbolView name={open ? { ios: 'chevron.down', android: 'expand_more' } :
+                  { ios: 'chevron.right', android: 'chevron_right' }} size={16} tintColor={p.textSecondary} />
+              ) : null}
             </Pressable>
           </View>
         )) : (

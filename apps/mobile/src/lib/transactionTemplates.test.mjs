@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { deleteTransactionTemplate, readTransactionTemplates, saveTransactionTemplate } from './transactionTemplates';
+import {
+  createTransactionTemplateFolder, deleteTransactionTemplate, deleteTransactionTemplateFolder,
+  moveTransactionTemplate, readTransactionTemplateLibrary, readTransactionTemplates, saveTransactionTemplate,
+} from './transactionTemplates';
 
 const storage = vi.hoisted(() => ({ value: null }));
 vi.mock('./kv', () => ({ kv: {
@@ -48,6 +51,35 @@ describe('transaction templates', () => {
     vi.resetModules();
     const restarted = await import('./transactionTemplates');
     expect(restarted.readTransactionTemplates()).toEqual([saved]);
+  });
+
+  it('keeps older templates and allows opt-in folders and moves', () => {
+    saveTransactionTemplate('食材', expense);
+    expect(Array.isArray(JSON.parse(storage.value))).toBe(true);
+    const [previous] = readTransactionTemplates();
+    createTransactionTemplateFolder('週末');
+    const [folder] = readTransactionTemplateLibrary().folders;
+    expect(readTransactionTemplates()).toEqual([previous]);
+    moveTransactionTemplate(previous.id, folder.id);
+    saveTransactionTemplate('買い物', expense, previous.id);
+    expect(readTransactionTemplates()[0]).toMatchObject({ id: previous.id, name: '買い物', folderId: folder.id });
+    moveTransactionTemplate(previous.id);
+    expect(readTransactionTemplates()[0]).not.toHaveProperty('folderId');
+  });
+
+  it('returns templates to the main list when their folder is deleted', () => {
+    createTransactionTemplateFolder('週末');
+    const [folder] = readTransactionTemplateLibrary().folders;
+    saveTransactionTemplate('食材', expense);
+    const [previous] = readTransactionTemplates();
+    moveTransactionTemplate(previous.id, folder.id);
+    deleteTransactionTemplateFolder(folder.id);
+    expect(readTransactionTemplateLibrary().folders).toEqual([]);
+    expect(readTransactionTemplates()).toEqual([previous]);
+    expect(Array.isArray(JSON.parse(storage.value))).toBe(true);
+    const stored = storage.value;
+    expect(() => moveTransactionTemplate(previous.id, folder.id)).toThrow();
+    expect(storage.value).toBe(stored);
   });
 
   it('preserves an unreadable store if a mutation is attempted', () => {

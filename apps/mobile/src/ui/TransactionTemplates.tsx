@@ -1,15 +1,21 @@
 import { useRef, useState } from 'react';
-import { Alert } from 'react-native';
+import { Alert, KeyboardAvoidingView, Modal, Platform, Pressable, Text, TextInput, View } from 'react-native';
 import { formatJPY } from '@dmm/core/utils/format';
 import { pickOne, type PickOption } from '@/lib/pick';
+import { usePalette } from '@/lib/theme';
 import {
-  deleteTransactionTemplate, readTransactionTemplates, saveTransactionTemplate, type TransactionTemplateFields,
+  createTransactionTemplateFolder, deleteTransactionTemplate, deleteTransactionTemplateFolder,
+  moveTransactionTemplate, readTransactionTemplateLibrary, saveTransactionTemplate,
+  transactionTemplateFolderNameLimit, type TransactionTemplateFields,
 } from '@/lib/transactionTemplates';
 import { DeleteDialog } from './DeleteDialog';
 import { Group, Row } from './kit';
 
 const typeLabels = { income: '収入', expense: '支出', transfer: '振替' };
 const templateIcon = { ios: 'doc.on.doc', android: 'content_copy' } as const;
+const addIcon = { ios: 'plus', android: 'add' } as const;
+const folderIcon = { ios: 'folder', android: 'folder' } as const;
+const deleteIcon = { ios: 'trash', android: 'delete' } as const;
 
 export function TransactionTemplates({ fields, name, onApply }: {
   fields: TransactionTemplateFields;
@@ -17,30 +23,38 @@ export function TransactionTemplates({ fields, name, onApply }: {
   onApply: (fields: TransactionTemplateFields) => void;
 }) {
   const picking = useRef(false);
-  const [pendingDeletion, setPendingDeletion] = useState<{ id: string; name: string }>();
+  const [pendingDeletion, setPendingDeletion] = useState<{ id: string; name: string; folder: boolean }>();
+  const [creatingFolder, setCreatingFolder] = useState(false);
 
   const open = async () => {
     if (picking.current) return;
     picking.current = true;
     try {
-      const templates = readTransactionTemplates();
-      const options = templates.map<PickOption>((item) => ({
-        id: item.id,
-        label: item.name,
-        subtitle: item.fields.amount ? `${typeLabels[item.fields.type]} · ${formatJPY(Number(item.fields.amount))}` :
-          typeLabels[item.fields.type],
-        icon: templateIcon,
-      }));
+      const { templates, folders } = readTransactionTemplateLibrary();
+      const folderNames = new Map(folders.map(({ id, name }) => [id, name]));
+      const options = templates.map<PickOption>((item) => {
+        const details = item.fields.amount ? `${typeLabels[item.fields.type]} · ${formatJPY(Number(item.fields.amount))}` :
+          typeLabels[item.fields.type];
+        const location = item.folderId ? folderNames.get(item.folderId) : undefined;
+        return {
+          id: item.id,
+          label: item.name,
+          subtitle: location ? `${location} · ${details}` : details,
+          icon: templateIcon,
+        };
+      });
+      const folderOptions = folders.map<PickOption>(({ id, name }) => ({ id, label: name, icon: folderIcon }));
       const picked = await pickOne('取引テンプレート', [
-        ...options,
-        { id: 'save', label: '現在の入力をテンプレートに保存', icon: { ios: 'plus', android: 'add' } },
-        ...(options.length ? [{
-          id: 'delete', label: 'テンプレートを削除', icon: { ios: 'trash', android: 'delete' },
-        } satisfies PickOption] : []),
+        ...options.filter((_, index) => templates[index].folderId === undefined),
+        ...folderOptions.map<PickOption>((folder) => ({
+          ...folder, children: options.filter((_, index) => templates[index].folderId === folder.id),
+        })),
+        { id: 'save', label: '現在の入力をテンプレートに保存', icon: addIcon, reorderable: false },
+        { id: 'organize', label: 'テンプレートを整理', icon: folderIcon, reorderable: false },
       ]);
       if (picked === 'save') {
         const destination = options.length ? await pickOne('テンプレートの保存先', [
-          { id: 'new', label: '新しいテンプレートとして保存', icon: { ios: 'plus', android: 'add' } },
+          { id: 'new', label: '新しいテンプレートとして保存', icon: addIcon, reorderable: false },
           ...options.map<PickOption>((option) => ({
             ...option, label: `${option.label}に上書き`, icon: { ios: 'pencil', android: 'edit' },
           })),
@@ -51,10 +65,28 @@ export function TransactionTemplates({ fields, name, onApply }: {
         Alert.alert(existingId ? 'テンプレートを更新しました' : 'テンプレートを保存しました');
         return;
       }
-      if (picked === 'delete') {
-        const selection = await pickOne('削除するテンプレート', options);
-        const item = templates.find((template) => template.id === selection);
-        if (item) setPendingDeletion(item);
+      if (picked === 'organize') {
+        const actions: PickOption[] = [{ id: 'create-folder', label: 'フォルダを作成', icon: addIcon }];
+        if (options.length && folders.length) actions.push({ id: 'move', label: 'テンプレートをフォルダに移動', icon: folderIcon });
+        if (options.length) actions.push({ id: 'delete-template', label: 'テンプレートを削除', icon: deleteIcon });
+        if (folders.length) actions.push({ id: 'delete-folder', label: 'フォルダを削除', icon: deleteIcon });
+        const action = await pickOne('テンプレートを整理', actions);
+        if (action === 'create-folder') setCreatingFolder(true);
+        if (action === 'move') {
+          const id = await pickOne('移動するテンプレート', options);
+          if (!id) return;
+          const destination = await pickOne('移動先のフォルダ', [
+            { id: 'unfiled', label: 'フォルダなし', icon: templateIcon }, ...folderOptions,
+          ]);
+          if (destination) moveTransactionTemplate(id, destination === 'unfiled' ? undefined : destination);
+        }
+        if (action === 'delete-template' || action === 'delete-folder') {
+          const folder = action === 'delete-folder';
+          const choices = folder ? folders : templates;
+          const id = await pickOne(folder ? '削除するフォルダ' : '削除するテンプレート', folder ? folderOptions : options);
+          const item = choices.find((choice) => choice.id === id);
+          if (item) setPendingDeletion({ ...item, folder });
+        }
         return;
       }
       const item = templates.find((template) => template.id === picked);
@@ -69,16 +101,61 @@ export function TransactionTemplates({ fields, name, onApply }: {
   return (
     <>
       <Group><Row icon={templateIcon} title="テンプレート" chevron onPress={() => { void open(); }} /></Group>
-      <DeleteDialog visible={!!pendingDeletion} title={pendingDeletion?.name} heading="テンプレートを削除しますか？"
+      {creatingFolder ? <CreateFolderDialog onClose={() => setCreatingFolder(false)} /> : null}
+      <DeleteDialog visible={!!pendingDeletion} title={pendingDeletion?.name}
+        heading={pendingDeletion?.folder ? 'フォルダを削除しますか？' : 'テンプレートを削除しますか？'}
+        description={pendingDeletion?.folder ? '中のテンプレートは一覧に戻ります。' : undefined}
         onCancel={() => setPendingDeletion(undefined)} onDelete={() => {
           if (!pendingDeletion) return;
           try {
-            deleteTransactionTemplate(pendingDeletion.id);
+            if (pendingDeletion.folder) deleteTransactionTemplateFolder(pendingDeletion.id);
+            else deleteTransactionTemplate(pendingDeletion.id);
             setPendingDeletion(undefined);
           } catch {
-            Alert.alert('テンプレートを削除できませんでした');
+            Alert.alert('削除できませんでした');
           }
         }} />
     </>
+  );
+}
+
+function CreateFolderDialog({ onClose }: { onClose: () => void }) {
+  const p = usePalette();
+  const [name, setName] = useState('');
+  const [error, setError] = useState('');
+  const create = () => {
+    if (!name.trim()) return;
+    try {
+      createTransactionTemplateFolder(name);
+      onClose();
+    } catch {
+      setError('フォルダを作成できませんでした。別の名前を入力してください。');
+    }
+  };
+  return (
+    <Modal transparent visible animationType="fade" onRequestClose={onClose}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.42)' }}>
+        <Pressable accessible={false} onPress={onClose} style={{ position: 'absolute', inset: 0 }} />
+        <View accessibilityViewIsModal style={{ width: '92%', maxWidth: 340, padding: 20, gap: 12,
+          borderRadius: 16, borderWidth: 1, borderColor: p.outline, backgroundColor: p.card }}>
+          <Text accessibilityRole="header" style={{ color: p.text, fontSize: 18, fontWeight: '700' }}>フォルダを作成</Text>
+          <TextInput accessibilityLabel="フォルダ名" placeholder="フォルダ名" placeholderTextColor={p.textSecondary}
+            value={name} onChangeText={(text) => { setName(text); setError(''); }} autoFocus
+            maxLength={transactionTemplateFolderNameLimit} returnKeyType="done" onSubmitEditing={create}
+            style={{ color: p.text, backgroundColor: p.fill, minHeight: 48, paddingHorizontal: 12, borderRadius: 10 }} />
+          {error ? <Text accessibilityLiveRegion="polite" style={{ color: p.danger }}>{error}</Text> : null}
+          <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 16 }}>
+            <Pressable accessibilityRole="button" onPress={onClose} style={{ minHeight: 44, justifyContent: 'center' }}>
+              <Text style={{ color: p.textSecondary }}>キャンセル</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" disabled={!name.trim()} onPress={create}
+              style={{ minHeight: 44, minWidth: 64, justifyContent: 'center', alignItems: 'center' }}>
+              <Text style={{ color: name.trim() ? p.tint : p.textSecondary, fontWeight: '700' }}>作成</Text>
+            </Pressable>
+          </View>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
   );
 }
