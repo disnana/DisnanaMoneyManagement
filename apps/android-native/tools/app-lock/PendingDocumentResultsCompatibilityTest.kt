@@ -126,11 +126,35 @@ private fun wrongKeyAndProcessRecreationNeverDeliver() {
     check(restarted.delivered.isEmpty() && restarted.documents.takeReselection())
 }
 
+private fun multipleResultsPreserveOrderAndRequireAuthorization() {
+    val gate = PendingDocumentResults<List<String>>()
+    val delivered = mutableListOf<List<String>?>()
+    val owner = Any()
+    val selection = listOf("second-file", "first-file")
+    gate.resumed(authorized = true, relocked = false)
+    checkNotNull(gate.begin(DocumentOperation.OPEN_MULTIPLE, owner, callback = delivered::add))
+    gate.pause()
+    gate.receive(DocumentOperation.OPEN, listOf("unrelated-single-file"))
+    gate.receive(DocumentOperation.OPEN_MULTIPLE, selection)
+    check(delivered.isEmpty())
+    gate.resumed(authorized = true, relocked = false)
+    check(delivered.single() == selection)
+    check(gate.takeReselection())
+
+    checkNotNull(gate.begin(DocumentOperation.OPEN_MULTIPLE, owner, callback = delivered::add))
+    gate.pause()
+    gate.receive(DocumentOperation.OPEN_MULTIPLE, selection)
+    gate.resumed(authorized = false, relocked = true)
+    gate.authorizationChanged(true)
+    check(delivered.size == 1 && gate.takeReselection())
+}
+
 fun main() {
     quickReturnsWhenResultArrivesBeforeResume()
     expiredReturnsRejectEitherResultOrder()
     firstPostResumeFenceAndCancellation()
     lostOwnerKeepsTheSlotUntilTheOriginalResultArrives()
     wrongKeyAndProcessRecreationNeverDeliver()
+    multipleResultsPreserveOrderAndRequireAuthorization()
     println("PASS SAF gate: short and expired resumes, delivery ordering, cancellation, stale owner/key, recreation")
 }

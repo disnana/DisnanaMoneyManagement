@@ -85,7 +85,7 @@ internal class LockSession(application: Application) : AndroidViewModel(applicat
 
     var activePrompt: ActiveLockPrompt? = null
 
-    val documents = PendingDocumentResults<Uri>()
+    val documents = PendingDocumentResults<List<Uri>>()
 
     fun showNotice(title: String, detail: String) {
         notice = LockNotice(title, detail)

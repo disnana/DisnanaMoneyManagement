@@ -2,6 +2,7 @@ package com.disnana.manechan.nativeapp.lock
 
 internal enum class DocumentOperation(val registryKey: String, val mimeType: String? = null) {
     OPEN("mane.documents.open"),
+    OPEN_MULTIPLE("mane.documents.open.multiple"),
     SAVE_JSON("mane.documents.save.json", "application/json"),
     SAVE_CSV("mane.documents.save.csv", "text/csv"),
     SAVE_ARCHIVE("mane.documents.save.attachment-archive", "application/octet-stream"),

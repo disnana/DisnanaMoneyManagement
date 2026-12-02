@@ -34,13 +34,19 @@ internal class AndroidDocumentResults(
         DocumentOperation.OPEN.registryKey,
         activity,
         ActivityResultContracts.OpenDocument(),
-    ) { selected -> receive(DocumentOperation.OPEN, selected) }
+    ) { selected -> receive(DocumentOperation.OPEN, selected?.let(::listOf)) }
+
+    private val pickMultiple = registry.register(
+        DocumentOperation.OPEN_MULTIPLE.registryKey,
+        activity,
+        ActivityResultContracts.OpenMultipleDocuments(),
+    ) { selected -> receive(DocumentOperation.OPEN_MULTIPLE, selected.takeIf { it.isNotEmpty() }) }
 
     private val create = DocumentOperation.entries.mapNotNull { operation ->
         operation.mimeType?.let { mime ->
             operation to registry.register(
                 operation.registryKey, activity, ActivityResultContracts.CreateDocument(mime),
-            ) { selected -> receive(operation, selected) }
+            ) { selected -> receive(operation, selected?.let(::listOf)) }
         }
     }.toMap()
 
@@ -82,20 +88,29 @@ internal class AndroidDocumentResults(
     }
 
     fun reconnect(destination: DocumentDestination, owner: Any, onResult: (Uri?) -> Unit) {
-        gate.reconnect(destination, owner, onResult)
+        gate.reconnect(destination, owner) { onResult(it?.singleOrNull()) }
         reportReselection()
     }
 
     fun open(owner: Any, types: Array<String>, destination: DocumentDestination?, onResult: (Uri?) -> Unit): Boolean =
-        launch(DocumentOperation.OPEN, owner, onResult, destination) { pick.launch(types) }
+        launch(DocumentOperation.OPEN, owner, { onResult(it?.singleOrNull()) }, destination) { pick.launch(types) }
+
+    fun openImages(owner: Any, multiple: Boolean, onResult: (List<Uri>) -> Unit): Boolean {
+        val types = arrayOf("image/jpeg", "image/png")
+        return if (multiple) {
+            launch(DocumentOperation.OPEN_MULTIPLE, owner, { onResult(it.orEmpty()) }) { pickMultiple.launch(types) }
+        } else {
+            open(owner, types, null) { onResult(it?.let(::listOf).orEmpty()) }
+        }
+    }
 
     fun create(operation: DocumentOperation, owner: Any, fileName: String, onResult: (Uri?) -> Unit): Boolean =
-        launch(operation, owner, onResult) { create.getValue(operation).launch(fileName) }
+        launch(operation, owner, { onResult(it?.singleOrNull()) }) { create.getValue(operation).launch(fileName) }
 
     private fun foregroundAuthorized() = activityResumed &&
         session.state.visibility == LockVisibility.FOREGROUND && !session.state.showCover
 
-    private fun receive(operation: DocumentOperation, selected: Uri?) {
+    private fun receive(operation: DocumentOperation, selected: List<Uri>?) {
         // ActivityResultRegistry can call here before this Activity reaches onPostResume.
         gate.authorizationChanged(foregroundAuthorized())
         gate.receive(operation, selected)
@@ -105,7 +120,7 @@ internal class AndroidDocumentResults(
     private fun launch(
         operation: DocumentOperation,
         owner: Any,
-        onResult: (Uri?) -> Unit,
+        onResult: (List<Uri>?) -> Unit,
         destination: DocumentDestination? = null,
         start: () -> Unit,
     ): Boolean {
@@ -131,6 +146,16 @@ internal class AndroidDocumentResults(
         if (foregroundAuthorized() && session.notice == null && gate.takeReselection()) {
             session.showNotice("ファイルを選び直してください", "画面の保護や再起動の後は、もう一度ファイルを選ぶか、書き出しを開始してください。")
         }
+    }
+}
+
+@Composable
+internal fun rememberOpenManeImages(onResult: (List<Uri>) -> Unit): DocumentLaunch<Boolean> {
+    val broker = LocalDocumentResults.current
+    val owner = rememberDocumentOwner(broker)
+    val handler = rememberUpdatedState(onResult)
+    return remember(broker, owner) {
+        DocumentLaunch { multiple -> broker.openImages(owner, multiple) { handler.value(it) } }
     }
 }
 

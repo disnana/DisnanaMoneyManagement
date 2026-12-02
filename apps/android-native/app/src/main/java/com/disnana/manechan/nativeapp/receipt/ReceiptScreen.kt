@@ -1,5 +1,6 @@
 package com.disnana.manechan.nativeapp.receipt
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -38,7 +39,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import com.disnana.manechan.nativeapp.data.FinanceConflictException
 import com.disnana.manechan.nativeapp.data.ReceiptExpenseAlreadyPostedException
-import com.disnana.manechan.nativeapp.lock.rememberOpenManeDocument
+import com.disnana.manechan.nativeapp.lock.rememberOpenManeImages
 import java.io.IOException
 import java.text.NumberFormat
 import java.util.Locale
@@ -90,6 +91,8 @@ internal fun ReceiptPage(title: String, content: @Composable () -> Unit) {
 }
 
 private data class ReceiptCropSelection(val groupId: String, val media: ReceiptCropMedia)
+private data class ReceiptImageSource(val groupId: String, val uri: Uri)
+private data class ReceiptImageTarget(val groupId: String?, val limit: Int)
 private val receiptCropBitmapWork = Mutex()
 
 @Composable
@@ -126,7 +129,8 @@ private fun ConnectedReceipt(
     var message by remember(workflow) { mutableStateOf<String?>(null) }
     var quoteToConfirm by remember(workflow) { mutableStateOf<ReceiptQuote?>(null) }
     var discard by remember(workflow) { mutableStateOf(false) }
-    var targetGroup by remember(workflow) { mutableStateOf<String?>(null) }
+    var imageTarget by remember(workflow) { mutableStateOf<ReceiptImageTarget?>(null) }
+    var imageQueue by remember(workflow) { mutableStateOf(emptyList<ReceiptImageSource>()) }
     var crop by remember(workflow) { mutableStateOf<ReceiptCropSelection?>(null) }
     var cropError by remember(workflow) { mutableStateOf<String?>(null) }
     val ownsCrop = remember(workflow) { AtomicBoolean(true) }
@@ -221,42 +225,65 @@ private fun ConnectedReceipt(
         }
     }
 
-    val picker = rememberOpenManeDocument { uri ->
-        val group = targetGroup
-        targetGroup = null
-        if (uri != null && config != null && group != null && workflow != null && !busy && pending == null && crop == null) {
+    fun openNextImage() {
+        if (!busy && imageQueue.isNotEmpty()) {
             busy = true
             scope.launch {
-                var opened: ReceiptCropMedia? = null
                 try {
-                    withContext(Dispatchers.IO) {
-                        receiptCropBitmapWork.withLock {
-                            opened = ReceiptCropMedia.open(context, uri) { checkCropOwner() }
+                    while (pending == null && crop == null && imageQueue.isNotEmpty()) {
+                        val source = imageQueue.first()
+                        imageQueue = imageQueue.drop(1)
+                        var opened: ReceiptCropMedia? = null
+                        try {
+                            withContext(Dispatchers.IO) {
+                                receiptCropBitmapWork.withLock {
+                                    opened = ReceiptCropMedia.open(context, source.uri) { checkCropOwner() }
+                                }
+                            }
+                            checkCropOwner()
+                            if (pending != null || crop != null) return@launch
+                            crop = ReceiptCropSelection(source.groupId, checkNotNull(opened))
+                            opened = null
+                        } catch (error: ReceiptApiException) {
+                            message = messageFor(error)
+                        } catch (_: IOException) {
+                            message = "開けない画像がありました。JPEGまたはPNGの静止画像を選んでください。"
+                        } catch (_: SecurityException) {
+                            message = "開く権限がない画像がありました。選び直してください。"
+                        } finally {
+                            opened?.close()
                         }
                     }
-                    checkCropOwner()
-                    if (pending != null || crop != null) return@launch
-                    crop = ReceiptCropSelection(group, checkNotNull(opened))
-                    opened = null
-                    message = null
-                } catch (error: ReceiptApiException) {
-                    message = messageFor(error)
-                } catch (_: IOException) {
-                    message = "画像を読み込めませんでした。JPEGまたはPNGの静止画像を選んでください。"
-                } catch (_: SecurityException) {
-                    message = "画像を開く権限がありません。選び直してください。"
                 } finally {
-                    opened?.close()
                     busy = false
                 }
             }
         }
     }
 
-    fun chooseImage(groupId: String) {
-        if (targetGroup != null) return
-        targetGroup = groupId
-        if (!picker.launch(arrayOf("image/jpeg", "image/png"))) targetGroup = null
+    val picker = rememberOpenManeImages { selected ->
+        val target = imageTarget
+        imageTarget = null
+        val limits = config?.limits
+        if (target != null && limits != null && selected.isNotEmpty() && !busy && pending == null && crop == null) {
+            val limit = minOf(target.limit, draft.remainingImages(limits, target.groupId))
+            if (selected.size > limit) {
+                message = "一度に追加できる画像はあと ${limit} 枚です。"
+            } else {
+                message = null
+                imageQueue = selected.map { ReceiptImageSource(target.groupId ?: UUID.randomUUID().toString(), it) }
+                openNextImage()
+            }
+        }
+    }
+
+    fun chooseImages(groupId: String? = null) {
+        val limits = config?.limits ?: return
+        if (imageTarget != null || busy || imageQueue.isNotEmpty()) return
+        val limit = draft.remainingImages(limits, groupId)
+        if (limit == 0) return
+        imageTarget = ReceiptImageTarget(groupId, limit)
+        if (!picker.launch(limit > 1)) imageTarget = null
     }
 
     crop?.let { selection ->
@@ -267,7 +294,12 @@ private fun ConnectedReceipt(
                 imageSize = selection.media.workingSize,
                 busy = busy,
                 error = cropError,
-                onCancel = { if (!busy) closeCrop() },
+                onCancel = {
+                    if (!busy) {
+                        closeCrop()
+                        openNextImage()
+                    }
+                },
                 onConfirm = confirm@{ frame ->
                     val limits = config?.limits ?: return@confirm
                     if (busy || pending != null || crop !== selection) return@confirm
@@ -293,6 +325,7 @@ private fun ConnectedReceipt(
                         } finally {
                             busy = false
                         }
+                        if (crop == null) openNextImage()
                     }
                 },
             )
@@ -446,14 +479,14 @@ private fun ConnectedReceipt(
                         }
                     }
                     TextButton(
-                        onClick = { chooseImage(group.id) },
+                        onClick = { chooseImages(group.id) },
                         enabled = editable && remaining > 0 && group.images.size < currentConfig.limits.maxImagesPerGroup,
                     ) { Text("このレシートにページを追加") }
                 }
             }
         }
         OutlinedButton(
-            onClick = { chooseImage(UUID.randomUUID().toString()) },
+            onClick = { chooseImages() },
             enabled = editable && remaining > 0 && draft.groups.size < currentConfig.limits.maxGroups,
         ) { Text("別のレシートを追加") }
         if (draft.imageCount > 0) {
