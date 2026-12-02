@@ -170,6 +170,35 @@ def check_navigation(android, today):
     print("PASS selected calendar date survives Back, direct tab selection resets calendar and keeps filter", flush=True)
 
 
+def check_guide(android):
+    def expect(label):
+        return android.wait_for(label, lambda nodes: shown(nodes, label))
+
+    def tap_back(nodes, label):
+        bounds = next((rect(node) for node in nodes if has(node, label) and rect(node)), None)
+        if bounds is None or bounds[2] - bounds[0] != 96 or bounds[3] - bounds[1] != 96:
+            raise AssertionError(f"Expected a 48dp back target at 320dpi for {label}, got {bounds}")
+        android.tap(nodes, label)
+
+    android.tap(expect("現在の総資産"), "設定")
+    android.tap(expect("使い方"), "使い方")
+    android.tap(expect("設定へ戻る"), "振動をオフ")
+    instruction = "ホームの右上にある歯車を押す"
+    second_instruction = "設定の「操作」で「操作時の振動」をオフにする"
+    for step in (instruction, second_instruction):
+        label = f"画面を拡大：{step}"
+        android.tap(expect(label), label)
+        preview = expect("手順へ戻る")
+        if not shown(preview, step):
+            raise AssertionError(f"Wrong guide preview: {step}")
+        tap_back(preview, "手順へ戻る")
+    android.tap(expect("一覧へ戻る"), "一覧へ戻る")
+    tap_back(expect("設定へ戻る"), "設定へ戻る")
+    tap_back(expect("戻る"), "戻る")
+    expect("現在の総資産")
+    print("PASS guide steps open their full-size previews and compact back buttons return through Settings", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True)
@@ -183,6 +212,7 @@ def main():
         raise RuntimeError("Expected an offline Android 10 emulator")
     today = date.fromisoformat(android.shell("date", "+%Y-%m-%d"))
     seeded_app(android, args.apk, today)
+    check_guide(android)
     check_navigation(android, today)
 
 
