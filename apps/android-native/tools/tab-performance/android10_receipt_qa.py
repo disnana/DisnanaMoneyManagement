@@ -16,12 +16,15 @@ import zlib
 
 from android10_navigation import Android, has, rect
 from android10_receipt_account_qa import check_wallet_diagnostics
+from android10_receipt_multigroup_qa import check_multigroup_receipt
 
 
 PACKAGE = "com.disnana.mane_chan.native.receiptqa"
 DOCUMENT_PICKERS = {"com.android.documentsui", "com.google.android.documentsui"}
 IMAGE_NAME = "mane-synthetic-receipt-qa.png"
 IMAGE_PATH = f"/sdcard/Download/{IMAGE_NAME}"
+SECOND_IMAGE_NAME = "mane-synthetic-receipt-qa-second.png"
+SECOND_IMAGE_PATH = f"/sdcard/Download/{SECOND_IMAGE_NAME}"
 UI_DUMP = "/data/local/tmp/mane-receipt-qa.xml"
 MERCHANT = "端末内QAの合成書類 1"
 TRANSACTION_DATE = "2026-11-24"
@@ -52,7 +55,7 @@ def check_offline(android):
                            "(airplane_mode_on={}, wifi_on={}, mobile_data={})".format(*safe_values))
 
 
-def make_fixture(path):
+def make_fixture(path, heading_shade=60):
     # Grayscale paper and printed-looking bars with no real receipt or account data.
     width, height = 320, 480
     pixels = bytearray([190]) * (width * height)
@@ -62,7 +65,7 @@ def make_fixture(path):
             pixels[y * width + left:y * width + right] = bytes([value]) * (right - left)
 
     fill(28, 16, 292, 464, 255)
-    fill(78, 55, 242, 70, 60)
+    fill(78, 55, 242, 70, heading_shade)
     for n, y in enumerate(range(110, 394, 24)):
         fill(56, y, 148 + (n % 3) * 24, y + 7, 90)
         fill(222, y, 264, y + 7, 90)
@@ -142,13 +145,13 @@ def start_activity(android):
         raise RuntimeError("Receipt QA launcher did not start")
 
 
-def select_fixture(android):
+def select_fixture(android, image_name=IMAGE_NAME):
     roots = ("Show roots", "Open navigation drawer", "ルートを表示", "ルートを表示する")
     downloads = ("Downloads", "ダウンロード")
-    labels = (IMAGE_NAME, *roots, *downloads)
+    labels = (image_name, *roots, *downloads)
     nodes = wait_for(android, "the Android document picker", lambda rows: any(find_label(rows, label) for label in labels),
                      packages=DOCUMENT_PICKERS)
-    if not find_label(nodes, IMAGE_NAME):
+    if not find_label(nodes, image_name):
         root = next((label for label in roots if find_label(nodes, label)), None)
         if root:
             tap(android, nodes, root)
@@ -156,8 +159,8 @@ def select_fixture(android):
                          packages=DOCUMENT_PICKERS)
         location = next(label for label in downloads if find_label(nodes, label))
         tap(android, nodes, location)
-        nodes = wait_for(android, IMAGE_NAME, lambda rows: find_label(rows, IMAGE_NAME), packages=DOCUMENT_PICKERS)
-    tap(android, nodes, IMAGE_NAME)
+        nodes = wait_for(android, image_name, lambda rows: find_label(rows, image_name), packages=DOCUMENT_PICKERS)
+    tap(android, nodes, image_name)
     open_actions = ("Open", "開く")
     nodes = wait_for(android, "the crop editor or the document picker’s open action", lambda rows:
                      find_label(rows, "画像の範囲を調整") or any(find_label(rows, label) for label in open_actions),
@@ -312,15 +315,19 @@ def receipt_archived(android, pending, archived):
                          f"if test ! -e {pending} && test -s {archived}; then echo archived; fi") == "archived"
 
 
-def check_flow(android):
-    guide = expect(android, "スキップ")
-    tap(android, guide, "スキップ")
-    check_wallet_diagnostics(android, wait_for=wait_for, find_label=find_label, tap=tap)
+def open_receipt_intake(android):
     home = expect(android, "現在の総資産", "取引")
     tap(android, home, "取引")
     transactions = expect(android, "レシートを読み取る")
     tap(android, transactions, "レシートを読み取る")
-    intake = expect(android, "AIレシート", "ファイルから選ぶ")
+    return expect(android, "AIレシート", "ファイルから選ぶ")
+
+
+def check_flow(android):
+    guide = expect(android, "スキップ")
+    tap(android, guide, "スキップ")
+    check_wallet_diagnostics(android, wait_for=wait_for, find_label=find_label, tap=tap)
+    intake = open_receipt_intake(android)
     tap(android, intake, "ファイルから選ぶ")
     select_fixture(android)
 
@@ -359,6 +366,12 @@ def check_flow(android):
     print("PASS receipt QA: file picker, crop, 1 CR confirmation, saved result, and Android/header Back", flush=True)
     verify_expense_in_ledger(android)
 
+    android.shell("am", "force-stop", PACKAGE)
+    start_activity(android)
+    open_receipt_intake(android)
+    check_multigroup_receipt(android, IMAGE_NAME, SECOND_IMAGE_NAME,
+                             expect=expect, reveal=reveal, select_fixture=select_fixture, tap=tap)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -375,13 +388,17 @@ def main():
     launch(android, args.apk)
     args.screenshots.mkdir(parents=True, exist_ok=False)
     android.shell("mkdir", "-p", "/sdcard/Download")
-    if android.shell("sh", "-c", f"[ ! -e {shlex.quote(IMAGE_PATH)} ] && echo fresh") != "fresh":
-        raise RuntimeError("The synthetic fixture path is already occupied")
+    for remote in (IMAGE_PATH, SECOND_IMAGE_PATH):
+        if android.shell("sh", "-c", f"[ ! -e {shlex.quote(remote)} ] && echo fresh") != "fresh":
+            raise RuntimeError("The synthetic fixture path is already occupied")
     with TemporaryDirectory(prefix="mane-receipt-qa-") as directory:
         fixture = Path(directory) / IMAGE_NAME
+        second_fixture = Path(directory) / SECOND_IMAGE_NAME
         make_fixture(fixture)
+        make_fixture(second_fixture, heading_shade=110)
         try:
             android.run("push", str(fixture), IMAGE_PATH, timeout=20)
+            android.run("push", str(second_fixture), SECOND_IMAGE_PATH, timeout=20)
             check_flow(android)
         except Exception:
             try:
@@ -390,7 +407,7 @@ def main():
                 pass
             raise
         finally:
-            android.shell("rm", "-f", IMAGE_PATH, UI_DUMP)
+            android.shell("rm", "-f", IMAGE_PATH, SECOND_IMAGE_PATH, UI_DUMP)
 
 
 if __name__ == "__main__":
