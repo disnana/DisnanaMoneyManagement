@@ -45,6 +45,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
@@ -57,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.disnana.manechan.nativeapp.R
 import com.disnana.manechan.nativeapp.data.FinanceDomain
 import com.disnana.manechan.nativeapp.data.FinanceRepository
@@ -113,11 +115,15 @@ fun SettingsScreen(
     }
 
     Column(Modifier.fillMaxSize()) {
-        Box(Modifier.padding(horizontal = 16.dp)) { SettingsTitle("設定", onBack) }
+        Box(
+            Modifier.fillMaxWidth().zIndex(1f).background(MaterialTheme.colorScheme.background).padding(horizontal = 16.dp),
+        ) {
+            SettingsTitle("設定", onBack)
+        }
         LazyColumn(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 48.dp),
-            modifier = Modifier.fillMaxWidth().weight(1f),
+            modifier = Modifier.fillMaxWidth().weight(1f).clipToBounds(),
         ) {
             if (onAccountSettings != null) {
                 item { SettingsSection("アカウント") }

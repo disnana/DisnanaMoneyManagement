@@ -246,9 +246,14 @@ def check_appearance(android):
         raise AssertionError("Dark selection was lost after Android Back")
     check_dark_margin()
     android.tap(appearance, "自動")
-    android.wait_for("Automatic saved", lambda nodes: shown(nodes, "自動") and stored_appearance() == "system")
-    android.back()
-    print("PASS Settings appearance selection recovered after Android Back", flush=True)
+    automatic = android.wait_for("Automatic saved",
+                                 lambda nodes: shown(nodes, "自動") and stored_appearance() == "system")
+    left, top, right, bottom = back_buttons(automatic)[0]
+    if right - left != 96 or bottom - top != 96:
+        raise AssertionError(f"Expected 48dp Settings back hit target, got {back_buttons(automatic)}")
+    android.shell("input", "tap", str((left + right) // 2), str(bottom - 6))
+    android.wait_for("Home after Settings back button", lambda nodes: shown(nodes, "現在の総資産"))
+    print("PASS Settings appearance survived Android Back and the full toolbar back target works after scroll", flush=True)
 
 
 def check_settings_toggle(android):
