@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -122,6 +123,7 @@ internal fun HomeScreen(
     activeLedgerId: String? = null,
     onActiveLedgerChange: (String?) -> Unit = {},
     haptics: Boolean = true,
+    onRowActions: ((JSONObject) -> Unit)? = null,
 ) {
     val palette = MaterialTheme.colorScheme
     val today = LocalDate.now()
@@ -250,7 +252,11 @@ internal fun HomeScreen(
                 HomeSectionTitle("最近の取引", "すべて見る", onTransactions)
                 FinanceCard {
                     if (recent.isEmpty()) EmptyFinanceRow("この月の取引はまだありません")
-                    recent.forEach { tx -> FinanceTransactionRow(state, tx, true, false, homeStyle = true) { onEdit(tx.field("id")) } }
+                    recent.forEach { tx ->
+                        FinanceTransactionRow(state, tx, true, false, homeStyle = true, onActions = onRowActions) {
+                            onEdit(tx.field("id"))
+                        }
+                    }
                 }
             }
         }
@@ -269,6 +275,7 @@ internal fun TransactionsScreen(
     activeLedgerId: String? = null,
     onActiveLedgerChange: (String?) -> Unit = {},
     haptics: Boolean = true,
+    onRowActions: ((JSONObject) -> Unit)? = null,
 ) {
     val ledger = activeLedgerId.orEmpty()
     var filter by rememberSaveable { mutableStateOf("all") }
@@ -323,7 +330,7 @@ internal fun TransactionsScreen(
                 }
                 rows.forEachIndexed { index, tx ->
                     if (index > 0) FinanceDivider()
-                    FinanceTransactionRow(state, tx, false, true) { onEdit(tx.field("id")) }
+                    FinanceTransactionRow(state, tx, false, true, onActions = onRowActions) { onEdit(tx.field("id")) }
                 }
             }
         }
@@ -396,6 +403,7 @@ fun AccountDetailScreen(
     onRecordPayment: ((String, YearMonth) -> Unit)? = null,
     onRecordExpense: ((String) -> Unit)? = null,
     haptics: Boolean = true,
+    onRowActions: ((JSONObject) -> Unit)? = null,
 ) {
     val accounts = remember(state) { FinanceDomain.rows(state, "accounts") }
     val account = accounts.find { it.field("id") == accountId }
@@ -485,7 +493,9 @@ fun AccountDetailScreen(
                 }
                 rows.forEachIndexed { index, tx ->
                     if (index != 0) FinanceDivider()
-                    FinanceTransactionRow(state, tx, false, true) { onEditTransaction(tx.field("id")) }
+                    FinanceTransactionRow(state, tx, false, true, onActions = onRowActions) {
+                        onEditTransaction(tx.field("id"))
+                    }
                 }
             }
         }
@@ -640,7 +650,7 @@ private fun FinanceAccountRow(
 @Composable
 internal fun FinanceTransactionRow(
     state: JSONObject, tx: JSONObject, showDate: Boolean, showMemo: Boolean,
-    homeStyle: Boolean = false, onClick: () -> Unit,
+    homeStyle: Boolean = false, onActions: ((JSONObject) -> Unit)? = null, onClick: () -> Unit,
 ) {
     val accounts = remember(state) { FinanceDomain.rows(state, "accounts").associateBy { it.field("id") } }
     val category = FinanceDomain.category(state, tx.field("categoryId"))
@@ -677,6 +687,7 @@ internal fun FinanceTransactionRow(
         onClick, homeStyle = homeStyle, transactionStyle = homeStyle,
         badgeTone = if (homeStyle) runCatching { Color(android.graphics.Color.parseColor(category.field("color"))) }
             .getOrDefault(MaterialTheme.colorScheme.primary) else MaterialTheme.colorScheme.primary,
+        onLongClick = onActions?.let { show -> { show(tx) } },
     )
 }
 
@@ -684,9 +695,14 @@ internal fun FinanceTransactionRow(
 private fun FinanceValueRow(
     title: String, subtitle: String, value: String, valueColor: Color, glyph: Glyph, onClick: () -> Unit,
     homeStyle: Boolean = false, transactionStyle: Boolean = false, badgeTone: Color = MaterialTheme.colorScheme.primary,
+    onLongClick: (() -> Unit)? = null,
 ) {
     Row(
-        Modifier.fillMaxWidth().clickable(role = if (homeStyle) Role.Button else null, onClick = onClick)
+        Modifier.fillMaxWidth().then(
+            if (onLongClick == null) Modifier.clickable(role = if (homeStyle) Role.Button else null, onClick = onClick)
+            else Modifier.combinedClickable(role = Role.Button, onClick = onClick,
+                onLongClickLabel = "取引の操作", onLongClick = onLongClick, hapticFeedbackEnabled = false),
+        )
             .heightIn(min = if (transactionStyle) 64.dp else if (homeStyle) 60.dp else 62.dp)
             .padding(horizontal = if (transactionStyle) 16.dp else 12.dp, vertical = if (homeStyle) 8.dp else 9.dp),
         horizontalArrangement = Arrangement.spacedBy(if (transactionStyle) 12.dp else if (homeStyle) 9.dp else 10.dp),
@@ -1029,10 +1045,14 @@ internal fun FinanceChoices(
 }
 
 @Composable
-internal fun FinanceConfirm(title: String, detail: String, onCancel: () -> Unit, onConfirm: () -> Unit) {
+internal fun FinanceConfirm(title: String, detail: String, onCancel: () -> Unit, onConfirm: () -> Unit, busy: Boolean = false) {
     AlertDialog(onDismissRequest = onCancel, title = { Text(title) }, text = { Text(detail) },
-        dismissButton = { TextButton(onClick = onCancel) { Text("キャンセル") } },
-        confirmButton = { TextButton(onClick = onConfirm) { Text("削除", color = MaterialTheme.colorScheme.error) } })
+        dismissButton = { TextButton(onClick = onCancel, enabled = !busy) { Text("キャンセル") } },
+        confirmButton = {
+            TextButton(onClick = onConfirm, enabled = !busy) {
+                if (busy) Text("削除中…") else Text("削除", color = MaterialTheme.colorScheme.error)
+            }
+        })
 }
 
 @Composable

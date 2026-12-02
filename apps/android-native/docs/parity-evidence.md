@@ -16,7 +16,7 @@
 | UI-05 | 取引一覧 | 月と家計グループを変更し、全て・収入・支出・振替を比較。同じ日に複数取引がある場合の順序と日別合計が一致。項目から編集して戻ると金額が更新される | `transactions/index.tsx`、`TxGroups`、`metrics.test.ts` |
 | UI-06 | カレンダー | 2026-11-23に「勤労感謝の日」と該当取引を表示。リストで支出だけ選んでもカレンダーは月内の全種類を表示。月境界と祝日のない日も比較 | `TransactionCalendar`、`TransactionDatePicker`、`japaneseHolidays.test.ts` |
 | UI-07 | 検索 | `ＡＢＣ` と `abc` が同じ結果。タイトル、メモ、取引先、勘定科目、分類、振替の両口座を検索。種類と期間・グループの組合せ、無条件・該当なし・開始日と終了日の逆転を表示し分ける | `app/search.tsx`、`transactionSearch.test.ts` |
-| UI-08 | 記録と編集 | 収入・支出・振替それぞれで保存、取消、編集、削除。日付の前後とカテゴリ／口座を選択。重複タップでも1件のみ、保存失敗時は入力が残る。長い名称と文字拡大で主要ボタンを利用できる | `app/add.tsx`、`TransactionForm`、`useFinanceSubmit` |
+| UI-08 | 記録と編集 | 収入・支出・振替それぞれで保存、取消、編集、削除。取引行の長押しから編集と削除確認へ進める。日付の前後とカテゴリ／口座を選択。重複タップでも1件のみ、保存失敗時は入力が残る。長い名称と文字拡大で主要ボタンを利用できる | `app/add.tsx`、`TransactionForm`、`useFinanceSubmit`、`TxRow` |
 | UI-09 | 削除の確認 | 取引、カテゴリ、家計グループ、購入候補、初期化で中央の確認を操作。キャンセル、外側タップ、Android戻る、削除連打を試す。保存中に同じ操作を重ねない | `DeleteDialog`、`AnchoredPopover`、各編集画面 |
 | UI-10 | 外観・操作設定 | 自動でOS明暗が変わる。手動ライト／ダークは再起動後も選択を維持。動作軽減・振動オフが該当UIに反映。Androidライトとダーク、文字拡大、TalkBackで読めるラベルと順序を比較 | `theme.ts`、`themePref.ts`、`motionPref.ts`、`haptics.ts`、`preferences.test.mjs` |
 | UI-11 | 補助動線 | 設定の表示順、入口のタイトル、利用規約・プライバシー・サポート、ビルド情報、手入力にはログイン不要を確認 | `settings/index.tsx`、`settings/account.tsx`、`build-info` |

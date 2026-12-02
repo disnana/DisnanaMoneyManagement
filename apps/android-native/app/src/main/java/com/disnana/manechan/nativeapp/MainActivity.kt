@@ -39,6 +39,7 @@ import com.disnana.manechan.nativeapp.flows.PlanningScreen
 import com.disnana.manechan.nativeapp.flows.SettingsScreen
 import com.disnana.manechan.nativeapp.flows.TaxSettingsScreen
 import com.disnana.manechan.nativeapp.flows.TransactionEditorScreen
+import com.disnana.manechan.nativeapp.flows.TransactionRowActions
 import com.disnana.manechan.nativeapp.flows.TransactionsScreen
 import com.disnana.manechan.nativeapp.flows.finishNativeGuide
 import com.disnana.manechan.nativeapp.flows.shouldShowNativeGuide
@@ -162,6 +163,7 @@ private fun NativeRoot(
     var tabHistory by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var monthKey by rememberSaveable { mutableStateOf(YearMonth.now().toString()) }
     var activeId by rememberSaveable { mutableStateOf<String?>(null) }
+    var transactionAction by remember { mutableStateOf<JSONObject?>(null) }
     var pageHistory by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var idHistory by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var activeLedgerId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -309,10 +311,12 @@ private fun NativeRoot(
                                 { tabSelected(MainTab.Transactions) }, { tabSelected(MainTab.Accounts) },
                                 { navigate(Page.EditTransaction, it) }, { navigate(Page.Settings) },
                                 onOpenAccount = { navigate(Page.AccountDetails, it) }, onPlanning = { navigate(Page.Planning) },
-                                activeLedgerId = activeLedgerId, onActiveLedgerChange = ::selectLedger, haptics = haptics)
+                                activeLedgerId = activeLedgerId, onActiveLedgerChange = ::selectLedger, haptics = haptics,
+                                onRowActions = { transactionAction = it })
                             MainTab.Transactions -> TransactionsScreen(state, tabData, month, ::updateMonth,
                                 { navigate(Page.EditTransaction, it) }, { navigate(Page.Receipt) }, { navigate(Page.Search) },
-                                activeLedgerId = activeLedgerId, onActiveLedgerChange = ::selectLedger, haptics = haptics)
+                                activeLedgerId = activeLedgerId, onActiveLedgerChange = ::selectLedger, haptics = haptics,
+                                onRowActions = { transactionAction = it })
                             MainTab.Analytics -> AnalyticsScreen(state, tabData, monthKey, { monthKey = it }, activeLedgerId,
                                 ::selectLedger, { navigate(Page.EditTransaction, it) }, onPlanning = { navigate(Page.Planning) },
                                 haptics = haptics)
@@ -328,7 +332,8 @@ private fun NativeRoot(
                         { navigate(Page.EditAccount, it) }, { navigate(Page.EditTransaction, it) }, ::back,
                         onMonthChange = ::updateMonth, onEditBilling = { id, date -> navigate(Page.CardStatement, id, date) },
                         onRecordPayment = { id, date -> navigate(Page.CardPayment, id, date) },
-                        onRecordExpense = { navigate(Page.AccountExpense, it) }, haptics = haptics)
+                        onRecordExpense = { navigate(Page.AccountExpense, it) }, haptics = haptics,
+                        onRowActions = { transactionAction = it })
                     page == Page.EditAccount -> AccountEditorScreen(state, repository, activeId, ::update, ::back,
                         activeLedgerId = activeLedgerId)
                     page == Page.AddCard -> AccountEditorScreen(state, repository, null, ::update, ::back,
@@ -389,6 +394,11 @@ private fun NativeRoot(
             if (state != null && page == Page.Tab && !showGuide) {
                 BottomTabs(tab, reduceMotion, haptics, ::tabSelected, { navigate(Page.EditTransaction) })
             }
+        }
+        transactionAction?.let { target ->
+            TransactionRowActions(target, repository, ::update,
+                onEdit = { navigate(Page.EditTransaction, it) },
+                onDismiss = { transactionAction = null })
         }
     }
 }

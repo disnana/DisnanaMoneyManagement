@@ -25,11 +25,13 @@ import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -81,6 +83,67 @@ private fun enteredAmount(text: String, initial: JSONObject?, key: String): Numb
     if (initial != null && text == initial.previousAmount(key)) initial.opt(key) as? Number else text.toLongOrNull()
 
 data class CardPaymentDraft(val cardId: String, val statementMonth: YearMonth)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun TransactionRowActions(
+    transaction: JSONObject,
+    repository: FinanceRepository,
+    onChanged: (JSONObject) -> Unit,
+    onEdit: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var confirming by remember(transaction) { mutableStateOf(false) }
+    var busy by remember(transaction) { mutableStateOf(false) }
+    var error by remember(transaction) { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val title = transaction.field("title")
+    val id = transaction.field("id")
+    when {
+        error != null -> FinanceError(error, onDismiss)
+        confirming -> FinanceConfirm(
+            "取引を削除しますか？",
+            title,
+            onCancel = { if (!busy) onDismiss() },
+            onConfirm = {
+                if (!busy) {
+                    busy = true
+                    scope.launch {
+                        try {
+                            val next = withContext(Dispatchers.IO) {
+                                repository.deleteTransaction(id, expected = transaction)
+                            }
+                            onChanged(next)
+                            onDismiss()
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (conflict: FinanceConflictException) {
+                            refreshAfterConflict(repository, onChanged)
+                            error = conflict.message ?: "取引が変更されました。"
+                        } catch (_: Exception) {
+                            error = "取引を削除できませんでした。"
+                        } finally {
+                            busy = false
+                        }
+                    }
+                }
+            },
+            busy = busy,
+        )
+        else -> ModalBottomSheet(onDismissRequest = onDismiss,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            Text(title, Modifier.padding(horizontal = 20.dp, vertical = 10.dp), fontWeight = FontWeight.Bold)
+            TextButton(onClick = {
+                onDismiss()
+                onEdit(id)
+            }, modifier = Modifier.fillMaxWidth()) { Text("編集") }
+            TextButton(onClick = { confirming = true }, modifier = Modifier.fillMaxWidth()) {
+                Text("削除", color = MaterialTheme.colorScheme.error)
+            }
+            TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("キャンセル") }
+        }
+    }
+}
 
 @Composable
 fun TransactionEditorScreen(
