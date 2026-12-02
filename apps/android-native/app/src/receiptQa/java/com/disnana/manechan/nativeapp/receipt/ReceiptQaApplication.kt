@@ -4,9 +4,15 @@ import android.app.Application
 import android.content.pm.ApplicationInfo
 import android.util.AtomicFile
 import com.disnana.manechan.nativeapp.credits.CreditWalletOwner
+import com.disnana.manechan.nativeapp.proof.AndroidDeviceProof
+import com.disnana.manechan.nativeapp.proof.DeviceChallenge
+import com.disnana.manechan.nativeapp.proof.DeviceProofMethod
+import com.disnana.manechan.nativeapp.proof.deviceCommitment
+import com.disnana.manechan.nativeapp.proof.verifyDeviceChallenge
 import java.io.File
 import java.io.FileNotFoundException
 import java.util.Base64
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONException
 import org.json.JSONObject
@@ -23,7 +29,7 @@ internal class ReceiptQaApplication : Application(), ReceiptConnectionOwner, Cre
             nodeId = creditWalletSource.issuerNodeId,
             persistEnabled = { enabled -> preferences.edit().putBoolean("enabled", enabled).commit() },
             checkWithoutImage = {
-                if (probeAttempts.incrementAndGet() % 2 == 1) ReceiptProbeResult()
+                if (probeAttempts.incrementAndGet() % 2 == 1) checkSyntheticDeviceProof(creditWalletSource.issuerNodeId)
                 else ReceiptProbeResult(ReceiptTraceOutcome.HttpError, 503)
             },
         )
@@ -40,6 +46,22 @@ internal class ReceiptQaApplication : Application(), ReceiptConnectionOwner, Cre
             applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
         )
     }
+}
+
+private fun checkSyntheticDeviceProof(issuer: String): ReceiptProbeResult {
+    val operation = deviceCommitment(
+        DeviceProofMethod.POST, "/v1/ai/receipt-jobs/diagnostic-probe", ByteArray(0),
+    )
+    val challenge = DeviceChallenge(UUID.randomUUID().toString(), UUID.randomUUID().toString(), issuer, operation.windowMillis)
+    val identity = AndroidDeviceProof.publicIdentity()
+    val received = android.os.SystemClock.elapsedRealtime()
+    challenge.validate(operation, issuer)
+    val signature = AndroidDeviceProof.sign(challenge.value)
+    if (challenge.remainingMillis(received, android.os.SystemClock.elapsedRealtime()) == 0L) {
+        return ReceiptProbeResult(ReceiptTraceOutcome.Timeout)
+    }
+    return if (verifyDeviceChallenge(identity, challenge.value, signature)) ReceiptProbeResult()
+    else ReceiptProbeResult(ReceiptTraceOutcome.InvalidResponse)
 }
 
 private const val qaAccountId = "synthetic-receipt-qa"

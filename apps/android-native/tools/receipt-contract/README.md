@@ -49,7 +49,7 @@ java -cp /tmp/mane-receipt-workflow.jar:/path/to/json-20250107.jar \
 
 ## 通信診断
 
-QA版の「設定」→「Googleアカウント」で通信診断を有効にします。画像なしのテストを2回実行すると、最初は成功の表示だけ、次は擬似HTTP 503がログに1件追加されます。機内モードで同じ結果になることを確認します。共有はAndroidの共有シートを開くところまでとし、送付は不要です。ログの選択、消去、スイッチOFFでの即時クリア、再起動後にスイッチだけが残ることを確認します。
+QA版の「設定」→「Googleアカウント」で通信診断を有効にします。画像なしのテストを2回実行します。最初はQAパッケージのAndroid Keystoreで合成チャレンジを署名・検証し、成功した場合は結果の表示だけが出ます。次は擬似HTTP 503がログに1件追加されます。機内モードで同じ結果になることを確認します。共有はAndroidの共有シートを開くところまでとし、送付は不要です。ログの選択、消去、スイッチOFFでの即時クリア、再起動後にスイッチだけが残ることを確認します。
 
 JVMでは、次のコマンドで通信状態を合成し、OFF時の記録停止、成功時の無記録、40件上限、ノードと相関IDの検証、ログ消去後に遅れて返った通信の無視、レスポンス本文やIDが記録されないことを検証できます。`json` と `coroutines` は `org.json:json` と `kotlinx-coroutines-core-jvm` のJARです。
 
@@ -63,6 +63,19 @@ kotlinc -classpath "$json:$coroutines" \
   "$client/ReceiptClient.kt" "$client/ReceiptModels.kt" "$client/ReceiptJson.kt" "$client/ReceiptDiagnostics.kt" \
   tools/receipt-contract/DiagnosticsFixture.kt -include-runtime -d "$qa_dir/diagnostics.jar"
 java -cp "$qa_dir/diagnostics.jar:$json:$coroutines" com.disnana.manechan.nativeapp.receipt.DiagnosticsFixtureKt
+```
+
+## 端末署名
+
+Expo基準 `f5aeeab` の `androidProof.ts` と `DeviceProofModule.kt` に合わせて、UTF-8のSHA-256、チャレンジの有効時間、P-256のDER署名とパディングなしのBase64URLを確認します。次のJVMテストはメモリ上の一時鍵を使います。
+
+```sh
+qa_dir=$(mktemp -d)
+trap 'rm -r -- "$qa_dir"' EXIT
+proof=app/src/main/java/com/disnana/manechan/nativeapp/proof
+kotlinc "$proof/DeviceProof.kt" tools/receipt-contract/DeviceProofFixture.kt \
+  -include-runtime -d "$qa_dir/proof.jar"
+java -jar "$qa_dir/proof.jar"
 ```
 
 ## 支出への変換と端末保存用の結果
