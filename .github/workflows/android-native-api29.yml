@@ -1,0 +1,62 @@
+name: Native Android 10 navigation
+
+on:
+  push:
+    branches:
+      - research/android-native-parity
+    paths:
+      - .github/workflows/android-native-api29.yml
+      - apps/android-native/app/**
+      - apps/android-native/rust/**
+      - apps/android-native/tools/tab-performance/*.py
+
+permissions:
+  contents: read
+
+jobs:
+  navigation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/android-native
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Prepare Android 10 and build Native debug APK
+        run: |
+          test -c /dev/kvm
+          sudo chown "$USER" /dev/kvm
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            'platforms;android-36' 'ndk;28.2.13676358' 'emulator' 'system-images;android-29;default;x86_64'
+          rustup target add x86_64-linux-android
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" ./gradlew --no-daemon :app:assembleDebug -PmaneRustAbis=x86_64
+      - name: Check Japanese navigation and back stack on API 29
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd \
+            --name mane-api29 --package 'system-images;android-29;default;x86_64' --device pixel_2
+          "$ANDROID_HOME/emulator/emulator" -avd mane-api29 -port 5554 -accel on -gpu swiftshader_indirect \
+            -no-window -no-audio -no-snapshot -no-boot-anim -no-metrics >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" 2>/dev/null || true; tail -30 "$RUNNER_TEMP/emulator.log"' EXIT
+          timeout 180s adb -s emulator-5554 wait-for-device
+          for attempt in {1..60}; do
+            if [[ "$(timeout 3s adb -s emulator-5554 shell getprop sys.boot_completed || true)" == 1 ]]; then break; fi
+            kill -0 "$emulator_pid"
+            sleep 2
+          done
+          [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed)" == 1 ]]
+          adb -s emulator-5554 shell wm size 720x1600
+          adb -s emulator-5554 shell wm density 320
+          adb -s emulator-5554 shell input keyevent KEYCODE_WAKEUP
+          adb -s emulator-5554 shell wm dismiss-keyguard
+          adb -s emulator-5554 shell svc wifi disable
+          adb -s emulator-5554 shell svc data disable
+          adb -s emulator-5554 shell settings put global airplane_mode_on 1
+          adb -s emulator-5554 shell am broadcast -a android.intent.action.AIRPLANE_MODE --ez state true
+          python3 tools/tab-performance/android10_navigation.py --serial emulator-5554 app/build/outputs/apk/debug/app-debug.apk

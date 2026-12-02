@@ -1,0 +1,172 @@
+"""Exercise the debug app on a fresh, offline Android 10 emulator with synthetic data."""
+
+import argparse
+from datetime import date, timedelta
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import time
+import xml.etree.ElementTree as ET
+
+
+PACKAGE = "com.disnana.mane_chan.native"
+BOUNDS = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
+ROW = re.compile(r"(?:合成取引|コーヒー領収書) (\d+)")
+
+
+class Android:
+    def __init__(self, serial):
+        self.base = ["adb", "-s", serial]
+
+    def run(self, *args, data=None, timeout=30):
+        result = subprocess.run(self.base + list(args), input=data, capture_output=True, check=True, timeout=timeout)
+        return result.stdout.decode("utf-8").strip()
+
+    def shell(self, *args):
+        return self.run("shell", shlex.join(args))
+
+    def wait_for(self, label, predicate):
+        nodes = []
+        for _ in range(8):
+            try:
+                raw = self.run("exec-out", "sh -c 'uiautomator dump /data/local/tmp/mane-nav.xml >/dev/null && cat /data/local/tmp/mane-nav.xml'",
+                               timeout=12)
+                nodes = [node.attrib for node in ET.fromstring(raw).iter("node") if node.get("package") == PACKAGE]
+            except (ET.ParseError, subprocess.TimeoutExpired, subprocess.CalledProcessError):
+                pass
+            else:
+                if predicate(nodes):
+                    return nodes
+            time.sleep(0.5)
+        labels = [node["text"] or node["content-desc"] for node in nodes if node.get("text") or node.get("content-desc")]
+        raise AssertionError(f"Expected {label}. Visible labels: {labels[:40]}")
+
+    def tap(self, nodes, label, *, bottom=False, prefix=False):
+        choices = [rect(node) for node in nodes if has(node, label, prefix) and rect(node)]
+        if not choices:
+            raise AssertionError(f"Tap target not visible: {label}")
+        left, top, right, bottom_edge = (max if bottom else min)(choices, key=lambda box: box[1])
+        self.shell("input", "tap", str((left + right) // 2), str((top + bottom_edge) // 2))
+
+    def back(self):
+        self.shell("input", "keyevent", "KEYCODE_BACK")
+
+
+def rect(node):
+    bounds = BOUNDS.fullmatch(node.get("bounds", ""))
+    if bounds:
+        left, top, right, bottom = map(int, bounds.groups())
+        if right > left and bottom > top:
+            return left, top, right, bottom
+    return None
+
+
+def has(node, label, prefix=False):
+    return any(value.startswith(label) if prefix else value == label for value in
+               (node.get("text", ""), node.get("content-desc", "")))
+
+
+def shown(nodes, label):
+    return any(has(node, label) and rect(node) for node in nodes)
+
+
+def visible_rows(nodes):
+    return {node["text"]: (int(match[1]), bounds[1]) for node in nodes
+            if (match := ROW.fullmatch(node.get("text", ""))) and (bounds := rect(node))}
+
+
+def seeded_app(android, apk, today):
+    if PACKAGE in {line.removeprefix("package:") for line in android.shell("pm", "list", "packages", PACKAGE).splitlines()}:
+        raise RuntimeError("Use a fresh emulator without this app installed")
+    android.run("install", str(apk), timeout=90)
+    with TemporaryDirectory(prefix="mane-nav-") as directory:
+        database = Path(directory) / "finance.db"
+        subprocess.run([sys.executable, str(Path(__file__).with_name("fixture.py")), str(database),
+                        "--sqlite", "--month", today.strftime("%Y-%m"), "--rows", "100", "--through-day", "1"], check=True)
+        android.shell("run-as", PACKAGE, "mkdir", "-p", "files/SQLite")
+        android.run("exec-in", f"run-as {PACKAGE} sh -c 'cat > files/SQLite/dmm-finance.db'", data=database.read_bytes())
+    android.shell("am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", PACKAGE)
+
+
+def check_navigation(android, today):
+    def expect(label, extra=lambda _: True):
+        return android.wait_for(label, lambda nodes: shown(nodes, label) and extra(nodes))
+
+    home = expect("現在の総資産")
+    android.tap(home, "取引", bottom=True)
+    transactions = expect("カレンダー表示", lambda nodes: shown(nodes, "すべて"))
+    current = f"{today.year}年{today.month}月"
+    prior = today.replace(day=1) - timedelta(days=1)
+    android.tap(transactions, "前の月")
+    prior_month = expect(f"{prior.year}年{prior.month}月")
+    android.tap(prior_month, "分析", bottom=True)
+    analytics = expect("支出内訳", lambda nodes: shown(nodes, current))
+    android.tap(analytics, "口座", bottom=True)
+    accounts = expect("口座残高の合計")
+    android.tap(accounts, "ホーム", bottom=True)
+    home = expect("現在の総資産")
+    print("PASS four tabs and direct selection resets the month", flush=True)
+
+    android.tap(home, "取引", bottom=True)
+    transactions = expect("すべて", lambda nodes: bool(visible_rows(nodes)))
+    android.tap(transactions, "支出")
+    expense = expect("すべて", lambda nodes: bool(visible_rows(nodes)) and all(i % 3 for i, _ in visible_rows(nodes).values()))
+    rows_before = visible_rows(expense)
+    android.shell("input", "swipe", "360", "1140", "360", "550", "500")
+    scrolled = expect("カレンダー表示", lambda nodes: any(title not in rows_before for title in visible_rows(nodes)))
+    rows_scrolled = visible_rows(scrolled)
+    android.tap(scrolled, "分析", bottom=True)
+    expect("支出内訳")
+    android.back()
+    expect("カレンダー表示", lambda nodes: bool(visible_rows(nodes)) and
+           all(i % 3 for i, _ in visible_rows(nodes).values()) and
+           any(title in rows_scrolled and abs(y - rows_scrolled[title][1]) <= 3 for title, (_, y) in visible_rows(nodes).items()))
+    print("PASS expense filter and list scroll survive Android Back from another tab", flush=True)
+
+    android.shell("input", "swipe", "360", "450", "360", "1320", "500")
+    transactions = expect("すべて")
+    android.tap(transactions, "カレンダー表示")
+    target = f"{current}{2 if today.day == 1 else 1}日"
+    calendar = android.wait_for(target, lambda nodes: any(has(node, target, True) and rect(node) for node in nodes))
+    android.tap(calendar, target, prefix=True)
+
+    def selected_day(nodes):
+        return any(has(node, target, True) and node.get("selected") == "true" and rect(node) for node in nodes)
+
+    calendar = android.wait_for("selected calendar date", selected_day)
+    android.tap(calendar, "収支を記録")
+    expect("取引を登録")
+    android.back()
+    calendar = android.wait_for("selected calendar date after closing editor", selected_day)
+    android.tap(calendar, "口座", bottom=True)
+    expect("口座残高の合計")
+    android.back()
+    calendar = android.wait_for("selected calendar date after Android Back", selected_day)
+    android.tap(calendar, "口座", bottom=True)
+    accounts = expect("口座残高の合計")
+    android.tap(accounts, "取引", bottom=True)
+    expect("すべて", lambda nodes: any(i % 3 == 0 for i, _ in visible_rows(nodes).values()))
+    print("PASS selected calendar date survives Back, direct tab selection resets filter and calendar", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--serial", required=True)
+    parser.add_argument("apk", type=Path)
+    args = parser.parse_args()
+    if not re.fullmatch(r"emulator-\d+", args.serial):
+        parser.error("Use a fresh local emulator serial")
+    android = Android(args.serial)
+    if (android.shell("getprop", "ro.kernel.qemu"), android.shell("getprop", "ro.build.version.sdk"),
+            android.shell("settings", "get", "global", "airplane_mode_on")) != ("1", "29", "1"):
+        raise RuntimeError("Expected an offline Android 10 emulator")
+    today = date.fromisoformat(android.shell("date", "+%Y-%m-%d"))
+    seeded_app(android, args.apk, today)
+    check_navigation(android, today)
+
+
+if __name__ == "__main__":
+    main()
