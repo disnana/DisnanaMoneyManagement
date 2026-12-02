@@ -15,6 +15,8 @@
 
 端末内のExpo版とネイティブ版のストレージはAndroidのアプリIDごとに分かれます。家計移行には書き出したバックアップを使います。実験版から既存サービスへ接続するには、アプリIDとテスト署名に対応するGoogle/Play Integrityの検証環境が必要です。
 
+合成取引1,000件を使ったホスト試験では、Expo `f5aeeab` の書き出しコードが生成した家計JSON v1と旧形式の状態を、Nativeの取込コードが受け取り、全取引を保持しました。Nativeの取込結果を同じv1形式に入れ、Expoの読み取りコードで取引の日付・種別・金額と口座の開始残高を照合しました。Androidのファイル選択やSQLiteへの書き込みを通す相互復元は端末試験で確認します。
+
 Androidの認証クライアントはCredential ManagerのGoogle IDトークン、Android Keystoreの端末鍵、Play IntegrityのCloudプロジェクト、セッションの発行先ノードを使います。Goの `feature/ai-receipt-backend` にある検証コードは `com.disnana.mane_chan` のパッケージを指定し、Googleのaudience・nonceと、アプリ認識・端末認識・リクエストハッシュを検査します。実験版 `com.disnana.mane_chan.native` の接続には、専用ID・テスト署名で成立するGoogle設定、Play Integrity環境、対応ノードが必要です。現在の起動経路は通信を無効にし、オフラインの入力・応答で照合しています。
 
 ## 実験版のセッション保存
