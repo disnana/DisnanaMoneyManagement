@@ -40,10 +40,28 @@ jobs:
           build=(./gradlew --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process
             -PmaneRustAbis=x86_64 :app:assembleDebug :app:assembleReceiptQa)
           build_log="$RUNNER_TEMP/mane-api29-gradle.log"
-          if ! "${build[@]}" 2>&1 | tee "$build_log"; then
-            grep -Fq "could not resolve plugin artifact 'org.jetbrains.kotlin:compose-compiler-gradle-plugin:" "$build_log"
-            "${build[@]}" --refresh-dependencies
-          fi
+          compose_error="could not resolve plugin artifact 'org.jetbrains.kotlin:compose-compiler-gradle-plugin:"
+          delays=(0 15 30)
+          for attempt in "${!delays[@]}"; do
+            sleep "${delays[attempt]}"
+            options=()
+            if (( attempt > 0 )); then options+=(--refresh-dependencies); fi
+            if (( attempt == 2 )); then options+=(--info); fi
+            if "${build[@]}" "${options[@]}" 2>&1 | tee "$build_log"; then break; fi
+            grep -Fq "$compose_error" "$build_log" || exit 1
+            if (( attempt == 2 )); then
+              version=$(sed -nE "s/.*compose-compiler-gradle-plugin:([0-9]+[.][0-9]+[.][0-9]+)'.*/\1/p" "$build_log" | tail -n 1)
+              if [[ -n "$version" ]]; then
+                base="https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/compose-compiler-gradle-plugin/$version"
+                for extension in pom module; do
+                  code=$(curl --silent --head --max-time 8 --output /dev/null --write-out '%{http_code}' \
+                    "$base/compose-compiler-gradle-plugin-$version.$extension") || code=unreachable
+                  printf 'Maven Central Compose plugin %s HTTP: %s\n' "$extension" "$code"
+                done
+              fi
+              exit 1
+            fi
+          done
       - name: Check Japanese navigation and back stack on API 29
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
