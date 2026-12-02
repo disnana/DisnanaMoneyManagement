@@ -160,6 +160,28 @@ def select_fixture(android):
         tap(android, picker_nodes, open_action)
 
 
+def cancel_crop_replacement(android, adjusted, corner):
+    replacement = "選び直す"
+    image = "書類の画像"
+    use_crop = "この範囲を使う"
+
+    def corner_fraction(nodes):
+        x, y = center(find_label(nodes, corner))
+        left, top, right, bottom = rect(find_label(nodes, image))
+        return (x - left) / (right - left), (y - top) / (bottom - top)
+
+    before = corner_fraction(adjusted)
+    tap(android, adjusted, replacement)
+    wait_for(android, "the replacement document picker", bool, packages=DOCUMENT_PICKERS)
+    android.back()
+    restored = expect(android, "画像の範囲を調整", image, corner, replacement, use_crop)
+    after = corner_fraction(restored)
+    if any(abs(original - current) > 0.01 for original, current in zip(before, after)):
+        raise AssertionError(f"Cancelling the replacement changed the crop corner from {before} to {after}")
+    print("PASS receipt QA: cancelling the replacement picker preserves the edited crop", flush=True)
+    return restored
+
+
 def reveal(android, screen, label, *, towards_top=False):
     sizes = re.findall(r"(\d+)x(\d+)", android.shell("wm", "size"))
     if not sizes:
@@ -289,7 +311,8 @@ def check_flow(android):
     left, top, right, bottom = rect(find_label(crop, "書類の画像"))
     end_x, end_y = x + (right - left) // 12, y + (bottom - top) // 12
     android.shell("input", "swipe", str(x), str(y), str(end_x), str(end_y), "500")
-    adjusted = expect(android, "画像の範囲を調整", "この範囲を使う")
+    adjusted = expect(android, "画像の範囲を調整", "この範囲を使う", "書類の画像", corner, "選び直す")
+    adjusted = cancel_crop_replacement(android, adjusted, corner)
     android.capture("receipt-qa-crop-adjusted")
     tap(android, adjusted, "この範囲を使う")
 
