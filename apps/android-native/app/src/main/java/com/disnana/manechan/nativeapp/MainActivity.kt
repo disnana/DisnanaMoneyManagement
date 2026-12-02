@@ -37,6 +37,7 @@ import com.disnana.manechan.nativeapp.flows.CategorySettingsScreen
 import com.disnana.manechan.nativeapp.flows.FinanceTabCache
 import com.disnana.manechan.nativeapp.flows.HomeScreen
 import com.disnana.manechan.nativeapp.flows.LedgerSettingsScreen
+import com.disnana.manechan.nativeapp.flows.LocalBackButtonHaptics
 import com.disnana.manechan.nativeapp.flows.LedgerOrderSurface
 import com.disnana.manechan.nativeapp.flows.NativeGuide
 import com.disnana.manechan.nativeapp.flows.PlanningScreen
@@ -95,7 +96,10 @@ class ManeContentActivity : FragmentActivity() {
                 }
             }
             ManeTheme(dark) {
-                CompositionLocalProvider(LocalDocumentResults provides documentResults) {
+                CompositionLocalProvider(
+                    LocalDocumentResults provides documentResults,
+                    LocalBackButtonHaptics provides haptics,
+                ) {
                     AppLockGate(lockSession, appLock::unlock, ::synchronizeLock) {
                         NativeRoot(
                             repository = repository,

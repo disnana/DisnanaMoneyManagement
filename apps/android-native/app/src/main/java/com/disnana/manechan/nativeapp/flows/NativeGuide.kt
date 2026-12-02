@@ -220,7 +220,7 @@ internal fun NativeGuide(
                     }
                 }
                 review -> Column(
-                    Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
+                    Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     Text("使い方", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.semantics { heading() })
