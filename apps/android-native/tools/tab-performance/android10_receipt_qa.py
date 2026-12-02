@@ -21,6 +21,8 @@ IMAGE_NAME = "mane-synthetic-receipt-qa.png"
 IMAGE_PATH = f"/sdcard/Download/{IMAGE_NAME}"
 UI_DUMP = "/data/local/tmp/mane-receipt-qa.xml"
 MERCHANT = "端末内QAの合成書類 1"
+TRANSACTION_DATE = "2026-11-24"
+AMOUNT = "120"
 
 
 def check_apk(aapt, apk):
@@ -120,6 +122,10 @@ def launch(android, apk):
     if f"package:{PACKAGE}" in android.shell("pm", "list", "packages", PACKAGE).splitlines():
         raise RuntimeError("Receipt QA requires a fresh installation of its app ID")
     android.run("install", str(apk), timeout=90)
+    start_activity(android)
+
+
+def start_activity(android):
     intent = ("-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", PACKAGE)
     activity = android.shell("cmd", "package", "resolve-activity", "--brief", *intent).splitlines()
     if not activity or not activity[-1].startswith(f"{PACKAGE}/"):
@@ -152,6 +158,64 @@ def select_fixture(android):
         picker_nodes = [node for node in nodes if node.get("package") in DOCUMENT_PICKERS]
         open_action = next(label for label in open_actions if find_label(picker_nodes, label))
         tap(android, picker_nodes, open_action)
+
+
+def reveal(android, screen, label, *, towards_top=False):
+    sizes = re.findall(r"(\d+)x(\d+)", android.shell("wm", "size"))
+    if not sizes:
+        raise AssertionError("Could not read the emulator screen size")
+    width, height = map(int, sizes[-1])
+    lower, upper = height * 4 // 5, height * 2 // 5
+    start, end = (upper, lower) if towards_top else (lower, upper)
+    for _ in range(5):
+        nodes = expect(android, screen, timeout=12.0)
+        if find_label(nodes, label):
+            return nodes
+        android.shell("input", "swipe", str(width // 2), str(start), str(width // 2), str(end), "400")
+    return expect(android, screen, label, timeout=12.0)
+
+
+def post_expense(android):
+    detail = "書類の読み取り結果"
+    expect(android, detail, MERCHANT, TRANSACTION_DATE)
+    preview = f"登録予定 {AMOUNT} 円"
+    confirm = "登録内容を確認"
+    review = reveal(android, detail, confirm)
+    if not find_label(review, preview):
+        raise AssertionError(f"Expected {preview} next to the confirmation button")
+    android.capture("receipt-qa-expense-preview")
+    tap(android, review, confirm)
+
+    reveal(android, detail, "支出の登録", towards_top=True)
+    reveal(android, detail, AMOUNT)
+    save = "支出を登録"
+    form = reveal(android, detail, save)
+    tap(android, form, save)
+    expect(android, detail, "登録済みです。")
+
+
+def verify_expense_in_ledger(android):
+    # Restart before reading the ledger to verify the stored expense, not UI state from the receipt.
+    android.shell("am", "force-stop", PACKAGE)
+    start_activity(android)
+    home = expect(android, "現在の総資産", "取引")
+    tap(android, home, "取引")
+    search = "取引を検索"
+    transactions = expect(android, "レシートを読み取る", search)
+    tap(android, transactions, search)
+    filters = expect(android, search, "内容・メモ・カテゴリ・口座", "支出")
+    tap(android, filters, "支出")
+
+    def posted(nodes):
+        texts = [token for node in nodes for prop in ("text", "content-desc")
+                 for token in re.split(r"[,\n]\s*", node.get(prop, ""))]
+        return find_label(nodes, MERCHANT) and TRANSACTION_DATE in texts and any(
+            text in (f"￥{AMOUNT}", f"¥{AMOUNT}") for text in texts
+        )
+
+    wait_for(android, "the stored synthetic expense for 120 yen", posted)
+    android.capture("receipt-qa-expense-in-ledger")
+    print("PASS receipt QA: 120 yen preview and expense persisted in the ledger after app restart", flush=True)
 
 
 def check_flow(android):
@@ -187,7 +251,7 @@ def check_flow(android):
     summary = expect(android, "解析状況", "端末に保存済み", MERCHANT, timeout=40.0)
     android.capture("receipt-qa-local-result")
     tap(android, summary, MERCHANT)
-    expect(android, "書類の読み取り結果", MERCHANT, "2026-11-24")
+    post_expense(android)
     android.back()
     summary = expect(android, "解析状況", "端末に保存済み", MERCHANT, "戻る")
     tap(android, summary, "戻る")
@@ -197,6 +261,7 @@ def check_flow(android):
     android.back()
     expect(android, "レシートを読み取る")
     print("PASS receipt QA: file picker, crop, 1 CR confirmation, saved result, and Android/header Back", flush=True)
+    verify_expense_in_ledger(android)
 
 
 def main():
