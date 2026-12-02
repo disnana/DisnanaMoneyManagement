@@ -4,6 +4,7 @@ mod jni_bridge;
 mod wire;
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 use unicode_normalization::UnicodeNormalization;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -48,6 +49,17 @@ pub struct CashFlow {
     pub income: i64,
     pub expense: i64,
     pub net: i64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DailyCashFlow {
+    /// Calendar date in YYYY-MM-DD format.
+    pub date: String,
+    pub cash_flow: CashFlow,
+    /// Sum of transferred amounts, excluding transfer fees.
+    pub transfer: i64,
+    /// All transactions on this date, including advances and reimbursements.
+    pub count: usize,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -100,9 +112,33 @@ struct SearchRow {
     fields: [Box<str>; 7],
 }
 
+#[derive(Default)]
+struct DayTotals {
+    cash_flow: Totals,
+    transfer: i128,
+    count: usize,
+}
+
+impl DayTotals {
+    fn add(&mut self, row: &FinanceRow<'_>) {
+        self.cash_flow.add(row);
+        if row.kind == Kind::Transfer {
+            self.transfer += i128::from(row.amount);
+        }
+        self.count += 1;
+    }
+}
+
+struct IndexedDay {
+    date: u32,
+    cumulative: Totals,
+    transfer: i128,
+    count: usize,
+}
+
 pub struct FinanceIndex {
     search_rows: Vec<SearchRow>,
-    day_totals: Vec<(u32, Totals)>,
+    day_totals: Vec<IndexedDay>,
 }
 
 #[derive(Clone, Copy)]
@@ -190,7 +226,7 @@ impl FinanceIndex {
         rows: impl Iterator<Item = Result<FinanceRow<'a>, &'static str>>,
     ) -> Result<Self, &'static str> {
         let mut prepared = Vec::new();
-        let mut totals_by_date = BTreeMap::<u32, Totals>::new();
+        let mut totals_by_date = BTreeMap::<u32, DayTotals>::new();
         for row in rows {
             let row = row?;
             let date = date_key(row.date)?;
@@ -215,9 +251,14 @@ impl FinanceIndex {
         let day_totals = totals_by_date
             .into_iter()
             .map(|(date, totals)| {
-                cumulative.income += totals.income;
-                cumulative.expense += totals.expense;
-                (date, cumulative)
+                cumulative.income += totals.cash_flow.income;
+                cumulative.expense += totals.cash_flow.expense;
+                IndexedDay {
+                    date,
+                    cumulative,
+                    transfer: totals.transfer,
+                    count: totals.count,
+                }
             })
             .collect();
         Ok(Self {
@@ -231,23 +272,59 @@ impl FinanceIndex {
         from: Option<&str>,
         through: Option<&str>,
     ) -> Result<CashFlow, &'static str> {
-        let range = DateRange::parse(from, through)?;
-        if range.from > range.through {
-            return Ok(CashFlow::default());
-        }
+        let range = self.day_bounds(DateRange::parse(from, through)?);
+        self.cash_flow_before(range.end)
+            .difference(self.cash_flow_before(range.start))
+            .checked()
+    }
+
+    /// Returns transaction days in ascending date order within the inclusive range.
+    /// Omitted endpoints are unbounded. Dates with no transactions are omitted.
+    /// Like `cash_flow`, returns an error when a requested amount exceeds i64.
+    pub fn daily_cash_flow(
+        &self,
+        from: Option<&str>,
+        through: Option<&str>,
+    ) -> Result<Vec<DailyCashFlow>, &'static str> {
+        let range = self.day_bounds(DateRange::parse(from, through)?);
+        let mut prior = self.cash_flow_before(range.start);
+        self.day_totals[range]
+            .iter()
+            .map(|day| {
+                let cash_flow = day.cumulative.difference(prior).checked()?;
+                prior = day.cumulative;
+                let transfer = day
+                    .transfer
+                    .try_into()
+                    .map_err(|_| "Daily transfer total exceeds signed 64-bit range")?;
+                let year = day.date / 10_000;
+                let month = day.date / 100 % 100;
+                let day_of_month = day.date % 100;
+                Ok(DailyCashFlow {
+                    date: format!("{year:04}-{month:02}-{day_of_month:02}"),
+                    cash_flow,
+                    transfer,
+                    count: day.count,
+                })
+            })
+            .collect()
+    }
+
+    fn day_bounds(&self, range: DateRange) -> Range<usize> {
         let start = self
             .day_totals
-            .partition_point(|(date, _)| *date < range.from);
+            .partition_point(|day| day.date < range.from);
         let end = self
             .day_totals
-            .partition_point(|(date, _)| *date <= range.through);
-        let prior = |index: usize| {
-            index
-                .checked_sub(1)
-                .map(|index| self.day_totals[index].1)
-                .unwrap_or_default()
-        };
-        prior(end).difference(prior(start)).checked()
+            .partition_point(|day| day.date <= range.through);
+        start..end.max(start)
+    }
+
+    fn cash_flow_before(&self, index: usize) -> Totals {
+        index
+            .checked_sub(1)
+            .map(|index| self.day_totals[index].cumulative)
+            .unwrap_or_default()
     }
 
     /// The caller supplies ledger-visible rows and their resolved category and account labels.

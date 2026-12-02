@@ -11,6 +11,11 @@ integers, and a result outside the signed 64-bit range raises an error. Callers 
 the Kotlin path for fractional or otherwise unsupported legacy inputs and close each
 native index when the snapshot is replaced.
 
+`FinanceIndex::daily_cash_flow(from, through)` reads the given date range from the same
+index in one call. It returns only dates with transactions, in ascending order, with the
+same cash flow as a one-day `cash_flow` query, plus the transfer amount and transaction
+count used by the calendar. It works in ordinary Rust with the `jni` feature disabled.
+
 ## Local checks
 
 From the repository root with Rust 1.85.1 or newer:

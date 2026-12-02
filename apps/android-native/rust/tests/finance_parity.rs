@@ -1,4 +1,4 @@
-use mane_finance::{CashFlow, FinanceIndex, FinanceRow, Kind};
+use mane_finance::{CashFlow, DailyCashFlow, FinanceIndex, FinanceRow, Kind};
 
 fn row(date: &str, kind: Kind, amount: i64) -> FinanceRow<'_> {
     FinanceRow {
@@ -98,6 +98,101 @@ fn aggregate_keeps_i64_exact_and_reports_overflow_without_invalidating_the_index
     assert_eq!(expense.net, -9_007_199_254_740_993);
     assert!(FinanceIndex::build([row("2026-02-29", Kind::Expense, 1)].into_iter()).is_err());
     assert!(FinanceIndex::build([row("2028-02-29", Kind::Expense, 1)].into_iter()).is_ok());
+}
+
+#[test]
+fn daily_cash_flow_matches_one_day_totals_and_keeps_calendar_counts() {
+    let mut transfer = row("2028-02-29", Kind::Transfer, 30_000);
+    transfer.transfer_fee = 110;
+    transfer.platform_transfer_fee = 20;
+    transfer.fx_conversion_fee = -5;
+    let mut refund_transfer = row("2028-02-29", Kind::Transfer, -100);
+    refund_transfer.transfer_fee = -10;
+    let mut advance = row("2028-02-27", Kind::Expense, 2_400);
+    advance.advance = true;
+    let mut reimbursement = row("2028-02-27", Kind::Income, 2_400);
+    reimbursement.reimbursement = true;
+    let core = FinanceIndex::build(
+        [
+            transfer,
+            row("2028-03-01", Kind::Income, 600),
+            advance,
+            row("2028-01-31", Kind::Income, 1_000),
+            row("2028-02-29", Kind::Expense, 850),
+            refund_transfer,
+            reimbursement,
+        ]
+        .into_iter(),
+    )
+    .unwrap();
+
+    let days = core
+        .daily_cash_flow(Some("2028-02-01"), Some("2028-02-29"))
+        .unwrap();
+    assert_eq!(
+        days,
+        [
+            DailyCashFlow {
+                date: "2028-02-27".to_owned(),
+                cash_flow: CashFlow::default(),
+                transfer: 0,
+                count: 2,
+            },
+            DailyCashFlow {
+                date: "2028-02-29".to_owned(),
+                cash_flow: CashFlow {
+                    income: 0,
+                    expense: 975,
+                    net: -975,
+                },
+                transfer: 29_900,
+                count: 3,
+            },
+        ]
+    );
+    for day in days {
+        assert_eq!(
+            core.cash_flow(Some(&day.date), Some(&day.date)),
+            Ok(day.cash_flow)
+        );
+    }
+    assert_eq!(core.daily_cash_flow(None, None).unwrap().len(), 4);
+    assert!(core
+        .daily_cash_flow(Some("2028-03-01"), Some("2028-02-29"))
+        .unwrap()
+        .is_empty());
+    assert!(core.daily_cash_flow(None, Some("2028-02-30")).is_err());
+}
+
+#[test]
+fn daily_cash_flow_checks_overflow_without_invalidating_other_ranges() {
+    let core = FinanceIndex::build(
+        [
+            row("2026-01-01", Kind::Income, i64::MAX),
+            row("2026-01-01", Kind::Income, 1),
+            row("2026-01-02", Kind::Transfer, i64::MAX),
+            row("2026-01-02", Kind::Transfer, 1),
+            row("2026-01-03", Kind::Expense, 9_007_199_254_740_993),
+        ]
+        .into_iter(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        core.daily_cash_flow(None, Some("2026-01-01")),
+        Err("Cash flow exceeds signed 64-bit range")
+    );
+    assert_eq!(
+        core.daily_cash_flow(Some("2026-01-02"), Some("2026-01-02")),
+        Err("Daily transfer total exceeds signed 64-bit range")
+    );
+    assert_eq!(
+        core.cash_flow(Some("2026-01-02"), Some("2026-01-02")),
+        Ok(CashFlow::default())
+    );
+    let days = core.daily_cash_flow(Some("2026-01-03"), None).unwrap();
+    assert_eq!(days[0].cash_flow.expense, 9_007_199_254_740_993);
+    assert_eq!(days[0].count, 1);
 }
 
 #[test]
