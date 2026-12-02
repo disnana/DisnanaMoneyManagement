@@ -42,6 +42,7 @@ internal interface AdmissionDevice {
 internal sealed interface AdmissionAuthorization {
     class Login(val publicKey: String) : AdmissionAuthorization
     class Account(val accessToken: String) : AdmissionAuthorization
+    class Refresh(val sessionId: String) : AdmissionAuthorization
 }
 
 internal class AdmissionOperation(
@@ -89,7 +90,14 @@ internal interface AdmissionSessionStore {
 internal enum class AdmissionResult { SignedIn, AlreadySignedIn, Cancelled }
 internal enum class AdmissionFailure { InvalidCredentials, InvalidResponse, TimedOut, SessionChanged }
 
-internal class AdmissionException(val reason: AdmissionFailure) : Exception(reason.name)
+internal class AdmissionException(
+    val reason: AdmissionFailure,
+    val mayHaveCommitted: Boolean = false,
+) : Exception(reason.name)
+
+/** The endpoint can report a definite rejection or an unavailable connection. */
+internal class AdmissionRejected(val status: Int) : Exception("Admission endpoint rejected the request")
+internal class AdmissionUnavailable(val mayHaveCommitted: Boolean) : Exception("Admission endpoint unavailable")
 
 internal class AdmissionRoutes(val entry: String, issuerOrigins: Map<String, String>) {
     private val direct = issuerOrigins.toMap()
@@ -100,6 +108,7 @@ internal class AdmissionRoutes(val entry: String, issuerOrigins: Map<String, Str
     }
 
     fun assignedOrigin(issuer: String, value: String?): String? {
+        if (!issuerPattern.matches(issuer)) invalidResponse()
         if (value == null || value == entry) return null
         if (direct[issuer] != value) invalidResponse()
         return value
@@ -111,12 +120,13 @@ internal class AndroidAdmission(
     private val google: AdmissionGoogle,
     private val integrity: AdmissionIntegrity,
     private val device: AdmissionDevice,
-    private val endpoint: AdmissionEndpoint,
+    endpoint: AdmissionEndpoint,
     private val store: AdmissionSessionStore,
-    private val elapsedMillis: () -> Long,
+    elapsedMillis: () -> Long,
     private val epochSeconds: () -> Long,
 ) {
     private val serial = Mutex()
+    private val proof = AdmissionProofRequests(device, endpoint, elapsedMillis)
 
     suspend fun signIn(): AdmissionResult = serial.withLock {
         val slot = store.slot()
@@ -140,15 +150,15 @@ internal class AndroidAdmission(
         if (loginBody.size > maximumLoginBytes) fail(AdmissionFailure.InvalidCredentials)
 
         val session = withTimeoutOrNull(admissionMillis) {
-            val (challengeIssuer, body) = proved(
-                slot, routes.entry, null, DeviceProofMethod.POST, "/auth/google", loginBody,
+            val (challengeIssuer, body) = proof.request(
+                routes.entry, null, DeviceProofMethod.POST, "/auth/google", loginBody,
                 AdmissionAuthorization.Login(identity.publicKey),
-            )
+            ) { checkSlot(slot) }
             val next = parseAssignment(body, challengeIssuer, epochSeconds(), routes)
-            val (_, verifiedAccount) = proved(
-                slot, next.origin ?: routes.entry, next.issuer, DeviceProofMethod.GET, "/v1/me", byteArrayOf(),
+            val (_, verifiedAccount) = proof.request(
+                next.origin ?: routes.entry, next.issuer, DeviceProofMethod.GET, "/v1/me", byteArrayOf(),
                 AdmissionAuthorization.Account(next.accessToken),
-            )
+            ) { checkSlot(slot) }
             val subject = readObject(verifiedAccount).opt("subject") as? String ?: invalidResponse()
             if (subject.isBlank() || subject.length > 255 || subject != next.accountId || next.expiresAtSeconds <= epochSeconds()) {
                 invalidResponse()
@@ -166,22 +176,32 @@ internal class AndroidAdmission(
         if (store.slot() != expected) fail(AdmissionFailure.SessionChanged)
     }
 
-    private suspend fun proved(
-        slot: AdmissionSlot,
+}
+
+internal class AdmissionProofRequests(
+    private val device: AdmissionDevice,
+    private val endpoint: AdmissionEndpoint,
+    private val elapsedMillis: () -> Long,
+) {
+    suspend fun request(
         origin: String,
         issuer: String?,
         method: DeviceProofMethod,
         path: String,
         body: ByteArray,
         credentials: AdmissionAuthorization,
+        checkCurrent: suspend () -> Unit,
     ): Pair<String, ByteArray> {
-        checkSlot(slot)
+        checkCurrent()
         val commitment = deviceCommitment(method, path, body)
         val operation = AdmissionOperation(origin, issuer, commitment, credentials)
         val startedAt = elapsedMillis()
-        val received = withTimeoutOrNull(handshakeMillis) { endpoint.challenge(operation) }
-            ?: fail(AdmissionFailure.TimedOut)
-        checkSlot(slot)
+        val received = try {
+            withTimeoutOrNull(handshakeMillis) { endpoint.challenge(operation) }
+        } catch (_: AdmissionUnavailable) {
+            throw AdmissionUnavailable(mayHaveCommitted = false)
+        } ?: fail(AdmissionFailure.TimedOut)
+        checkCurrent()
         val now = elapsedMillis()
         if (now - startedAt >= handshakeMillis) fail(AdmissionFailure.TimedOut)
         val proof = received.challenge
@@ -192,7 +212,7 @@ internal class AndroidAdmission(
             invalidResponse()
         }
         val signature = device.sign(proof.value)
-        checkSlot(slot)
+        checkCurrent()
         val left = try {
             proof.remainingMillis(received.receivedAtMillis, elapsedMillis())
         } catch (_: IllegalArgumentException) {
@@ -200,16 +220,16 @@ internal class AndroidAdmission(
         }
         if (left == 0L) fail(AdmissionFailure.TimedOut)
         val answer = withTimeoutOrNull(left) {
-            checkSlot(slot)
+            checkCurrent()
             endpoint.send(SignedAdmission(operation, proof, signature, body))
-        } ?: fail(AdmissionFailure.TimedOut)
-        checkSlot(slot)
-        if (answer.size !in 1..maximumAdmissionResponseBytes) invalidResponse()
+        } ?: throw AdmissionException(AdmissionFailure.TimedOut, mayHaveCommitted = method == DeviceProofMethod.POST)
+        checkCurrent()
+        if (answer.size > maximumAdmissionResponseBytes || (answer.isEmpty() && path != "/auth/logout")) invalidResponse()
         return proof.issuer to answer
     }
 }
 
-private fun parseAssignment(body: ByteArray, issuer: String, now: Long, routes: AdmissionRoutes): AdmissionSession {
+internal fun parseAssignment(body: ByteArray, issuer: String, now: Long, routes: AdmissionRoutes): AdmissionSession {
     val assignment = readObject(body)
     if (assignment.opt("issuer_node_id") != issuer) invalidResponse()
     val origin = when (val raw = assignment.opt("origin")) {
@@ -241,7 +261,7 @@ private fun parseAssignment(body: ByteArray, issuer: String, now: Long, routes: 
     return AdmissionSession(subject, issuer, origin, sessionId, accessToken, refreshToken, expiresAt)
 }
 
-private fun readObject(raw: ByteArray): JSONObject {
+internal fun readObject(raw: ByteArray): JSONObject {
     if (raw.size !in 1..maximumAdmissionResponseBytes) invalidResponse()
     return try {
         JSONObject(raw.toString(Charsets.UTF_8))

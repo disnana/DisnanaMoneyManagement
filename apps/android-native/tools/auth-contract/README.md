@@ -12,9 +12,18 @@ native=app/src/main/java/com/disnana/manechan/nativeapp
 json=/path/to/json-20250107.jar
 coroutines=/path/to/kotlinx-coroutines-core-jvm.jar
 kotlinc -classpath "$json:$coroutines" \
-  "$native/proof/DeviceProof.kt" "$native/auth/AndroidAdmission.kt" \
-  tools/auth-contract/AdmissionFixture.kt -include-runtime -d "$qa_dir/admission.jar"
-java -cp "$qa_dir/admission.jar:$json:$coroutines" com.disnana.manechan.nativeapp.auth.AdmissionFixtureKt
+  "$native/proof/DeviceProof.kt" "$native"/auth/*.kt \
+  tools/auth-contract/*.kt -include-runtime -d "$qa_dir/admission.jar"
+for fixture in AdmissionFixture SessionLifecycleFixture; do
+  java -cp "$qa_dir/admission.jar:$json:$coroutines" "com.disnana.manechan.nativeapp.auth.${fixture}Kt"
+done
 ```
 
 JDK 17以上で、一時的なP-256とEd25519の鍵を使って合成応答を検証します。16ケースに、入口・直接ノードでの正常な入場、アカウント選択の取消、送信後の中断、チャレンジ期限、異なるアカウントやセッションの拒否、別処理との保存競合を含みます。
+
+
+## セッションの更新と終了
+
+アクセストークンの有効期限まで10秒未満で更新します。認証済みリクエストが401で拒否された場合は、拒否されたときの保存世代を指定して更新できます。同時に複数の呼び出しがあっても、すでに更新されたセッションを再利用します。
+
+直接ノードが必要な場合は、入口から候補を取得し、許可された発行ノードとHTTPSオリジンを照合します。更新先が通信を始める前に応答不能と確定した場合は、別の許可ノードを一度だけ試します。更新・ログアウトの送信後に結果が不明な場合は、その応答を待つ処理が失敗し、自動再送しません。更新結果のセッションIDとアカウントIDは以前と同じものを受理します。古い世代の応答でセッションを復元したり、新しいアカウントをログアウトしたりしないことを確認します。
