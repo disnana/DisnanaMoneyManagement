@@ -663,7 +663,7 @@ private fun AccountDetailMonthBar(month: YearMonth, onChange: ((YearMonth) -> Un
         }
         return
     }
-    HomeMonthActions(month, onChange) { selectingMonth = true }
+    HomeMonthActions(month, onChange, actionSize = 44.dp) { selectingMonth = true }
     if (selectingMonth) FinanceMonthPicker(month, onCancel = { selectingMonth = false }) { selected ->
         selectingMonth = false
         onChange(selected)
