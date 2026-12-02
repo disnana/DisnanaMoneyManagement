@@ -22,6 +22,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -138,7 +141,13 @@ internal fun TransactionAttachmentsScreen(
                         Text("${attachment.file.extension.uppercase()} · ${sizeKiB} KiB")
                     },
                     trailingContent = {
-                        TextButton(onClick = { confirmRemoval = attachment.name }, enabled = !busy) { Text("削除") }
+                        TextButton(
+                            onClick = { confirmRemoval = attachment.name },
+                            enabled = !busy,
+                            modifier = Modifier.semantics { contentDescription = "画像 $index を削除" },
+                        ) {
+                            Text("削除", Modifier.clearAndSetSemantics {})
+                        }
                     },
                 )
                 HorizontalDivider()
