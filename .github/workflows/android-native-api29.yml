@@ -10,6 +10,7 @@ on:
       - apps/android-native/app/**
       - apps/android-native/rust/**
       - apps/android-native/tools/tab-performance/*.py
+      - apps/android-native/tools/auth-contract/android/**
 
 permissions:
   contents: read
@@ -91,17 +92,21 @@ jobs:
           adb -s emulator-5554 emu gsm data unregistered
           adb -s emulator-5554 shell settings put global airplane_mode_on 1
           set +x
+          failed=false
           if ! python3 tools/tab-performance/android10_navigation.py --serial emulator-5554 \
               --screenshots "$RUNNER_TEMP/mane-api29-ui" app/build/outputs/apk/debug/app-debug.apk; then
-            adb -s emulator-5554 shell dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' || true
-            adb -s emulator-5554 logcat -b crash -d -t 30 || true
-            exit 1
+            failed=true
           fi
           mapfile -t receipt_apks < <(find app/build/outputs/apk/receiptQa -maxdepth 1 -type f -name '*.apk')
-          [[ "${#receipt_apks[@]}" == 1 ]]
-          if ! MANE_RUN_RECEIPT_QA=1 python3 tools/tab-performance/android10_receipt_qa.py --serial emulator-5554 \
-              --aapt "$ANDROID_HOME/build-tools/36.0.0/aapt" --screenshots "$RUNNER_TEMP/mane-api29-receipt-qa" \
-              "${receipt_apks[0]}"; then
+          if [[ "${#receipt_apks[@]}" != 1 ]] || ! MANE_RUN_RECEIPT_QA=1 python3 tools/tab-performance/android10_receipt_qa.py \
+              --serial emulator-5554 --aapt "$ANDROID_HOME/build-tools/36.0.0/aapt" \
+              --screenshots "$RUNNER_TEMP/mane-api29-receipt-qa" "${receipt_apks[0]}"; then
+            failed=true
+          fi
+          if ! JAVA_HOME="$JAVA_HOME_21_X64" bash tools/auth-contract/android/run-api29.sh emulator-5554; then
+            failed=true
+          fi
+          if [[ "$failed" == true ]]; then
             adb -s emulator-5554 shell dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' || true
             adb -s emulator-5554 logcat -b crash -d -t 30 || true
             exit 1
