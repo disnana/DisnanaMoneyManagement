@@ -23,6 +23,13 @@ DISPLAY_DURATION = re.compile(r"\+(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?(?
 DISPLAY_LOG_LIMIT = 1024
 DISPLAY_READ_TIMEOUT = 5
 DISPLAY_WINDOW_US = 60_000_000
+TAB_ORDER = ("transactions", "analytics", "accounts", "home")
+TAB_COUNTERS = {
+    "frames": r"^Total frames rendered:\s*(\d+)",
+    "janky_frames": r"^Janky frames:\s*(\d+)",
+    "p50_ms": r"^50th percentile:\s*(\d+)ms\s*$",
+    "p95_ms": r"^95th percentile:\s*(\d+)ms\s*$",
+}
 COUNTERS = {
     "total_time_ms": r"^TotalTime:\s*(\d+)\s*$",
     "wait_time_ms": r"^WaitTime:\s*(\d+)\s*$",
@@ -57,6 +64,54 @@ def idle_cpu_percent(top, pids):
 def full_component(component):
     package, activity = COMPONENT.fullmatch(component).groups()
     return f"{package}/{package + activity if activity.startswith('.') else activity}"
+
+
+def tab_coordinates(value):
+    fields = value.split(":")
+    if len(fields) != len(TAB_ORDER) or any(re.fullmatch(r"[0-9]{1,5},[0-9]{1,5}", field) is None for field in fields):
+        raise argparse.ArgumentTypeError("Use four x,y pairs in transactions:analytics:accounts:home order")
+    points = {tab: tuple(map(int, field.split(","))) for tab, field in zip(TAB_ORDER, fields)}
+    if len(set(points.values())) != len(TAB_ORDER):
+        raise argparse.ArgumentTypeError("Each tab requires a distinct tap position")
+    return points
+
+
+def window_counters(stats, component):
+    target = full_component(component)
+    windows = re.split(r"^Window:\s*(\S+)\s*$", stats, flags=re.MULTILINE)
+    matches = [body for name, body in zip(windows[1::2], windows[2::2])
+               if COMPONENT.fullmatch(name) and full_component(name) == target]
+    source = matches[0] if len(matches) == 1 else ""
+    counts = {key: measured(pattern, source) for key, pattern in TAB_COUNTERS.items()}
+    if not source:
+        status = "window_missing_or_ambiguous"
+    elif counts["frames"] is None or counts["janky_frames"] is None or counts["janky_frames"] > counts["frames"]:
+        status = "invalid_counters"
+    else:
+        status = "ok" if counts["frames"] else "no_frames"
+    if status != "ok":
+        counts["p50_ms"] = counts["p95_ms"] = None
+    return status, counts
+
+
+def capture_tabs(android, output, stem, variant, pair, slot, package, component, coordinates, settle, pids, visits):
+    previous = "home"
+    for visit in range(1, visits + 1):
+        for tab, (x, y) in coordinates.items():
+            android.shell("dumpsys", "gfxinfo", package, "reset")
+            android.shell("input", "tap", str(x), str(y))
+            time.sleep(settle)
+            stats = android.shell("dumpsys", "gfxinfo", package, "framestats")
+            capture = f"{stem}-tabs-{visit:02}-{previous}-to-{tab}"
+            output.joinpath(capture + "-framestats.txt").write_text(stats, encoding="utf-8")
+            status, counts = window_counters(stats, component)
+            if android.pids(package) != pids:
+                status = "process_changed"
+            yield {"variant": variant, "pair": pair, "slot": slot, "visit": visit, "from_tab": previous,
+                   "to_tab": tab, "status": status, **counts, "capture": capture}
+            if status == "process_changed":
+                return
+            previous = tab
 
 
 def display_timing(log, marker, component):
@@ -207,12 +262,20 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--pairs", type=int, default=6)
     parser.add_argument("--settle", type=float, default=2.0, help="Delay after each launch before memory/frame capture")
+    parser.add_argument("--expo-tabs", type=tab_coordinates, help="Optional x,y positions, transactions:analytics:accounts:home")
+    parser.add_argument("--native-tabs", type=tab_coordinates, help="Optional x,y positions, transactions:analytics:accounts:home")
+    parser.add_argument("--tab-visits", type=int, default=2, help="Number of tab circuits after each launch pair")
     args = parser.parse_args()
     matches = [COMPONENT.fullmatch(component) for component in (args.expo, args.native)]
     if any(match is None for match in matches) or not 1 <= args.pairs <= 50 or not 0.25 <= args.settle <= 30:
         parser.error("Use PACKAGE/ACTIVITY components, 1–50 pairs and a 0.25–30 second settle")
     expo_package, native_package = (match[1] for match in matches)
     content = {"expo": args.expo_content, "native": args.native_content}
+    tabs = {"expo": args.expo_tabs, "native": args.native_tabs}
+    if any(tabs.values()) and (not all(tabs.values()) or not all(content.values())):
+        parser.error("Tab measurement needs coordinates and the content activity for both apps")
+    if not 2 <= args.tab_visits <= 5:
+        parser.error("Use 2–5 tab visits to include both first visits and revisits")
     for variant, package in (("expo", expo_package), ("native", native_package)):
         component = content[variant]
         match = COMPONENT.fullmatch(component) if component else None
@@ -246,12 +309,21 @@ def main():
                            **android.package_info(package)}
                  for variant, (component, package, build) in apps.items()},
     }
+    if all(tabs.values()):
+        sizes = re.findall(r"^(?:Physical|Override) size:\s*(\d+)x(\d+)\s*$", manifest["display"]["size"], re.MULTILINE)
+        if not sizes:
+            parser.error("Cannot determine the input bounds from Android wm size")
+        width, height = map(int, sizes[-1])
+        if any(x >= width or y >= height for points in tabs.values() for x, y in points.values()):
+            parser.error("Tab coordinates must be inside the current portrait display")
+        manifest["tabs"] = {"order": TAB_ORDER, "visits": args.tab_visits, "coordinates": tabs}
     args.output.mkdir(parents=True, exist_ok=False)
     args.output.joinpath("manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     for _, package, _ in apps.values():
         android.shell("am", "force-stop", package)
 
     rows = []
+    tab_rows = []
 
     def record(row):
         with args.output.joinpath("samples.csv").open("a", encoding="utf-8", newline="") as file:
@@ -277,9 +349,19 @@ def main():
                 time.sleep(0.5)
                 prior = android.pids(package)
                 android.shell("dumpsys", "gfxinfo", package, "reset", optional=True)
-                record(capture(android, args.output, stem + "-same-process", variant, pair, slot, "same_process",
-                                    component, package, args.settle, prior, tuple(cold["observed_pids"].split()),
-                                    content_component=content[variant]))
+                resumed = capture(android, args.output, stem + "-same-process", variant, pair, slot, "same_process",
+                                  component, package, args.settle, prior, tuple(cold["observed_pids"].split()),
+                                  content_component=content[variant])
+                record(resumed)
+                if tabs[variant] and cold["status"] == resumed["status"] == "ok":
+                    for row in capture_tabs(android, args.output, stem, variant, pair, slot, package, content[variant],
+                                            tabs[variant], args.settle, prior, args.tab_visits):
+                        with args.output.joinpath("tabs.csv").open("a", encoding="utf-8", newline="") as file:
+                            writer = csv.DictWriter(file, fieldnames=row.keys())
+                            if not tab_rows:
+                                writer.writeheader()
+                            writer.writerow(row)
+                        tab_rows.append(row)
             finally:
                 android.shell("am", "force-stop", package)
     for variant in apps:
