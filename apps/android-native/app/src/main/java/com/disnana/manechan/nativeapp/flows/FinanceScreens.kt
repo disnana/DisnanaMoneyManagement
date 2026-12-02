@@ -67,6 +67,8 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
@@ -305,7 +307,8 @@ internal fun TransactionsScreen(
             }
         }
         if (!calendar) item {
-            FinanceSegment(listOf("all" to "すべて", "expense" to "支出", "income" to "収入", "transfer" to "振替"), filter, onFilterChange)
+            FinanceSegment(listOf("all" to "すべて", "expense" to "支出", "income" to "収入", "transfer" to "振替"),
+                filter, prominent = true, onSelect = onFilterChange)
             Spacer(Modifier.height(10.dp))
         }
         item {
@@ -994,16 +997,43 @@ internal fun FinanceDivider() {
 }
 
 @Composable
-internal fun FinanceSegment(options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
-    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant, CircleShape).padding(3.dp)) {
-        options.forEach { (value, label) ->
-            val active = selected == value
-            Surface(modifier = Modifier.weight(1f).heightIn(min = 38.dp), shape = CircleShape,
-                color = if (active) MaterialTheme.colorScheme.primary else Color.Transparent,
-                onClick = { onSelect(value) }) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(label, color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal, fontSize = 14.sp, maxLines = 1)
+internal fun FinanceSegment(
+    options: List<Pair<String, String>>, selected: String, prominent: Boolean = false, onSelect: (String) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val dark = colors.background.luminance() < 0.5f
+    val activeIndex = options.indexOfFirst { it.first == selected }
+    val separatorWidth = with(LocalDensity.current) { 2.toDp() }
+    Row(Modifier.fillMaxWidth().background(colors.surfaceVariant, CircleShape).padding(3.dp)) {
+        options.forEachIndexed { index, (value, label) ->
+            val active = index == activeIndex
+            val separator = index > 0 && index != activeIndex && index - 1 != activeIndex
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.width(separatorWidth).height(20.dp).background(
+                    if (separator) colors.onSurfaceVariant.copy(alpha = 0.35f) else Color.Transparent,
+                ))
+                Surface(
+                    modifier = Modifier.weight(1f).heightIn(min = 36.dp).semantics {
+                        this.selected = active
+                        role = Role.Button
+                    },
+                    shape = CircleShape,
+                    shadowElevation = if (active && !dark) 2.dp else 0.dp,
+                    color = when {
+                        !active -> Color.Transparent
+                        prominent -> colors.primary
+                        dark -> Color.White.copy(alpha = 0.2f)
+                        else -> colors.surface
+                    },
+                    onClick = { onSelect(value) },
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(label, color = when {
+                            !active -> colors.onSurfaceVariant
+                            prominent -> colors.onPrimary
+                            else -> colors.onSurface
+                        }, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, fontSize = 14.sp, maxLines = 1)
+                    }
                 }
             }
         }

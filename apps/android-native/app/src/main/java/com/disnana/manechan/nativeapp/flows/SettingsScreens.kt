@@ -146,14 +146,7 @@ fun SettingsScreen(
 
         item {
             SettingsSection("外観")
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                appearances.forEach { (id, label) ->
-                    FilterChip(
-                        selected = appearance == id, onClick = { onAppearanceChange(id) },
-                        label = { Text(label) }, modifier = Modifier.weight(1f),
-                    )
-                }
-            }
+            FinanceSegment(appearances, appearance, onSelect = onAppearanceChange)
             SettingsCaption("「自動」は端末の設定に合わせます。")
         }
 

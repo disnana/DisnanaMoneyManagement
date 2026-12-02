@@ -199,6 +199,29 @@ def check_guide(android):
     print("PASS guide steps open their full-size previews and compact back buttons return through Settings", flush=True)
 
 
+def check_appearance(android):
+    def open_appearance():
+        home = android.wait_for("Home", lambda nodes: shown(nodes, "現在の総資産"))
+        android.tap(home, "設定")
+        android.wait_for("Settings", lambda nodes: shown(nodes, "使い方"))
+        android.shell("input", "swipe", "360", "1240", "360", "510", "500")
+        return android.wait_for("Appearance", lambda nodes: all(shown(nodes, label) for label in ("自動", "ライト", "ダーク")))
+
+    def selected(nodes, label):
+        return any(has(node, label) and (node.get("selected") == "true" or node.get("checked") == "true") for node in nodes)
+
+    android.tap(open_appearance(), "ダーク")
+    android.wait_for("Dark selected", lambda nodes: selected(nodes, "ダーク"))
+    android.back()
+    appearance = open_appearance()
+    if not selected(appearance, "ダーク"):
+        raise AssertionError("Dark selection was lost after Android Back")
+    android.tap(appearance, "自動")
+    android.wait_for("Automatic selected", lambda nodes: selected(nodes, "自動"))
+    android.back()
+    print("PASS Settings appearance selection recovered after Android Back", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True)
@@ -213,6 +236,7 @@ def main():
     today = date.fromisoformat(android.shell("date", "+%Y-%m-%d"))
     seeded_app(android, args.apk, today)
     check_guide(android)
+    check_appearance(android)
     check_navigation(android, today)
 
 

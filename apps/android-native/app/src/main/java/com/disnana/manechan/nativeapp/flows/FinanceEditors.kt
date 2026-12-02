@@ -390,7 +390,9 @@ fun TransactionEditorScreen(
             FinanceInput("メモ（任意）", memo, { memo = it }, Glyph.Text, "補足があれば入力", oneLine = false)
         }
         if (kind != "transfer") FinanceCard {
-            Box(Modifier.padding(8.dp)) { FinanceSegment(listOf("personal" to "個人", "business" to "事業"), usage) { usage = it } }
+            Box(Modifier.padding(8.dp)) {
+                FinanceSegment(listOf("personal" to "個人", "business" to "事業"), usage, prominent = true) { usage = it }
+            }
         }
         if (kind == "expense") FinanceCard {
             FinanceSwitch("立て替え（あとで回収）", advance) { advance = it }
