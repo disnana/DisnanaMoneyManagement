@@ -267,13 +267,10 @@ internal fun TransactionsScreen(
     val ledger = activeLedgerId.orEmpty()
     var filter by rememberSaveable { mutableStateOf("all") }
     var calendar by rememberSaveable { mutableStateOf(false) }
-    var selectedDay by rememberSaveable { mutableStateOf("") }
-    val day = selectedDay.takeIf { it.startsWith("$month-") }.orEmpty()
-    val changeMonth: (YearMonth) -> Unit = { selected ->
-        if (selected != month) selectedDay = ""
-        onMonthChange(selected)
-    }
-    val monthRows = data.monthRows
+    var pickedDay by rememberSaveable { mutableStateOf("") }
+    val today = LocalDate.now()
+    val selected = selectedCalendarDate(month, pickedDay, today)
+    val day = selected.toString()
     val days = remember(data, calendar, day, filter) {
         when {
             calendar -> data.days[day]?.let { mapOf(day to it) }.orEmpty()
@@ -285,11 +282,11 @@ internal fun TransactionsScreen(
 
     FinanceList(
         "取引",
-        listModifier = Modifier.monthHorizontalSwipe(month, Triple(ledger, calendar, filter), haptics, changeMonth),
+        listModifier = Modifier.monthHorizontalSwipe(month, Triple(ledger, calendar, filter), haptics, onMonthChange),
         actions = {
             if (onReceipt != null) FinanceIconAction("レシートを読み取る", Glyph.Receipt, onReceipt, outlined = false)
             if (onSearch != null) FinanceIconAction("取引を検索", Glyph.Search, onSearch, outlined = false)
-            FinanceIconAction("一覧表示", Glyph.List, { calendar = false }, outlined = false, selected = !calendar)
+            FinanceIconAction("一覧表示", Glyph.List, { calendar = false; pickedDay = "" }, outlined = false, selected = !calendar)
             FinanceIconAction("カレンダー表示", Glyph.Calendar, { calendar = true }, outlined = false, selected = calendar)
         },
     ) {
@@ -299,12 +296,12 @@ internal fun TransactionsScreen(
                 filter = it
             }
         }
-        item { CashFlowCard(month, data.monthTotals, changeMonth, showNetSign = false) }
+        item { CashFlowCard(month, data.monthTotals, onMonthChange, showNetSign = false) }
         if (calendar) item {
-            FinanceMonthCalendar(month, monthRows, day) { selectedDay = if (day == it) "" else it }
+            TransactionCalendar(month, data.days, selected, today, haptics) { pickedDay = it.toString() }
         }
         if (days.isEmpty()) item {
-            FinanceCard { EmptyFinanceRow(if (calendar && day.isEmpty()) "日付を選択" else "${monthLabel(month)}の該当する取引はありません") }
+            FinanceCard { EmptyFinanceRow(if (calendar) "この日の取引はありません" else "${monthLabel(month)}の該当する取引はありません") }
         }
         items(days.entries.toList(), key = { it.key }) { (date, rows) ->
             val parsed = dateOf(rows.first())
@@ -863,39 +860,6 @@ private fun androidx.compose.foundation.layout.RowScope.FinanceMoneyStat(
         if (homeStyle) Text(value, color = amountColor(colorAmount), fontSize = 16.sp,
             fontWeight = FontWeight.Bold, maxLines = 1, style = TextStyle(fontFeatureSettings = "tnum"))
         else Text(value, color = amountColor(colorAmount), fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-    }
-}
-
-@Composable
-private fun FinanceMonthCalendar(month: YearMonth, rows: List<JSONObject>, selected: String, onSelected: (String) -> Unit) {
-    val start = month.atDay(1).dayOfWeek.value % 7
-    val recorded = rows.map { it.field("date") }.toSet()
-    FinanceCard {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp)) {
-            listOf("日", "月", "火", "水", "木", "金", "土").forEach { symbol ->
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    Text(symbol, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-        (0 until (start + month.lengthOfMonth() + 6) / 7).forEach { week ->
-            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
-                repeat(7) { column ->
-                    val day = week * 7 + column - start + 1
-                    val date = if (day in 1..month.lengthOfMonth()) month.atDay(day).toString() else null
-                    if (date == null) Spacer(Modifier.weight(1f).heightIn(min = 44.dp))
-                    else Box(
-                        Modifier.weight(1f).heightIn(min = 44.dp)
-                            .background(if (selected == date) MaterialTheme.colorScheme.primaryContainer else Color.Transparent, CircleShape)
-                            .clickable { onSelected(date) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(day.toString(), color = if (date in recorded) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurface, fontWeight = if (date in recorded) FontWeight.Bold else FontWeight.Normal)
-                    }
-                }
-            }
-        }
     }
 }
 
