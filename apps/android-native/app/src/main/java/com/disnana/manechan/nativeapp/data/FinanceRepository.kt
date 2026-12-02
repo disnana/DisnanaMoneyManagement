@@ -109,7 +109,7 @@ class FinanceRepository(context: Context) : Closeable {
         db: SQLiteDatabase, snapshot: Snapshot, transactions: List<JSONObject>,
         expected: JSONObject? = null, validateExisting: Boolean = true, monemyAccountId: String? = null,
     ): JSONObject {
-        val entries = snapshot.transactions.associateBy { it.data.getString("id") }
+        val entries = if (transactions.size > 1) snapshot.transactions.associateBy { it.data.getString("id") } else null
         if (expected != null && transactions.none { FinanceDomain.string(it, "id") == expected.optString("id") }) {
             throw FinanceConflictException()
         }
@@ -118,7 +118,11 @@ class FinanceRepository(context: Context) : Closeable {
             require(!patch.has("id") || FinanceDomain.string(patch, "id") != null) { FinanceDomain.invalidData }
             val id = FinanceDomain.string(patch, "id") ?: freshId("tx")
             require(seen.add(id)) { "取引IDが重複しています。" }
-            val original = entries[id]
+            val original = if (entries == null) {
+                snapshot.transactions.firstOrNull { it.data.getString("id") == id }
+            } else {
+                entries[id]
+            }
             if (!sameJson(original?.data, expected?.takeIf { it.optString("id") == id })) throw FinanceConflictException()
             val row = merged(original?.data ?: JSONObject(), patch, clearedFields = transactionOptionalFields).put("id", id)
             if (!row.has("categoryId")) row.put("categoryId", when (row.optString("type")) {
@@ -154,10 +158,15 @@ class FinanceRepository(context: Context) : Closeable {
             val ledgerId = FinanceDomain.transactionLedger(row, accounts, ledgers).getString("id")
             writeTransaction(db, row, ledgerId, position)
         }
-        val additions = changes.filter { (_, previous) -> previous == null }.map { it.first }
         val updated = changes.associate { (row, _) -> row.getString("id") to row }
-        val existing = snapshot.transactions.map { row -> updated[row.data.getString("id")] ?: row.data }
-        return snapshot.state.put("transactions", JSONArray(additions + existing))
+        val savedRows = JSONArray()
+        for ((row, previous) in changes) {
+            if (previous == null) savedRows.put(row)
+        }
+        for (row in snapshot.transactions) {
+            savedRows.put(updated[row.data.getString("id")] ?: row.data)
+        }
+        return snapshot.state.put("transactions", savedRows)
     }
 
     @Synchronized
