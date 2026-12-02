@@ -44,7 +44,8 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
             'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'emulator' 'system-images;android-29;default;x86_64'
           rustup target add x86_64-linux-android
-          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" ./gradlew --no-daemon :app:assembleRelease -PmaneRustAbis=x86_64
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" ./gradlew --no-daemon --max-workers=2 \
+            -Pkotlin.compiler.execution.strategy=in-process :app:assembleRelease -PmaneRustAbis=x86_64
       - name: Build pinned Expo release for x86_64
         working-directory: expo-baseline/apps/mobile
         env:
@@ -126,5 +127,16 @@ jobs:
         with:
           name: api29-synthetic-screenshots
           path: ${{ runner.temp }}/measurement/screenshots
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Save synthetic performance measurements
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: api29-synthetic-performance
+          path: |
+            ${{ runner.temp }}/measurement/evidence/manifest.json
+            ${{ runner.temp }}/measurement/evidence/samples.csv
+            ${{ runner.temp }}/measurement/evidence/tabs.csv
           if-no-files-found: error
           retention-days: 3

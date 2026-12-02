@@ -17,8 +17,13 @@ internal fun yen(value: Number): String {
     return if (amount < 0) "-¥$formatted" else "¥$formatted"
 }
 
+// NumberFormat is mutable. Each calling thread retains its own formatter.
+private val yenFormatter = object : ThreadLocal<NumberFormat>() {
+    override fun initialValue(): NumberFormat = NumberFormat.getIntegerInstance(Locale.JAPAN)
+}
+
 private fun yenMagnitude(amount: Double): String =
-    NumberFormat.getIntegerInstance(Locale.JAPAN).format(abs(roundLikeJs(amount)))
+    requireNotNull(yenFormatter.get()).format(abs(roundLikeJs(amount)))
 
 internal fun transactionListAmount(type: String, amount: Double): String {
     if (amount == 0.0) return yen(0)

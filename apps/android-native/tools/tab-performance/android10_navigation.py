@@ -150,7 +150,7 @@ def check_navigation(android, today):
     android.tap(analytics, "口座", bottom=True)
     accounts = expect("口座残高の合計")
     android.capture("accounts")
-    accounts = check_account_order(android)
+    accounts = check_account_detail(android, today, check_account_order(android))
     android.tap(accounts, "ホーム", bottom=True)
     home = expect("現在の総資産")
     print("PASS four tabs and direct selection resets the month", flush=True)
@@ -246,6 +246,66 @@ def check_account_order(android):
     android.capture("accounts-order-persisted")
     print("PASS account drag order is restored by Cancel and persisted by Done across a cold relaunch", flush=True)
     return persisted
+
+
+def check_account_detail(android, today, accounts):
+    bank = "合成銀行"
+    current = f"年月を選ぶ {today.year}年{today.month}月"
+    prior = today.replace(day=1) - timedelta(days=1)
+    previous = f"年月を選ぶ {prior.year}年{prior.month}月"
+
+    def listed():
+        return android.wait_for("Accounts after returning from detail", lambda nodes:
+                                shown(nodes, "口座残高の合計") and shown(nodes, bank))
+
+    def detail(group):
+        return android.wait_for(f"Account detail in {group}", lambda nodes:
+                                shown(nodes, "現在の残高") and shown(nodes, "家計グループ") and
+                                shown(nodes, group) and not shown(nodes, "事業"))
+
+    def select_group(nodes, group):
+        android.tap(nodes, "家計グループ")
+        picker = android.wait_for("Account house ledger picker", lambda rows:
+                                  all(shown(rows, name) for name in ("個人", "家庭", "事業")))
+        android.tap(picker, group)
+        return detail(group)
+
+    android.tap(accounts, bank)
+    personal = detail("個人")
+    android.capture("account-detail")
+    android.tap(personal, "前月")
+    earlier = android.wait_for("Previous account month without transactions", lambda nodes:
+                               shown(nodes, previous) and shown(nodes, "この月の取引はありません"))
+    android.tap(earlier, previous)
+    month_name = f"{today.month}月"
+    picker = android.wait_for("Account month picker", lambda nodes:
+                              all(shown(nodes, label) for label in ("年月を選ぶ", "適用", month_name)))
+    if prior.year != today.year:
+        android.tap(picker, "翌年")
+        picker = android.wait_for("Current year in account month picker", lambda nodes:
+                                  shown(nodes, f"{today.year}年。年を変更") and shown(nodes, month_name))
+    android.tap(picker, month_name)
+    picker = android.wait_for("Current account month selected", lambda nodes:
+                              shown(nodes, f"{today.year}年{today.month}月") and shown(nodes, "適用"))
+    android.tap(picker, "適用")
+    personal = android.wait_for("Applied account month", lambda nodes:
+                                shown(nodes, "現在の残高") and shown(nodes, current))
+
+    household = select_group(personal, "家庭")
+    android.capture("account-detail-household")
+    android.tap(household, "戻る")
+    listed()
+    android.shell("am", "force-stop", PACKAGE)
+    launch_installed_app(android)
+    home = android.wait_for("Home after saving account ledger", lambda nodes:
+                            shown(nodes, "現在の総資産"))
+    android.tap(home, "口座", bottom=True)
+    android.tap(listed(), bank)
+    personal = select_group(detail("家庭"), "個人")
+    android.tap(personal, "戻る")
+    result = listed()
+    print("PASS account detail changes month, returns to Accounts and persists the selected ledger across a cold relaunch", flush=True)
+    return result
 
 
 def check_guide(android):

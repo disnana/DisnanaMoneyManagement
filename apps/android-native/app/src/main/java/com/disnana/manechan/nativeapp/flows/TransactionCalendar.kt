@@ -54,14 +54,14 @@ import java.time.YearMonth
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 
 private val weekdays = listOf("月", "火", "水", "木", "金", "土", "日")
+private val emptyCalendarTotals = TransactionDayTotals(CashFlow(0.0, 0.0), 0.0, 0)
 
 @Composable
 internal fun TransactionCalendar(
     month: YearMonth,
-    rowsByDate: Map<String, List<JSONObject>>,
+    totalsByDate: Map<String, TransactionDayTotals>,
     selected: LocalDate,
     today: LocalDate,
     haptics: Boolean,
@@ -75,6 +75,7 @@ internal fun TransactionCalendar(
     }
     val view = LocalView.current
     val weeks = remember(month) { calendarDates(month).chunked(7) }
+    val yen = remember { NumberFormat.getNumberInstance(Locale.JAPAN).apply { roundingMode = RoundingMode.HALF_UP } }
     val colors = MaterialTheme.colorScheme
     fun weekdayColor(column: Int): Color = when (column) {
         5 -> colors.primary
@@ -106,8 +107,8 @@ internal fun TransactionCalendar(
                                     column >= 5 -> weekdayColor(column)
                                     else -> colors.onSurface
                                 }
-                                CalendarCell(cell, date, holiday, rowsByDate[key].orEmpty(), selected == date,
-                                    today == date, dayColor) {
+                                CalendarCell(cell, date, holiday, totalsByDate[key] ?: emptyCalendarTotals, yen,
+                                    selected == date, today == date, dayColor) {
                                     if (haptics) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                     onSelected(date)
                                 }
@@ -126,7 +127,8 @@ private fun CalendarCell(
     modifier: Modifier,
     date: LocalDate,
     holiday: String?,
-    rows: List<JSONObject>,
+    totals: TransactionDayTotals,
+    yen: NumberFormat,
     active: Boolean,
     today: Boolean,
     dayColor: Color,
@@ -135,10 +137,9 @@ private fun CalendarCell(
     val colors = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val totals = remember(rows) { cashFlow(rows) }
-    val transfer = remember(rows) { rows.sumOf { if (it.field("type") == "transfer") it.amount() else 0.0 } }
-    val yen = remember { NumberFormat.getNumberInstance(Locale.JAPAN).apply { roundingMode = RoundingMode.HALF_UP } }
-    val label = "${calendarDateLabel(date, holiday)} ${rows.size}件"
+    val flow = totals.flow
+    val transfer = totals.transfer
+    val label = "${calendarDateLabel(date, holiday)} ${totals.count}件"
     Column(
         modifier.background(if (pressed) colors.surfaceVariant else colors.surface)
             .selectable(active, interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
@@ -153,11 +154,11 @@ private fun CalendarCell(
                 fontSize = 13.sp, fontWeight = if (active || today) FontWeight.ExtraBold else FontWeight.SemiBold)
         }
         Column(Modifier.fillMaxWidth().clearAndSetSemantics {}) {
-            if (totals.income > 0) CalendarAmount("+${yen.format(totals.income)}", colors.secondary)
-            if (totals.expense > 0) CalendarAmount("−${yen.format(totals.expense)}", colors.error)
+            if (flow.income > 0) CalendarAmount("+${yen.format(flow.income)}", colors.secondary)
+            if (flow.expense > 0) CalendarAmount("−${yen.format(flow.expense)}", colors.error)
             if (transfer > 0) CalendarAmount(yen.format(transfer), colors.onSurfaceVariant)
-            if (rows.isNotEmpty() && totals.income <= 0 && totals.expense <= 0 && transfer <= 0) {
-                CalendarAmount("${rows.size}件", colors.onSurfaceVariant)
+            if (totals.count > 0 && flow.income <= 0 && flow.expense <= 0 && transfer <= 0) {
+                CalendarAmount("${totals.count}件", colors.onSurfaceVariant)
             }
         }
     }

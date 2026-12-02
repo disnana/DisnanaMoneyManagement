@@ -16,6 +16,9 @@ internal data class FinanceTabData(
     val monthTotals: CashFlow,
     val analyticsByKind: Map<String, List<AnalyticsEntry>>,
     val monthAnalyticsByKind: Map<String, List<AnalyticsEntry>>,
+    val transactionDayTotals: Map<String, TransactionDayTotals>,
+    val transactionCategories: Map<String, JSONObject>,
+    val accountNames: Map<String, String>,
 )
 
 /** Scoped to one repository snapshot and local day, independent of tab composition. */
@@ -30,6 +33,7 @@ internal class FinanceTabCache(private val state: JSONObject, private val today:
 
     private val projections = LinkedHashMap<Key, FinanceTabData>(4, 0.75f, true)
     private val allAccounts by lazy { FinanceDomain.rows(state, "accounts") }
+    private val accountNames by lazy { allAccounts.associate { it.field("id") to it.field("name") } }
     private val transactions by lazy { FinanceDomain.rows(state, "transactions") }
     private val balances by lazy { currentBalances(state, today, transactions) }
     private val activities by lazy { groupCardActivity(transactions) }
@@ -54,13 +58,22 @@ internal class FinanceTabCache(private val state: JSONObject, private val today:
             val id = card.field("id")
             id to cardStatement(card, activities[id].orEmpty(), balances[id] ?: 0.0, month)
         }
+        val days = monthly.groupBy { it.field("date") }.toSortedMap(reverseOrder())
+        val categories = buildMap {
+            for (row in monthly) {
+                val categoryId = row.field("categoryId")
+                getOrPut(categoryId) { FinanceDomain.category(state, categoryId) }
+            }
+        }
         val prepared = FinanceTabData(
-            scope.accounts, balances, statements, monthly,
-            monthly.groupBy { it.field("date") }.toSortedMap(reverseOrder()),
+            scope.accounts, balances, statements, monthly, days,
             monthly.sortedByDescending { it.field("date") }.take(6),
             cashFlow(monthly),
             scope.analytics,
             scope.analytics.mapValues { (_, entries) -> entries.filter { it.month == monthKey } },
+            days.mapValues { (_, rows) -> transactionDayTotals(rows) },
+            categories,
+            accountNames,
         )
         return synchronized(projections) {
             projections[key] ?: prepared.also {
@@ -99,6 +112,14 @@ internal fun currentBalances(
 internal data class CashFlow(val income: Double, val expense: Double) {
     val net: Double get() = income - expense
 }
+
+internal data class TransactionDayTotals(val flow: CashFlow, val transfer: Double, val count: Int)
+
+internal fun transactionDayTotals(rows: List<JSONObject>): TransactionDayTotals = TransactionDayTotals(
+    cashFlow(rows),
+    rows.sumOf { if (it.field("type") == "transfer") it.amount() else 0.0 },
+    rows.size,
+)
 
 internal fun cashFlow(rows: List<JSONObject>): CashFlow {
     var income = 0.0

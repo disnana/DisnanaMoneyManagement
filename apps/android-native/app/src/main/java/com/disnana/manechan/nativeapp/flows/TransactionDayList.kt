@@ -56,12 +56,14 @@ internal fun LazyListScope.transactionDayItems(
     calendar: Boolean,
     onEdit: (String) -> Unit,
     onActions: ((JSONObject) -> Unit)?,
+    totals: Map<String, TransactionDayTotals> = emptyMap(),
+    categories: Map<String, JSONObject> = emptyMap(),
 ) {
     val lastDate = days.keys.lastOrNull()
     for ((date, rows) in days) {
         item(key = "day:$date", contentType = "day-heading") {
             val parsed = remember(date) { dateOf(rows.first()) }
-            val net = remember(rows) { cashFlow(rows).net }
+            val net = totals[date]?.flow?.net ?: remember(rows) { cashFlow(rows).net }
             TransactionDayHeading(date, parsed, net, calendar)
         }
         itemsIndexed(rows, key = { _, tx -> "transaction:${tx.field("id")}" }, contentType = { _, _ -> "transaction" }) { index, tx ->
@@ -76,7 +78,7 @@ internal fun LazyListScope.transactionDayItems(
                         thickness = Dp.Hairline, color = divider)
                 }
                 FinanceTransactionRow(state, accountNames, tx, showDate = false, showMemo = !calendar,
-                    listStyle = true, onActions = onActions) {
+                    listStyle = true, onActions = onActions, projectedCategory = categories[tx.field("categoryId")]) {
                     onEdit(tx.field("id"))
                 }
             }

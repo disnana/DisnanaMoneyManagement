@@ -291,7 +291,6 @@ internal fun TransactionsScreen(
     val today = LocalDate.now()
     val selected = selectedCalendarDate(month, pickedDay, today)
     val day = selected.toString()
-    val accountNames = remember(state) { accountNames(state) }
     val days = remember(data, calendar, day, filter) {
         when {
             calendar -> data.days[day]?.let { mapOf(day to it) }.orEmpty()
@@ -334,7 +333,7 @@ internal fun TransactionsScreen(
             Spacer(Modifier.height(16.dp))
         }
         if (calendar) item {
-            TransactionCalendar(month, data.days, selected, today, haptics) { pickedDay = it.toString() }
+            TransactionCalendar(month, data.transactionDayTotals, selected, today, haptics) { pickedDay = it.toString() }
             Spacer(Modifier.height(10.dp))
         }
         if (days.isEmpty()) item {
@@ -343,7 +342,11 @@ internal fun TransactionsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        transactionDayItems(days, state, accountNames, calendar, onEdit, onRowActions)
+        transactionDayItems(
+            days, state, data.accountNames, calendar, onEdit, onRowActions,
+            totals = if (calendar || filter == "all") data.transactionDayTotals else emptyMap(),
+            categories = data.transactionCategories,
+        )
     }
 }
 
@@ -843,9 +846,10 @@ private fun accountNames(state: JSONObject): Map<String, String> =
 @Composable
 internal fun FinanceTransactionRow(
     state: JSONObject, accountNames: Map<String, String>, tx: JSONObject, showDate: Boolean, showMemo: Boolean,
-    homeStyle: Boolean = false, listStyle: Boolean = false, onActions: ((JSONObject) -> Unit)? = null, onClick: () -> Unit,
+    homeStyle: Boolean = false, listStyle: Boolean = false, onActions: ((JSONObject) -> Unit)? = null,
+    projectedCategory: JSONObject? = null, onClick: () -> Unit,
 ) {
-    val category = remember(state, tx) { FinanceDomain.category(state, tx.field("categoryId")) }
+    val category = projectedCategory ?: remember(state, tx) { FinanceDomain.category(state, tx.field("categoryId")) }
     val type = tx.field("type")
     val account = accountNames[tx.field("accountId")] ?: "口座"
     val destination = tx.field("toAccountId")

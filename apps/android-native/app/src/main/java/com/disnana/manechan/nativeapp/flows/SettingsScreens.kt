@@ -249,10 +249,11 @@ fun CategorySettingsScreen(
     var failed by rememberSaveable { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val shownRows = FinanceDomain.categories(state, kind)
-    val hiddenIds = state.optJSONArray("hiddenCategoryIds").settingsStrings()
-    val hiddenCategories = hiddenIds.map { FinanceDomain.category(state, it) }
-        .filter { it.optString("type") == kind }
+    val shownRows = remember(state, kind) { FinanceDomain.categories(state, kind) }
+    val hiddenIds = remember(state) { state.optJSONArray("hiddenCategoryIds").settingsStrings() }
+    val hiddenCategories = remember(state, kind) {
+        hiddenIds.map { FinanceDomain.category(state, it) }.filter { it.optString("type") == kind }
+    }
 
     fun open(row: JSONObject?) {
         editId = row?.optString("id") ?: ""
@@ -262,13 +263,13 @@ fun CategorySettingsScreen(
         failed = false
     }
 
-    fun save(patch: JSONObject, onSuccess: () -> Unit) {
+    fun save(onSuccess: () -> Unit = {}, write: () -> JSONObject) {
         if (saving) return
         saving = true
         failed = false
         scope.launch {
             try {
-                val updated = withContext(Dispatchers.IO) { repository.saveMetadata(patch, expectedState = state) }
+                val updated = withContext(Dispatchers.IO) { write() }
                 onChanged(updated)
                 onSuccess()
             } catch (error: Exception) {
@@ -281,7 +282,7 @@ fun CategorySettingsScreen(
     }
 
     fun saveVisibility(ids: Set<String>) {
-        save(JSONObject().put("hiddenCategoryIds", JSONArray(ids))) {}
+        save { repository.saveMetadata(JSONObject().put("hiddenCategoryIds", JSONArray(ids)), expectedState = state) }
     }
 
     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -292,12 +293,23 @@ fun CategorySettingsScreen(
                 FilterChip(selected = kind == "income", onClick = { kind = "income" }, enabled = !saving, label = { Text("収入") })
             }
             if (failed && editId == null) Text("変更を保存できませんでした", color = MaterialTheme.colorScheme.error)
+            if (shownRows.size > 1) SettingsCaption("左のつまみを長押しして並べ替え")
             if (shownRows.isEmpty()) SettingsCaption("表示中のカテゴリはありません")
         }
-        items(shownRows, key = { it.optString("id") }) { row ->
-            val id = row.optString("id")
-            val index = shownRows.indexOf(row)
-            SettingsGroup {
+        item {
+            FinanceOrderList(
+                items = shownRows,
+                itemId = { it.optString("id") },
+                itemLabel = { it.optString("name") },
+                enabled = !saving,
+                onMove = { from, to ->
+                    val categoryType = kind
+                    val order = shownRows.map { it.optString("id") }.toMutableList()
+                    order.add(to, order.removeAt(from))
+                    save { repository.setCategoryOrder(categoryType, order, state) }
+                },
+            ) { row ->
+                val id = row.optString("id")
                 Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) {
                         SettingsRow(row.optString("name"), FinanceDomain.string(row, "memo"), showChevron = false,
@@ -313,19 +325,6 @@ fun CategorySettingsScreen(
                                 text = { Text("削除", color = MaterialTheme.colorScheme.error) },
                                 onClick = { menuId = null; deleteId = id },
                             )
-                        }
-                    }
-                }
-                if (shownRows.size > 1) {
-                    Row(Modifier.padding(horizontal = 8.dp)) {
-                        listOf(-1 to "上へ", 1 to "下へ").forEach { (delta, label) ->
-                            TextButton(enabled = !saving && index + delta in shownRows.indices, onClick = {
-                                val order = shownRows.map { it.optString("id") }.toMutableList()
-                                order.add(index + delta, order.removeAt(index))
-                                val allOrders = JSONObject(state.optJSONObject("categoryOrder")?.toString() ?: "{}")
-                                allOrders.put(kind, JSONArray(order))
-                                save(JSONObject().put("categoryOrder", allOrders)) {}
-                            }) { Text(label) }
                         }
                     }
                 }
@@ -387,8 +386,9 @@ fun CategorySettingsScreen(
                     val updated = if (customs.any { it.optString("id") == id }) {
                         customs.map { if (it.optString("id") == id) replacement else it }
                     } else customs + replacement
-                    save(JSONObject().put("customCategories", JSONArray(updated)).put("hiddenCategoryIds", JSONArray(hiddenIds))) {
-                        editId = null
+                    save(onSuccess = { editId = null }) {
+                        val patch = JSONObject().put("customCategories", JSONArray(updated)).put("hiddenCategoryIds", JSONArray(hiddenIds))
+                        repository.saveMetadata(patch, expectedState = state)
                     }
                 }) { Text("保存") }
             },
