@@ -113,7 +113,9 @@ jobs:
                 sleep 1
               done
             done
-            adb -s emulator-5554 emu gsm data unregistered
+            adb -s emulator-5554 emu gsm data unregistered || return 1
+            # svc data targets the default subscription. Pin the fixture's unsuffixed toggle too.
+            adb -s emulator-5554 shell settings put global mobile_data 0
           }
           prepare_offline_emulator
           set +x

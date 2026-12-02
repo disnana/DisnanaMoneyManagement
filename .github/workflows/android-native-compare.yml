@@ -107,6 +107,8 @@ jobs:
             adb -s emulator-5554 shell svc wifi disable
             adb -s emulator-5554 shell svc data disable
             adb -s emulator-5554 emu gsm data unregistered
+            # svc data targets the default subscription. Pin the fixture's unsuffixed toggle too.
+            adb -s emulator-5554 shell settings put global mobile_data 0
           }
           prepare_offline_emulator
           export JAVA_HOME="$JAVA_HOME_21_X64"

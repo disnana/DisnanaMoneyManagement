@@ -544,9 +544,12 @@ def main():
     check_analytics_order(android)
     check_credit_detail(android)
     check_navigation(android, today)
-    check_attachments(android)
-    check_first_run_guide(android)
-    check_income_tax_entry(android)
+    try:
+        check_attachments(android)
+    finally:
+        # This starts with an empty synthetic app, even if the file picker test failed.
+        check_first_run_guide(android)
+        check_income_tax_entry(android)
 
 
 if __name__ == "__main__":
