@@ -13,6 +13,8 @@
 
 `600e5b5` では、取引の読み取り・一覧アイコンと分析の固定ヘッダー、4モードの横並び、家計グループとグラフの配置を基準版に合わせました。API 29で分析の内訳と推移の切替、4タブ、フィルターとスクロール位置の保持が通過しました。取引モードのボタンの角と分析の上部余白には画面差が残っています。画像は操作試験用の100件で撮影しており、1,000件のペア計測画面とは金額と明細が異なります。[端末試験](https://github.com/disnana/DisnanaMoneyManagement/actions/runs/46884994860) · [原寸画像](https://github.com/disnana/DisnanaMoneyManagement/actions/runs/46884994860/artifacts/15606755246)
 
+`06d4d0f` では、同じ端末・合成データでライトとダークの4タブ・設定を撮影し、文字倍率1.3でも設定と「使い方」を撮影しました。ダークの取引画面では読み取り・検索・一覧・カレンダーの並びと、食費・給与の図柄を照合しました。文字倍率1.3では「使い方」の見出しがExpoの方で大きく、設定のアカウント説明はExpoで3行、Nativeで2行です。見出しの指定は両版とも28 sp相当・太さ800です。Android 10のReact NativeとComposeは、拡大文字の換算方法に違いがあります。一覧のグループ間余白にも差が残ります。 [比較画像の原寸](https://github.com/disnana/DisnanaMoneyManagement/actions/runs/46902054968/artifacts/15618117684) · [React Nativeの文字換算](https://github.com/facebook/react-native/blob/v0.88.1/packages/react-native/ReactAndroid/src/main/java/com/facebook/react/uimanager/PixelUtil.kt#L36-L47) · [Composeの文字換算](https://github.com/androidx/androidx/blob/androidx-main/compose/ui/ui-unit/src/androidMain/kotlin/androidx/compose/ui/unit/fontscaling/FontScaleConverterFactory.android.kt#L63-L68)
+
 ## 画面と日常操作
 
 | ID | 比較対象 | 合格条件 | Expoの根拠 |
