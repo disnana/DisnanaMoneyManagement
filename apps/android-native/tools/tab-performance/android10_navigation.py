@@ -13,7 +13,9 @@ import time
 import xml.etree.ElementTree as ET
 
 from android10_analytics_order import check_analytics_order, seed_analytics_categories
+from android10_attachments import check_attachments
 from android10_categories import check_categories
+from android10_income_tax import check_income_tax_entry
 from android10_ledgers import check_ledger_order, check_ledger_swipe_cancel
 
 
@@ -539,7 +541,9 @@ def main():
     check_ledger_order(android)
     check_analytics_order(android)
     check_navigation(android, today)
+    check_attachments(android)
     check_first_run_guide(android)
+    check_income_tax_entry(android)
 
 
 if __name__ == "__main__":
