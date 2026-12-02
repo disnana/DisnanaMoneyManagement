@@ -317,6 +317,6 @@ private fun NativeGuideStep(
 private fun NativeGuideVisual(step: GuideStep, dark: Boolean, modifier: Modifier, corner: Dp = 12.dp) {
     Image(
         painterResource(if (dark) step.dark else step.light), contentDescription = null,
-        modifier = modifier.aspectRatio(390f / 844f).clip(RoundedCornerShape(corner)), contentScale = ContentScale.Fit,
+        modifier = modifier.aspectRatio(9f / 20f).clip(RoundedCornerShape(corner)), contentScale = ContentScale.Fit,
     )
 }
