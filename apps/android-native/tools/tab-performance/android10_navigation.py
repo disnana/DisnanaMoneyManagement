@@ -5,6 +5,7 @@ from datetime import date, timedelta
 from pathlib import Path
 import re
 import shlex
+import struct
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -210,9 +211,24 @@ def check_appearance(android):
     def selected(nodes, label):
         return any(has(node, label) and (node.get("selected") == "true" or node.get("checked") == "true") for node in nodes)
 
+    def check_dark_margin():
+        raw = subprocess.check_output(android.base + ["exec-out", "screencap"], timeout=12)
+        width, height, pixel_format = struct.unpack_from("<III", raw)
+        stride = {1: 4, 2: 4, 3: 3}[pixel_format]
+        header = len(raw) - width * height * stride
+        if header not in (12, 16):
+            raise AssertionError("Unexpected API 29 screenshot format")
+        offsets = [header + (width * (height * y // 10) + x) * stride
+                   for x in (8, width - 9) for y in (2, 4, 6, 8)]
+        if sum(raw[offset:offset + 3] == bytes.fromhex("0e1413") for offset in offsets) < 4:
+            raise AssertionError("Expected the dark app background at the screen margins")
+
     android.tap(open_appearance(), "ダーク")
     android.wait_for("Dark selected", lambda nodes: selected(nodes, "ダーク"))
+    check_dark_margin()
     android.back()
+    android.wait_for("Home after Android Back", lambda nodes: shown(nodes, "現在の総資産"))
+    check_dark_margin()
     appearance = open_appearance()
     if not selected(appearance, "ダーク"):
         raise AssertionError("Dark selection was lost after Android Back")

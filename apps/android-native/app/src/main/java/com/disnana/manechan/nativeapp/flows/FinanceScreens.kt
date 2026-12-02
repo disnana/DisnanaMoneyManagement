@@ -67,7 +67,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
@@ -1003,7 +1002,7 @@ internal fun FinanceSegment(
     val dark = colors.background.luminance() < 0.5f
     val activeIndex = options.indexOfFirst { it.first == selected }
     val separatorWidth = with(LocalDensity.current) { 2.toDp() }
-    Row(Modifier.fillMaxWidth().background(colors.surfaceVariant, CircleShape).padding(3.dp)) {
+    Row(Modifier.fillMaxWidth().background(colors.surfaceVariant, CircleShape).padding(3.dp).selectableGroup()) {
         options.forEachIndexed { index, (value, label) ->
             val active = index == activeIndex
             val separator = index > 0 && index != activeIndex && index - 1 != activeIndex
@@ -1013,8 +1012,8 @@ internal fun FinanceSegment(
                 ))
                 Surface(
                     modifier = Modifier.weight(1f).heightIn(min = 36.dp)
-                        .clickable(role = Role.Button) { onSelect(value) }
-                        .semantics { this.selected = active },
+                        .selectable(selected = active, role = Role.RadioButton, onClick = { onSelect(value) })
+                        .semantics { contentDescription = label },
                     shape = CircleShape,
                     shadowElevation = if (active && !dark) 2.dp else 0.dp,
                     color = when {
@@ -1025,7 +1024,7 @@ internal fun FinanceSegment(
                     },
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Text(label, color = when {
+                        Text(label, modifier = Modifier.clearAndSetSemantics {}, color = when {
                             !active -> colors.onSurfaceVariant
                             prominent -> colors.onPrimary
                             else -> colors.onSurface
