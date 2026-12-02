@@ -87,8 +87,14 @@ jobs:
           adb -s emulator-5554 shell wm density 320
           adb -s emulator-5554 shell input keyevent KEYCODE_WAKEUP
           adb -s emulator-5554 shell wm dismiss-keyguard
-          adb -s emulator-5554 shell svc wifi disable
-          adb -s emulator-5554 shell svc data disable
+          for radio in wifi data; do
+            for attempt in 1 2 3; do
+              if adb -s emulator-5554 shell svc "$radio" disable; then break; fi
+              [[ "$attempt" != 3 ]]
+              kill -0 "$emulator_pid"
+              sleep 1
+            done
+          done
           adb -s emulator-5554 emu gsm data unregistered
           adb -s emulator-5554 shell settings put global airplane_mode_on 1
           set +x

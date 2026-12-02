@@ -539,7 +539,8 @@ private fun AnalyticsCategoryContent(
 private fun AnalyticsCategoryBadge(category: AnalyticsCategory, size: Dp) {
     val glyph = when (category.icon) {
         "food" -> Glyph.Food
-        "salary", "misc_income" -> Glyph.Money
+        "salary" -> Glyph.Payments
+        "misc_income" -> Glyph.Money
         "business_ops" -> Glyph.Wallet
         "investment_income" -> Glyph.Bank
         "transfer", transferFeeCategory -> Glyph.Transfer

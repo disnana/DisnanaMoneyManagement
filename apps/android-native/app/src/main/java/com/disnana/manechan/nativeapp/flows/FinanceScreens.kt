@@ -868,6 +868,7 @@ internal fun FinanceTransactionRow(
         .filter(String::isNotEmpty).joinToString("\n")
     val colors = MaterialTheme.colorScheme
     val useCategoryBadge = homeStyle || listStyle
+    val categoryIcon = FinanceDomain.string(category, "icon") ?: tx.field("categoryId")
     val badgeTone = if (useCategoryBadge) remember(category, colors.primary) {
         runCatching { Color(android.graphics.Color.parseColor(category.field("color"))) }.getOrDefault(colors.primary)
     } else colors.primary
@@ -883,7 +884,8 @@ internal fun FinanceTransactionRow(
         amountTint,
         when {
             type == "transfer" -> Glyph.Transfer
-            tx.field("categoryId") == "food" -> Glyph.Food
+            categoryIcon == "food" -> Glyph.Food
+            useCategoryBadge && categoryIcon == "salary" -> Glyph.Payments
             useCategoryBadge && type == "income" -> Glyph.Money
             else -> Glyph.Receipt
         },
@@ -1313,7 +1315,9 @@ internal enum class Glyph(val drawable: Int? = null) {
     Left, Right, Down, Check, Delete, Settings,
     Search(R.drawable.guide_search), Calendar(R.drawable.guide_calendar_month),
     List(R.drawable.transaction_view_list), Scanner(R.drawable.transaction_document_scanner), Receipt,
-    Wallet, Bank, Card, Visibility, VisibilityOff, Food, Money, Transfer, Group, Plan, Text, Yen, Attachment,
+    Wallet, Bank, Card, Visibility, VisibilityOff,
+    Food(R.drawable.finance_category_restaurant), Payments(R.drawable.finance_category_payments),
+    Money, Transfer, Group, Plan, Text, Yen, Attachment,
 }
 
 @Composable
@@ -1373,7 +1377,7 @@ internal fun FinanceGlyph(glyph: Glyph, tint: Color, modifier: Modifier = Modifi
                     drawLine(tint, point(12 + 7 * dx, 12 + 7 * dy), point(12 + 10 * dx, 12 + 10 * dy), 2.5f * unit, StrokeCap.Round)
                 }
             }
-            Glyph.Search, Glyph.Calendar, Glyph.List, Glyph.Scanner -> Unit
+            Glyph.Search, Glyph.Calendar, Glyph.List, Glyph.Scanner, Glyph.Food, Glyph.Payments -> Unit
             Glyph.Receipt, Glyph.Plan, Glyph.Text -> {
                 if (glyph != Glyph.Text) rect(5, 3, 14, 18, 1f)
                 line(8, 8, 16, 8); line(8, 12, 16, 12); line(8, 16, 14, 16)
@@ -1397,7 +1401,6 @@ internal fun FinanceGlyph(glyph: Glyph, tint: Color, modifier: Modifier = Modifi
                 drawCircle(tint, 2.5f * unit, point(13.5f, 10.5f))
                 line(3, 9, 3, 19); line(3, 19, 18, 19)
             }
-            Glyph.Food -> { line(7, 4, 7, 21); line(4, 4, 4, 10); line(10, 4, 10, 10); line(4, 10, 10, 10); line(16, 4, 16, 21) }
             Glyph.Transfer -> { line(3, 8, 21, 8); line(17, 4, 21, 8); line(21, 16, 3, 16); line(3, 16, 7, 20) }
             Glyph.Group -> { rect(4, 4, 7, 7, 1f); rect(13, 4, 7, 7, 1f); rect(4, 13, 7, 7, 1f); rect(13, 13, 7, 7, 1f) }
             Glyph.Attachment -> {
