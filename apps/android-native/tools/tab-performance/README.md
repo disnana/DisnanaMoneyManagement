@@ -24,6 +24,13 @@ Rustの既存索引は検索と日付別集計を保持する。索引の作成�
 
 ## Androidでフレーム時間を比較する
 
+合成データはこのコマンドで作る。`--sqlite` を省くと両版が読み込めるJSONバックアップになる。端末の現在月と日付を指定し、同じ出力を両版の検証用データとして使う。
+
+```sh
+python3 apps/android-native/tools/tab-performance/fixture.py synthetic-finance.db \
+  --sqlite --month 2026-12 --through-day 1 --rows 1000
+```
+
 同じテスト端末に同じ合成データを入れ、対象月、タブ、画面サイズ、アニメーション設定を揃える。両版で計測前に同じ画面を表示し、操作が落ち着いてから Android の描画カウンターをリセットする。
 
 ```sh
