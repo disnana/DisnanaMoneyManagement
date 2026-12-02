@@ -126,6 +126,8 @@ jobs:
           done
           measurement="$RUNNER_TEMP/measurement"
           pair_status=0
+          summary_status=0
+          backup_status=0
           python3 apps/android-native/tools/device-comparison/paired_api29.py \
             --serial emulator-5554 --native-sha "$GITHUB_SHA" --output "$measurement" || pair_status=$?
           if [[ -s "$measurement/evidence/manifest.json" && -s "$measurement/evidence/samples.csv" &&
@@ -137,13 +139,19 @@ jobs:
           fi
           if [[ -s "$measurement/evidence/tabs.csv" ]]; then
             python3 apps/android-native/tools/device-comparison/summarize_pairs.py "$measurement/evidence" \
-              > "$measurement/evidence/paired-summary.json"
+              > "$measurement/evidence/paired-summary.json" || summary_status=$?
           fi
-          if (( pair_status != 0 )); then exit "$pair_status"; fi
-          prepare_offline_emulator
-          python3 apps/android-native/tools/device-comparison/backup_roundtrip.py \
-            --serial emulator-5554 --paired-fixture "$measurement/fixture.json" \
-            --output "$measurement/backup-roundtrip"
+          if [[ -f "$measurement/evidence/measurement-complete" ]]; then
+            prepare_offline_emulator
+            if python3 apps/android-native/tools/device-comparison/backup_roundtrip.py \
+                --serial emulator-5554 --paired-fixture "$measurement/fixture.json" \
+                --output "$measurement/backup-roundtrip"; then
+              echo 'backup_ready=true' >> "$GITHUB_OUTPUT"
+            else
+              backup_status=$?
+            fi
+          fi
+          (( pair_status == 0 && summary_status == 0 && backup_status == 0 ))
       - name: Save screenshots for parity review
         if: ${{ !cancelled() && steps.measure.outputs.screens_ready == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -167,7 +175,7 @@ jobs:
           retention-days: 3
 
       - name: Save synthetic backup round-trip evidence
-        if: ${{ success() }}
+        if: ${{ !cancelled() && steps.measure.outputs.backup_ready == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: api29-synthetic-backup-roundtrip

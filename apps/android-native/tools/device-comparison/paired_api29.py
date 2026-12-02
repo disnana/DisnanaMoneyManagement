@@ -271,6 +271,7 @@ def main():
                     "--verified-setup", "Verified both Home totals and tab targets on the same KVM API 29 guest",
                     "--output", str(evidence), "--pairs", "6", "--settle", "1", "--expo-tabs", expo_points,
                     "--native-tabs", native_points], check=True)
+    (evidence / "measurement-complete").touch()
     for name in ("manifest.json", "samples.csv", "tabs.csv"):
         print(name, flush=True)
         print((evidence / name).read_text(), flush=True)
