@@ -1,0 +1,119 @@
+name: Native and Expo Android 10 comparison
+
+on:
+  push:
+    branches:
+      - research/android-native-parity
+    paths:
+      - .github/workflows/android-native-compare.yml
+      - apps/android-native/tools/device-comparison/**
+
+permissions:
+  contents: read
+
+jobs:
+  paired:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 38
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: f5aeeab7cd826ea83df28b011c8ef2b92d1c9834
+          path: expo-baseline
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: expo-baseline/.bun-version
+      - name: Build Native release for x86_64
+        working-directory: apps/android-native
+        run: |
+          test -c /dev/kvm
+          sudo chown "$USER" /dev/kvm
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'emulator' 'system-images;android-29;default;x86_64'
+          rustup target add x86_64-linux-android
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" ./gradlew --no-daemon :app:assembleRelease -PmaneRustAbis=x86_64
+      - name: Build pinned Expo release for x86_64
+        working-directory: expo-baseline/apps/mobile
+        env:
+          EXPO_NO_TELEMETRY: '1'
+        run: |
+          test "$(git rev-parse HEAD)" = f5aeeab7cd826ea83df28b011c8ef2b92d1c9834
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          bun install --frozen-lockfile
+          bunx expo prebuild --platform android --no-install
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;27.1.12297006'
+          cd android
+          ./gradlew --no-daemon --no-configuration-cache :app:assembleRelease -PreactNativeArchitectures=x86_64
+      - name: Install locally signed builds and measure paired samples
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/build-tools/36.0.0:$PATH"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/mane-avd" ANDROID_USER_HOME="$RUNNER_TEMP/mane-android"
+          mkdir -p "$ANDROID_AVD_HOME/mane-api29.avd" "$ANDROID_USER_HOME"
+          cat >"$ANDROID_AVD_HOME/mane-api29.ini" <<EOF
+          avd.ini.encoding=UTF-8
+          path=$ANDROID_AVD_HOME/mane-api29.avd
+          target=android-29
+          EOF
+          cat >"$ANDROID_AVD_HOME/mane-api29.avd/config.ini" <<'EOF'
+          AvdId=mane-api29
+          abi.type=x86_64
+          hw.cpu.arch=x86_64
+          hw.cpu.ncore=2
+          hw.ramSize=2048
+          hw.lcd.width=720
+          hw.lcd.height=1600
+          hw.lcd.density=320
+          hw.keyboard=yes
+          hw.gpu.enabled=yes
+          disk.dataPartition.size=1536M
+          image.sysdir.1=system-images/android-29/default/x86_64/
+          PlayStore.enabled=false
+          EOF
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx mane-api29
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" -avd mane-api29 -port 5554 -accel on -gpu swiftshader_indirect \
+            -no-window -no-audio -no-snapshot -no-boot-anim -no-metrics >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" 2>/dev/null || true; tail -30 "$RUNNER_TEMP/emulator.log"' EXIT
+          for attempt in {1..60}; do
+            if [[ "$(timeout 3s adb -s emulator-5554 shell getprop sys.boot_completed || true)" == 1 ]]; then break; fi
+            kill -0 "$emulator_pid"
+            sleep 2
+          done
+          [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed)" == 1 ]]
+          adb -s emulator-5554 shell wm size 720x1600
+          adb -s emulator-5554 shell wm density 320
+          adb -s emulator-5554 shell input keyevent KEYCODE_WAKEUP
+          adb -s emulator-5554 shell wm dismiss-keyguard
+          adb -s emulator-5554 shell svc wifi disable
+          adb -s emulator-5554 shell svc data disable
+          adb -s emulator-5554 emu gsm data unregistered
+          adb -s emulator-5554 shell settings put global airplane_mode_on 1
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          keytool -genkeypair -storetype PKCS12 -keystore "$RUNNER_TEMP/measurement.p12" -storepass android \
+            -keypass android -alias measurement -keyalg RSA -keysize 2048 -validity 2 -dname 'CN=Offline Android Benchmark'
+          for variant in expo native; do
+            if [[ "$variant" == expo ]]; then
+              package=expo-baseline/apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+            else
+              package=apps/android-native/app/build/outputs/apk/release/app-release-unsigned.apk
+            fi
+            apksigner sign --ks "$RUNNER_TEMP/measurement.p12" --ks-pass pass:android \
+              --out "$RUNNER_TEMP/$variant.apk" "$package"
+            apksigner verify "$RUNNER_TEMP/$variant.apk"
+            adb -s emulator-5554 install "$RUNNER_TEMP/$variant.apk"
+          done
+          python3 apps/android-native/tools/device-comparison/paired_api29.py \
+            --serial emulator-5554 --native-sha "$GITHUB_SHA" --output "$RUNNER_TEMP/measurement"
