@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 import sqlite3
+import struct
 import subprocess
 import sys
 import time
@@ -20,6 +21,7 @@ EXPO = "com.disnana.mane_chan/com.disnana.mane_chan.MainActivity"
 NATIVE = "com.disnana.mane_chan.native/com.disnana.manechan.nativeapp.MainActivity"
 NATIVE_CONTENT = "com.disnana.mane_chan.native/com.disnana.manechan.nativeapp.ManeContentActivity"
 LABELS = ("取引", "分析", "口座", "ホーム")
+TAB_IMAGES = ("transactions", "analytics", "accounts", "home")
 TAB_PAGES = ("カレンダー表示", "支出内訳", "口座残高の合計", "現在の総資産")
 BOUNDS = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
 
@@ -72,18 +74,62 @@ def app_nodes(android, package):
     return [node for node in root.iter("node") if node.get("package") == package]
 
 
-def verify_tab_routes(android, package, points):
-    for point, expected in zip(points, TAB_PAGES, strict=True):
-        android.shell("input", "tap", *point.split(","))
-        for _ in range(5):
-            try:
-                nodes = app_nodes(android, package)
-            except (ET.ParseError, RuntimeError, subprocess.TimeoutExpired):
+def wait_for_label(android, package, label, scroll=False):
+    for _ in range(5):
+        try:
+            nodes = app_nodes(android, package)
+        except (ET.ParseError, RuntimeError, subprocess.TimeoutExpired):
+            continue
+        for node in nodes:
+            if label not in (node.get("text"), node.get("content-desc")):
                 continue
-            if any(expected in (node.get("text"), node.get("content-desc")) for node in nodes):
-                break
-        else:
-            raise RuntimeError(f"Tab target {point} did not open {expected!r} in {package}")
+            bounds = BOUNDS.fullmatch(node.get("bounds", ""))
+            if bounds:
+                left, top, right, bottom = map(int, bounds.groups())
+                if left < right and top < bottom:
+                    return str((left + right) // 2), str((top + bottom) // 2)
+        if scroll:
+            android.shell("input", "swipe", "360", "1230", "360", "540", "320")
+    raise RuntimeError(f"Could not see {label!r} in {package}")
+
+
+def verify_tab_routes(android, package, points, screenshots=None):
+    for point, expected, image in zip(points, TAB_PAGES, TAB_IMAGES, strict=True):
+        android.shell("input", "tap", *point.split(","))
+        wait_for_label(android, package, expected)
+        if screenshots is not None:
+            capture_screen(android, screenshots / f"{image}.png")
+
+
+def capture_screen(android, output):
+    png = subprocess.check_output(android.base + ["exec-out", "screencap", "-p"], timeout=10)
+    if len(png) < 24 or png[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR":
+        raise RuntimeError("Expected PNG output from Android screencap")
+    if struct.unpack(">II", png[16:24]) != (720, 1600):
+        raise RuntimeError("Expected a 720×1600 PNG from the comparison emulator")
+    output.write_bytes(png)
+
+
+def capture_screens(android, launcher, points, folder):
+    package = launcher.split("/")[0]
+    folder.mkdir(parents=True)
+    android.shell("am", "force-stop", package)
+    android.start(launcher)
+    wait_for_label(android, package, "現在の総資産")
+    verify_tab_routes(android, package, points.split(":"), folder)
+    android.shell("input", "tap", *wait_for_label(android, package, "設定"))
+    wait_for_label(android, package, "外観")
+    capture_screen(android, folder / "settings.png")
+    android.shell("input", "tap", *wait_for_label(android, package, "使い方", scroll=True))
+    wait_for_label(android, package, "取引を記録")
+    capture_screen(android, folder / "guide.png")
+    android.shell("input", "tap", *wait_for_label(android, package, "振動をオフ", scroll=True))
+    preview_label = "画面を拡大：ホームの右上にある歯車を押す"
+    preview = wait_for_label(android, package, preview_label)
+    capture_screen(android, folder / "guide-vibration.png")
+    android.shell("input", "tap", *preview)
+    wait_for_label(android, package, "手順へ戻る")
+    capture_screen(android, folder / "guide-preview.png")
 
 
 def launch_and_check(android, launcher, totals):
@@ -156,6 +202,10 @@ def main():
     for name in ("manifest.json", "samples.csv", "tabs.csv"):
         print(name, flush=True)
         print((evidence / name).read_text(), flush=True)
+    screenshots = args.output / "screenshots"
+    capture_screens(android, EXPO, expo_points, screenshots / "expo")
+    capture_screens(android, NATIVE, native_points, screenshots / "native")
+    (screenshots / "builds.json").write_text(json.dumps({"expo": BASELINE, "native": args.native_sha}, indent=2) + "\n")
 
 
 if __name__ == "__main__":

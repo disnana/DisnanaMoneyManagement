@@ -13,7 +13,7 @@ permissions:
 
 concurrency:
   group: native-offline-comparison-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   paired:
@@ -121,3 +121,10 @@ jobs:
           done
           python3 apps/android-native/tools/device-comparison/paired_api29.py \
             --serial emulator-5554 --native-sha "$GITHUB_SHA" --output "$RUNNER_TEMP/measurement"
+      - name: Save screenshots for parity review
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: api29-synthetic-screenshots
+          path: ${{ runner.temp }}/measurement/screenshots
+          if-no-files-found: error
+          retention-days: 3
