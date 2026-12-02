@@ -35,10 +35,7 @@ def seed_equal_stores(android, folder, fixture):
                    ("kakeibo_finance_state_v3", json.dumps(fixture["state"], ensure_ascii=False)))
     expected = sha256(database.read_bytes()).hexdigest()
     staging = "/data/local/tmp/mane-synthetic-storage"
-    android.run("root")
-    android.run("wait-for-device", timeout=25)
-    if android.shell("id", "-u").strip() != "0":
-        raise RuntimeError("Disposable guest must support root for release-build fixture setup")
+    android.set_adbd_root(True)
     try:
         android.run("push", str(database), staging)
         for name in (EXPO.split("/")[0], NATIVE.split("/")[0]):
@@ -61,10 +58,7 @@ def seed_equal_stores(android, folder, fixture):
                 raise RuntimeError(f"Fixture checksum mismatch in {name}")
     finally:
         android.shell("rm", "-f", staging)
-        android.run("unroot")
-        android.run("wait-for-device", timeout=25)
-    if android.shell("id", "-u").strip() != "2000":
-        raise RuntimeError("ADB must be back to the shell user for measurement")
+        android.set_adbd_root(False)
 
 
 def app_nodes(android, package):
@@ -211,11 +205,8 @@ def set_night_mode(android, mode):
 
     # On API 29, the default lock rejects the shell's request and the service also
     # ignores requests until user setup completes. This harness owns a disposable guest.
-    android.run("root")
     try:
-        android.run("wait-for-device", timeout=25)
-        if android.shell("id", "-u").strip() != "0":
-            raise RuntimeError("Disposable guest must support root to switch the Android 10 theme")
+        android.set_adbd_root(True)
         setup = android.shell("settings", "--user", "current", "get", "secure", "user_setup_complete").strip()
         if setup != "1":
             android.shell("settings", "--user", "current", "put", "secure", "user_setup_complete", "1")
@@ -229,10 +220,7 @@ def set_night_mode(android, mode):
             detail = android.shell("dumpsys", "uimode").strip()
             raise RuntimeError(f"Expected {expected}, got {actual!r} (initial user setup: {setup!r})\n{detail}")
     finally:
-        android.run("unroot")
-        android.run("wait-for-device", timeout=25)
-    if android.shell("id", "-u").strip() != "2000":
-        raise RuntimeError("ADB must be back to the shell user before capturing a screen")
+        android.set_adbd_root(False)
     if android.shell("cmd", "uimode", "night").strip() != expected:
         raise RuntimeError(f"Android did not retain {expected} after reconnecting ADB")
 

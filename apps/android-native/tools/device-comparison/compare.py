@@ -202,6 +202,23 @@ class Android:
     def shell(self, *args, optional=False, timeout=60):
         return self.run("shell", shlex.join(args), optional=optional, timeout=timeout)
 
+    def set_adbd_root(self, enabled):
+        """Wait for adbd to reconnect and confirm the requested UID."""
+        command, expected = ("root", "0") if enabled else ("unroot", "2000")
+        deadline = time.monotonic() + 30
+        last_error = None
+        while time.monotonic() < deadline:
+            try:
+                self.run("wait-for-device", timeout=5)
+                if self.shell("id", "-u", timeout=5).strip() == expected:
+                    return
+                self.run(command, timeout=5)
+            except (RuntimeError, subprocess.TimeoutExpired) as error:
+                # The transport may close while adbd processes the restart request.
+                last_error = error
+            time.sleep(0.25)
+        raise RuntimeError(f"ADB did not reconnect as UID {expected} after {command}") from last_error
+
     def start(self, component, marker=None):
         command = ("am", "start", "-W", "-n", component)
         if marker is None:

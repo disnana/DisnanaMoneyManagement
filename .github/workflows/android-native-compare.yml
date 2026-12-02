@@ -44,8 +44,18 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
             'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'emulator' 'system-images;android-29;default;x86_64'
           rustup target add x86_64-linux-android
-          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" ./gradlew --no-daemon --max-workers=2 \
-            -Pkotlin.compiler.execution.strategy=in-process :app:assembleRelease -PmaneRustAbis=x86_64
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          build=(./gradlew --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process
+            :app:assembleRelease -PmaneRustAbis=x86_64)
+          build_log="$RUNNER_TEMP/mane-native-compare-gradle.log"
+          options=()
+          for attempt in 1 2 3; do
+            if "${build[@]}" "${options[@]}" 2>&1 | tee "$build_log"; then break; fi
+            (( attempt < 3 )) || exit 1
+            grep -Fq "could not resolve plugin artifact 'org.jetbrains.kotlin:compose-compiler-gradle-plugin:" "$build_log" || exit 1
+            sleep $((15 * attempt))
+            options=(--refresh-dependencies)
+          done
       - name: Build pinned Expo release for x86_64
         working-directory: expo-baseline/apps/mobile
         env:
@@ -144,6 +154,7 @@ jobs:
               > "$measurement/evidence/paired-summary.json" || summary_status=$?
           fi
           if [[ -f "$measurement/evidence/measurement-complete" ]]; then
+            timeout 30s adb -s emulator-5554 wait-for-device
             prepare_offline_emulator
             if python3 apps/android-native/tools/device-comparison/backup_roundtrip.py \
                 --serial emulator-5554 --paired-fixture "$measurement/fixture.json" \

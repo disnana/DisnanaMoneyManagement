@@ -101,17 +101,11 @@ def verify_guest(android, fixture):
 
 @contextmanager
 def root_emulator(android):
-    android.run("root")
     try:
-        android.run("wait-for-device", timeout=25)
-        if android.shell("id", "-u").strip() != "0":
-            raise RuntimeError("The offline emulator must support root for copying the generated Expo share file")
+        android.set_adbd_root(True)
         yield
     finally:
-        android.run("unroot")
-        android.run("wait-for-device", timeout=25)
-        if android.shell("id", "-u").strip() != "2000":
-            raise RuntimeError("ADB did not return to the shell user")
+        android.set_adbd_root(False)
 
 
 def wait_for(android, packages, labels, *, prefix=False, scroll=False):
