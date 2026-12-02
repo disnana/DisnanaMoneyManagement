@@ -3,9 +3,14 @@ package com.disnana.manechan.nativeapp.flows
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,13 +18,17 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
@@ -34,6 +43,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -45,21 +55,29 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -406,6 +424,7 @@ fun LedgerSettingsScreen(
     onChanged: (JSONObject) -> Unit,
     onBack: () -> Unit,
     onDeleted: (String, String, JSONObject) -> Unit,
+    reduceMotion: Boolean = false,
 ) {
     var editId by rememberSaveable { mutableStateOf<String?>(null) }
     var name by rememberSaveable { mutableStateOf("") }
@@ -415,12 +434,17 @@ fun LedgerSettingsScreen(
     var appearancePicker by rememberSaveable { mutableStateOf<String?>(null) }
     var failed by rememberSaveable { mutableStateOf(false) }
     var choosingDestination by rememberSaveable { mutableStateOf(false) }
+    var deletionSourceId by rememberSaveable { mutableStateOf<String?>(null) }
     var destinationId by rememberSaveable { mutableStateOf<String?>(null) }
+    var revealedLedgerId by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val ledgers = remember(state) { FinanceDomain.orderedLedgers(state) }
+    BackHandler(enabled = saving) {}
 
     fun open(row: JSONObject?) {
+        revealedLedgerId = null
+        deletionSourceId = null
         editId = row?.optString("id") ?: ""
         name = row?.optString("name").orEmpty()
         kind = row?.optString("kind") ?: "personal"
@@ -432,17 +456,35 @@ fun LedgerSettingsScreen(
         failed = false
     }
 
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        item { SettingsTitle("家計グループ", onBack) { TextButton(onClick = { open(null) }, enabled = !saving) { Text("追加") } } }
-        items(ledgers, key = { it.optString("id") }) { ledger ->
-            val label = ledgerKinds.find { it.first == ledger.optString("kind") }?.second
-            val title = ledger.optString("name")
-            SettingsGroup {
-                SettingsRow(
-                    title, label?.takeUnless { it == title },
-                    leading = { LedgerIcon(ledger, Modifier.size(24.dp)) },
-                ) { open(ledger) }
+    fun beginDelete(ledgerId: String) {
+        revealedLedgerId = null
+        deletionSourceId = ledgerId
+        choosingDestination = true
+        failed = false
+    }
+
+    LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        item {
+            SettingsTitle("家計グループ", { if (!saving) onBack() }) {
+                TextButton(onClick = { open(null) }, enabled = !saving) { Text("追加") }
             }
+            Spacer(Modifier.height(8.dp))
+            if (failed && editId == null) {
+                Text("変更を保存できませんでした", color = MaterialTheme.colorScheme.error)
+            }
+        }
+        itemsIndexed(ledgers, key = { _, it -> it.optString("id") }) { index, ledger ->
+            val id = ledger.optString("id")
+            val label = ledgerKinds.find { it.first == ledger.optString("kind") }?.second
+            val top = if (index == 0) 20.dp else 0.dp
+            val bottom = if (index == ledgers.lastIndex) 20.dp else 0.dp
+            LedgerSettingsRow(ledger, label, RoundedCornerShape(top, top, bottom, bottom),
+                separated = index > 0, expanded = revealedLedgerId == id, enabled = !saving,
+                reduceMotion = reduceMotion,
+                onExpanded = { expanded ->
+                    if (expanded) revealedLedgerId = id else if (revealedLedgerId == id) revealedLedgerId = null
+                }, onClick = { open(ledger) },
+                onDelete = if (ledgers.size > 1) ({ beginDelete(id) }) else null)
         }
     }
 
@@ -481,7 +523,7 @@ fun LedgerSettingsScreen(
                         leading = { LedgerColorDot(color) },
                     ) { appearancePicker = "color" }
                     if (existing != null && ledgers.size > 1) {
-                        TextButton(enabled = !saving, onClick = { choosingDestination = true }) {
+                        TextButton(enabled = !saving, onClick = { beginDelete(existing.getString("id")) }) {
                             Text("グループを削除", color = MaterialTheme.colorScheme.error)
                         }
                     }
@@ -533,14 +575,17 @@ fun LedgerSettingsScreen(
             leading = { LedgerColorDot(it) },
         ) { color = it }
     }
-    val source = ledgers.firstOrNull { it.optString("id") == editing }
+    val source = ledgers.firstOrNull { it.optString("id") == deletionSourceId }
     val destination = ledgers.firstOrNull { it.optString("id") == destinationId }
     if (source != null && choosingDestination) {
         FinanceChoices(
             "口座と記録の移動先",
             ledgers.filter { it !== source }.map { it.getString("id") to it.getString("name") },
             "",
-            onClose = { choosingDestination = false },
+            onClose = {
+                choosingDestination = false
+                if (destinationId == null) deletionSourceId = null
+            },
             onSelect = {
                 choosingDestination = false
                 destinationId = it
@@ -551,7 +596,13 @@ fun LedgerSettingsScreen(
         FinanceConfirm(
             "家計グループを削除しますか？",
             "「${source.getString("name")}」の口座と記録は「${destination.getString("name")}」に移動します。",
-            onCancel = { if (!saving) destinationId = null },
+            busy = saving,
+            onCancel = {
+                if (!saving) {
+                    destinationId = null
+                    deletionSourceId = null
+                }
+            },
             onConfirm = {
                 if (!saving) {
                     val sourceId = source.getString("id")
@@ -570,12 +621,96 @@ fun LedgerSettingsScreen(
                             failed = true
                         } finally {
                             destinationId = null
+                            deletionSourceId = null
                             saving = false
                         }
                     }
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun LedgerSettingsRow(
+    ledger: JSONObject,
+    kind: String?,
+    shape: RoundedCornerShape,
+    separated: Boolean,
+    expanded: Boolean,
+    enabled: Boolean,
+    reduceMotion: Boolean,
+    onExpanded: (Boolean) -> Unit,
+    onClick: () -> Unit,
+    onDelete: (() -> Unit)?,
+) {
+    val palette = MaterialTheme.colorScheme
+    val name = ledger.getString("name")
+    val tint = ledgerColor(FinanceDomain.string(ledger, "color")) ?: palette.primary
+    val actionWidth = 76.dp
+    val (widthPx, thresholdPx) = with(LocalDensity.current) { actionWidth.toPx() to 36.dp.toPx() }
+    var dragOffset by remember { mutableStateOf<Float?>(null) }
+    val isExpanded by rememberUpdatedState(expanded)
+    val updateExpanded by rememberUpdatedState(onExpanded)
+    val translation by animateFloatAsState(
+        targetValue = dragOffset ?: if (expanded) -widthPx else 0f,
+        animationSpec = if (reduceMotion || dragOffset != null) snap() else tween(160),
+        label = "LedgerDeleteReveal",
+    )
+    val swipe = if (enabled && onDelete != null) Modifier.pointerInput(widthPx, thresholdPx) {
+        detectHorizontalDragGestures(
+            onDragStart = { dragOffset = if (isExpanded) -widthPx else 0f },
+            onDragEnd = {
+                updateExpanded((dragOffset ?: 0f) <= -thresholdPx)
+                dragOffset = null
+            },
+            onDragCancel = { dragOffset = null },
+        ) { change, amount ->
+            change.consume()
+            dragOffset = ((dragOffset ?: 0f) + amount).coerceIn(-widthPx, 0f)
+        }
+    } else Modifier
+    Column(Modifier.fillMaxWidth().clip(shape).background(palette.surface)) {
+        if (separated && palette.background.luminance() < 0.5f) {
+            HorizontalDivider(Modifier.padding(start = 16.dp), thickness = Dp.Hairline, color = palette.outlineVariant)
+        }
+        Box(Modifier.fillMaxWidth().clipToBounds()) {
+            if (onDelete != null && (expanded || dragOffset != null || translation < 0f)) {
+                Box(
+                    Modifier.matchParentSize().background(Color(0xFFB91C1C)),
+                    contentAlignment = Alignment.CenterEnd,
+                ) {
+                    Column(Modifier.width(actionWidth).fillMaxHeight().clickable(
+                        enabled = enabled && expanded, role = Role.Button, onClick = onDelete,
+                    ).semantics { contentDescription = "${name}を削除" },
+                        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        FinanceGlyph(Glyph.Delete, Color.White, Modifier.size(19.dp))
+                        Text("削除", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth().graphicsLayer { translationX = translation }.background(palette.surface)
+                .then(swipe).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                .semantics {
+                    if (enabled && onDelete != null) customActions = listOf(CustomAccessibilityAction("${name}を削除") {
+                        onDelete()
+                        true
+                    })
+                }.heightIn(min = 58.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(34.dp).background(tint.copy(alpha = 0.14f), CircleShape),
+                    contentAlignment = Alignment.Center) {
+                    LedgerIcon(ledger, Modifier.size(16.3.dp))
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(name, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    if (kind != null && kind != name) Text(kind, fontSize = 12.sp, color = palette.onSurfaceVariant)
+                }
+                Icon(painterResource(R.drawable.guide_chevron_right), contentDescription = null,
+                    modifier = Modifier.size(17.dp), tint = palette.onSurfaceVariant)
+            }
+        }
     }
 }
 

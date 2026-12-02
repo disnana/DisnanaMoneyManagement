@@ -14,6 +14,7 @@ import xml.etree.ElementTree as ET
 
 from android10_analytics_order import check_analytics_order, seed_analytics_categories
 from android10_categories import check_categories
+from android10_ledgers import check_ledger_swipe_cancel
 
 
 PACKAGE = "com.disnana.mane_chan.native"
@@ -534,6 +535,7 @@ def main():
     check_settings_toggle(android)
     check_planning_modes(android, today)
     check_categories(android)
+    check_ledger_swipe_cancel(android)
     check_analytics_order(android)
     check_navigation(android, today)
     check_first_run_guide(android)

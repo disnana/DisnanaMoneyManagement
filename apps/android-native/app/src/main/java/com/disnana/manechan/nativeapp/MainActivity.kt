@@ -394,6 +394,7 @@ private fun NativeRoot(
                     }
                     page == Page.Categories -> CategorySettingsScreen(state, repository, ::update, ::back)
                     page == Page.Ledgers -> LedgerSettingsScreen(state, repository, ::update, ::back,
+                        reduceMotion = reduceMotion,
                         onDeleted = { id, destination, next ->
                             if (activeLedgerId == id) activeLedgerId = destination
                             update(next)
