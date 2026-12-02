@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: native-offline-comparison-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   paired:
     runs-on: ubuntu-24.04

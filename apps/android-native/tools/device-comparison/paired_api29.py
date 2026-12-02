@@ -82,7 +82,7 @@ def launch_and_check(android, launcher, totals):
             continue
         nodes = [node for node in root.iter("node") if node.get("package") == package]
         last_labels = [value for node in nodes for value in (node.get("text", ""), node.get("content-desc", "")) if value]
-        observed = [unicodedata.normalize("NFKC", value).replace(",", "").replace("−", "-") for value in last_labels]
+        observed = [re.sub(r"[\s,¥円]", "", unicodedata.normalize("NFKC", value)).replace("−", "-") for value in last_labels]
         if all(any(re.search(rf"(?<!\d){number}(?!\d)", value) for value in observed) for number in totals):
             points = []
             for label in LABELS:
