@@ -27,24 +27,23 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Prepare Android 10 and build Native debug APK
+      - name: Prepare Android 10 and build both test APKs
         run: |
           test -c /dev/kvm
           sudo chown "$USER" /dev/kvm
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
-            'platforms;android-36' 'ndk;28.2.13676358' 'emulator' 'system-images;android-29;default;x86_64'
+            'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'emulator' 'system-images;android-29;default;x86_64'
           rustup target add x86_64-linux-android
-          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" ./gradlew --no-daemon --max-workers=2 \
-            -Pkotlin.compiler.execution.strategy=in-process -PmaneRustAbis=x86_64 :app:assembleDebug
-      - name: Build separate offline receipt QA APK
-        run: |
-          export JAVA_HOME="$JAVA_HOME_21_X64"
-          export PATH="$JAVA_HOME/bin:$PATH"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'build-tools;36.0.0'
-          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" ./gradlew --no-daemon --max-workers=2 \
-            -Pkotlin.compiler.execution.strategy=in-process -PmaneRustAbis=x86_64 :app:assembleReceiptQa
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          build=(./gradlew --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process
+            -PmaneRustAbis=x86_64 :app:assembleDebug :app:assembleReceiptQa)
+          build_log="$RUNNER_TEMP/mane-api29-gradle.log"
+          if ! "${build[@]}" 2>&1 | tee "$build_log"; then
+            grep -Fq "could not resolve plugin artifact 'org.jetbrains.kotlin:compose-compiler-gradle-plugin:" "$build_log"
+            "${build[@]}" --refresh-dependencies
+          fi
       - name: Check Japanese navigation and back stack on API 29
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
