@@ -49,7 +49,7 @@ import java.time.LocalDate
 import kotlin.math.abs
 import kotlin.math.floor
 
-private val incomeLabels = mapOf(
+internal val incomeLabels = mapOf(
     "salary" to "給与所得",
     "business" to "事業所得",
     "miscellaneous" to "雑所得",

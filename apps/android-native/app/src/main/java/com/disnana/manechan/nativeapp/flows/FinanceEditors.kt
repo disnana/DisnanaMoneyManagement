@@ -3,6 +3,7 @@ package com.disnana.manechan.nativeapp.flows
 import android.text.InputType
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +24,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
@@ -30,6 +32,7 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -48,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalFocusManager
@@ -82,6 +86,14 @@ import kotlin.math.roundToLong
 
 private val editorDateLabel = DateTimeFormatter.ofPattern("yyyy年M月d日（E）", Locale.JAPAN)
 private val maxExactYen = 9_007_199_254_740_991L
+private val incomeTaxDescriptions = mapOf(
+    "salary" to "勤務先から受け取る給与・賞与",
+    "business" to "事業として営む活動から得た所得",
+    "miscellaneous" to "公的年金など。他の所得区分に当てはまらないもの",
+    "dividend" to "株式の配当や預貯金の利子をまとめて記録",
+    "temporary" to "懸賞の賞金など、対価の性質を持たない一時的な所得",
+    "non_taxable" to "非課税と確認した収入や贈与の記録用",
+)
 private fun digits(value: String) = Normalizer.normalize(value, Normalizer.Form.NFKC)
     .filter { it in '0'..'9' }.take(16)
 private fun JSONObject.putOrRemove(key: String, value: String) {
@@ -239,6 +251,9 @@ fun TransactionEditorScreen(
             if (paymentCard == null && (activeLedger?.field("kind") == "business" || draftAccount?.field("usageScope") == "business"))
                 "business" else "personal")
     }
+    var incomeTaxCategory by rememberSaveable(transactionId) { mutableStateOf(existing?.field("incomeTaxCategory").orEmpty()) }
+    var withholding by rememberSaveable(transactionId) { mutableStateOf(existing?.previousAmount("withholdingTax").orEmpty()) }
+    val selectedIncomeTaxCategory = incomeTaxCategory.ifEmpty { if (usage == "business") "business" else "" }
     var advance by rememberSaveable(transactionId) { mutableStateOf(existing?.optJSONObject("advance") != null) }
     var advanceFor by rememberSaveable(transactionId) { mutableStateOf(existing?.optJSONObject("advance")?.field("for").orEmpty()) }
     var choosing by remember { mutableStateOf<String?>(null) }
@@ -275,6 +290,7 @@ fun TransactionEditorScreen(
         val entered = enteredAmount(amount, existing, "amount")
         val value = entered?.toDouble()
         val fee = enteredAmount(transferFee, existing, "transferFee")
+        val tax = enteredAmount(withholding, existing, "withholdingTax")
         val problem = when {
             from == null -> "口座を選択してください"
             from.field("type") == "debit" && accountRows.none { it.field("id") == from.field("linkedBankAccountId") } ->
@@ -284,6 +300,8 @@ fun TransactionEditorScreen(
             kind != "transfer" && category.isBlank() -> "カテゴリを選んでください"
             value == null || !value.isFinite() || value <= 0 || value > maxExactYen -> "金額を入力してください"
             showPoints && paidPoints > value -> "ポイント充当額は合計金額以下で入力してください"
+            kind == "income" && withholding.isNotEmpty() && withholding != existing?.previousAmount("withholdingTax") &&
+                (tax == null || tax.toDouble() > maxExactYen) -> "源泉徴収税額を確認してください"
             else -> null
         }
         if (problem != null) { error = problem; return }
@@ -305,6 +323,8 @@ fun TransactionEditorScreen(
         })
         record.putAmountOrRemove("transferFee", if (kind == "transfer") fee else null)
         record.putAmountOrRemove("pointUsed", if (showPoints) enteredPoints else null)
+        record.putOrRemove("incomeTaxCategory", if (kind == "income") selectedIncomeTaxCategory else "")
+        record.putAmountOrRemove("withholdingTax", if (kind == "income") tax else null)
         record.putOrRemove("scope", if (kind == "expense" && advance) "personal" else usage)
         if (kind == "expense" && advance) {
             val data = record.optJSONObject("advance") ?: JSONObject()
@@ -406,6 +426,14 @@ fun TransactionEditorScreen(
             Box(Modifier.padding(8.dp)) {
                 FinanceSegment(listOf("personal" to "個人", "business" to "事業"), usage, prominent = true) { usage = it }
             }
+            if (kind == "income") {
+                IncomeTaxCategoryField(selectedIncomeTaxCategory, enabled = !busy) {
+                    focus.clearFocus()
+                    choosing = "incomeTax"
+                }
+                FinanceInput("源泉徴収税額", withholding, { withholding = digits(it) }, Glyph.Text,
+                    "明細に記載の税額", unit = "円", numeric = true, optional = true, iconResource = R.drawable.settings_description)
+            }
         }
         if (kind == "expense") FinanceCard {
             FinanceSwitch("立て替え（あとで回収）", advance) { advance = it }
@@ -420,6 +448,7 @@ fun TransactionEditorScreen(
                         amount != existing.previousAmount("amount") || points != existing.previousAmount("pointUsed") ||
                         transferFee != existing.previousAmount("transferFee") || title != existing.field("title") ||
                         memo != existing.field("memo") || usage != existing.field("scope").ifBlank { "personal" } ||
+                        incomeTaxCategory != existing.field("incomeTaxCategory") || withholding != existing.previousAmount("withholdingTax") ||
                         advance != (existing.optJSONObject("advance") != null) ||
                         advanceFor != existing.optJSONObject("advance")?.field("for").orEmpty()
                     if (changed) error = "変更を保存してから、添付画像を開いてください。"
@@ -441,6 +470,7 @@ fun TransactionEditorScreen(
     fun chooseAccount(rows: List<JSONObject>) = rows.map { it.field("id") to it.field("name") }
     when (choosing) {
         "date" -> FinanceDateDialog(date, ::closePicker) { dateText = it.toString() }
+        "incomeTax" -> IncomeTaxCategoryPicker(selectedIncomeTaxCategory, ::closePicker) { incomeTaxCategory = it }
         "category" -> FinanceChoices("カテゴリ", categories.map { it.field("id") to it.field("name") }, category, ::closePicker) { category = it }
         "from" -> FinanceChoices("口座を選ぶ", chooseAccount(if (kind == "transfer") transferAccounts.filter { it.field("id") != toAccount } else accountRows),
             accountId, ::closePicker) { accountId = it }
@@ -472,6 +502,52 @@ fun TransactionEditorScreen(
     FinanceError(error) {
         error = null
         if (refreshedConflict) onBack()
+    }
+}
+
+@Composable
+private fun IncomeTaxCategoryField(selected: String, enabled: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(16.dp)
+    val selectedLabel = incomeLabels[selected]
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).clip(shape)
+            .border(1.dp, colors.primary, shape).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = "所得区分 ${selectedLabel ?: "未設定"}" }.padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text("所得区分", Modifier.weight(0.3f), color = colors.onSurfaceVariant, fontSize = 14.sp)
+            Text(selectedLabel ?: "選択する", Modifier.weight(0.7f), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            FinanceGlyph(Glyph.Down, colors.primary, Modifier.size(14.dp))
+        }
+        Text(incomeTaxDescriptions[selected] ?: "税務集計に使う区分を選べます",
+            color = colors.onSurfaceVariant, fontSize = 12.sp, lineHeight = 17.sp)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun IncomeTaxCategoryPicker(selected: String, onClose: () -> Unit, onSelect: (String) -> Unit) {
+    ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 14.dp)) {
+            Text("所得区分", Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text("税務集計に使う区分です。副業の所得区分などは、収入の実態に応じて確認してください。",
+                Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 13.sp)
+            for ((id, label) in incomeLabels) {
+                ListItem(
+                    modifier = Modifier.clickable(role = Role.Button) { onSelect(id); onClose() },
+                    headlineContent = { Text(label) },
+                    supportingContent = { Text(incomeTaxDescriptions.getValue(id)) },
+                    trailingContent = if (id == selected) {
+                        { FinanceGlyph(Glyph.Check, MaterialTheme.colorScheme.primary, Modifier.size(18.dp)) }
+                    } else null,
+                )
+            }
+        }
     }
 }
 
