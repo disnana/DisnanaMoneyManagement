@@ -150,3 +150,9 @@ kotlinc -classpath "$json" \
   "$client/ReceiptWorkflow.kt" tools/receipt-contract/RecoveryFixture.kt -include-runtime -d "$qa_dir/recovery.jar"
 java -cp "$qa_dir/recovery.jar:$json" com.disnana.manechan.nativeapp.receipt.RecoveryFixtureKt
 ```
+
+## レシート画面の外で結果を受け取る
+
+アプリが再開済みでロック画面が閉じている間は、レシート画面を離れても保留の受付を照会します。画像を再送せず、結果を端末に保存できた時点で受付番号を消します。解決済み・受信期限切れ・認証エラーや失敗上限では照会を止め、履歴と明示的な再確認を残します。
+
+`ForegroundReceiverFixture.kt` は、`ReceiptClient.kt`、`ReceiptJson.kt`、`ReceiptModels.kt`、`ReceiptWorkflow.kt`、`ReceiptReceiver.kt` を含め、`org.json:json` と `kotlinx-coroutines-core-jvm` をクラスパスに置いて実行します。画面を閉じた状態への引継ぎ、取消中に届いた応答の拒否、受付前の待機とPOSTの重複がないことを確かめます。Android 10の合成QAでは先行ジョブと異なる受付番号を試験パッケージ内に置き、レシート画面を開かずホームに留まった状態で保存されることを確認します。

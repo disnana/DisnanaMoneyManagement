@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -44,9 +45,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.compose.currentStateAsState
 import com.disnana.manechan.nativeapp.credits.CreditWalletOwner
 import com.disnana.manechan.nativeapp.data.FinanceConflictException
 import com.disnana.manechan.nativeapp.data.ReceiptExpenseAlreadyPostedException
@@ -64,9 +62,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -83,7 +79,7 @@ fun ReceiptScreen(client: ReceiptClient?, accountId: String?, onBack: () -> Unit
 @Composable
 internal fun ReceiptScreen(
     client: ReceiptClient?, accountId: String?, finance: ReceiptFinanceTarget?,
-    diagnostics: ReceiptDiagnostics? = null, onBack: () -> Unit,
+    diagnostics: ReceiptDiagnostics? = null, receiver: ReceiptReceiverBinding? = null, onBack: () -> Unit,
 ) {
     if (client == null) {
         ReceiptPage("AIレシート", onBack = onBack) {
@@ -94,7 +90,8 @@ internal fun ReceiptScreen(
     } else {
         val ownerKey = remember(accountId) { accountId?.let(::receiptOwnerKey) }
         key(ownerKey) {
-            ConnectedReceipt(client, accountId, ownerKey, finance, diagnostics, onBack)
+            val binding = receiver ?: rememberForegroundReceiptReceiver(client, accountId, reviewing = true) { true }
+            ConnectedReceipt(client, accountId, ownerKey, finance, diagnostics, binding, onBack)
         }
     }
 }
@@ -143,18 +140,16 @@ private fun ReceiptImageSourceButtons(enabled: Boolean, onChoose: (ManeImageSour
 @Composable
 private fun ConnectedReceipt(
     client: ReceiptClient, accountId: String?, ownerKey: String?, finance: ReceiptFinanceTarget?,
-    diagnostics: ReceiptDiagnostics?, onBack: () -> Unit,
+    diagnostics: ReceiptDiagnostics?, binding: ReceiptReceiverBinding?, onBack: () -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
-    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
-    val foreground = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
     val scope = rememberCoroutineScope()
-    val workflow = remember(client, accountId) {
-        accountId?.takeIf { it.isNotBlank() && it.length <= 255 }?.let {
-            ReceiptWorkflow(client, LocalReceiptPendingStore(context), it)
-        }
-    }
-    val localResults = remember(workflow) { if (workflow == null || accountId == null) null else LocalReceiptResultStore(context, accountId) }
+    val receiver = binding?.receiver
+    val localResults = binding?.archive
+    val received = receiver?.state?.collectAsState()?.value ?: ReceiptReceiverState()
+    val pending = received.pending
+    val pendingLoaded = received.loaded
+    fun hasPending() = receiver?.state?.value?.pending != null
     var savedDestination by rememberSaveable { mutableStateOf<String?>(null) }
     val routeState = rememberSaveableStateHolder()
     fun openLocal(destination: LocalReceiptDestination?) {
@@ -164,27 +159,23 @@ private fun ConnectedReceipt(
     var configLoading by remember(client, accountId) { mutableStateOf(true) }
     var configError by remember(client, accountId) { mutableStateOf<String?>(null) }
     var reload by remember(client, accountId) { mutableIntStateOf(0) }
-    var recheck by remember(workflow) { mutableIntStateOf(0) }
-    var pendingLoaded by remember(workflow) { mutableStateOf(false) }
-    var pending by remember(workflow) { mutableStateOf<PendingReceipt?>(null) }
-    var progress by remember(workflow) { mutableStateOf<ReceiptProgress?>(null) }
-    var closing by remember(workflow, pending?.id) { mutableStateOf<ReceiptProgress?>(null) }
-    var draft by remember(workflow) { mutableStateOf(ReceiptDraft()) }
+    var closing by remember(receiver, pending?.id) { mutableStateOf<ReceiptProgress?>(null) }
+    var draft by remember(receiver) { mutableStateOf(ReceiptDraft()) }
     val draftScroll = rememberScrollState()
-    var mode by remember(workflow) { mutableStateOf(ReceiptMode.Standard) }
-    var busy by remember(workflow) { mutableStateOf(false) }
-    var message by remember(workflow) { mutableStateOf<String?>(null) }
-    var confirming by remember(workflow) { mutableStateOf(false) }
-    var discard by remember(workflow) { mutableStateOf(false) }
-    var imageTarget by remember(workflow) { mutableStateOf<ReceiptImageTarget?>(null) }
-    var imageMenu by remember(workflow) { mutableStateOf<ReceiptImageMenu?>(null) }
-    var imageQueue by remember(workflow) { mutableStateOf(emptyList<ReceiptImageSource>()) }
-    var draftPreview by remember(workflow) { mutableStateOf<ReceiptDraftSelection?>(null) }
-    var crop by remember(workflow) { mutableStateOf<ReceiptCropSelection?>(null) }
-    var cropError by remember(workflow) { mutableStateOf<String?>(null) }
-    val ownsCrop = remember(workflow) { AtomicBoolean(true) }
+    var mode by remember(receiver) { mutableStateOf(ReceiptMode.Standard) }
+    var busy by remember(receiver) { mutableStateOf(false) }
+    var message by remember(receiver) { mutableStateOf<String?>(null) }
+    var confirming by remember(receiver) { mutableStateOf(false) }
+    var discard by remember(receiver) { mutableStateOf(false) }
+    var imageTarget by remember(receiver) { mutableStateOf<ReceiptImageTarget?>(null) }
+    var imageMenu by remember(receiver) { mutableStateOf<ReceiptImageMenu?>(null) }
+    var imageQueue by remember(receiver) { mutableStateOf(emptyList<ReceiptImageSource>()) }
+    var draftPreview by remember(receiver) { mutableStateOf<ReceiptDraftSelection?>(null) }
+    var crop by remember(receiver) { mutableStateOf<ReceiptCropSelection?>(null) }
+    var cropError by remember(receiver) { mutableStateOf<String?>(null) }
+    val ownsCrop = remember(receiver) { AtomicBoolean(true) }
 
-    DisposableEffect(workflow) {
+    DisposableEffect(receiver) {
         onDispose {
             ownsCrop.set(false)
             crop?.media?.close()
@@ -219,60 +210,23 @@ private fun ConnectedReceipt(
         }
     }
 
-    LaunchedEffect(workflow) {
-        if (workflow != null) {
-            try {
-                pending = withContext(Dispatchers.IO) { workflow.pending() }
-                pendingLoaded = true
-            } catch (_: IOException) {
-                message = "保存した受付番号を確認できません。再起動後に確認してください。"
+    val archived = received.archived
+    var seenRevision by remember(receiver) { mutableIntStateOf(receiver?.state?.value?.archived?.revision ?: 0) }
+    LaunchedEffect(receiver, archived) {
+        if (archived != null && archived.revision > seenRevision) {
+            seenRevision = archived.revision
+            if (LocalReceiptDestination.decode(savedDestination, ownerKey) == null) {
+                openLocal(LocalReceiptDestination.Result(archived.id))
             }
+            message = null
+            reload++
         }
     }
-
-    LaunchedEffect(workflow, pending, recheck, foreground) {
-        if (!foreground || workflow == null || localResults == null || pending == null) return@LaunchedEffect
-        var interval = 2_500L
-        var maximum = 15_000L
-        var failures = 0
-        while (isActive) {
-            try {
-                val recovery = withContext(Dispatchers.IO) { workflow.recover(localResults) { isActive } }
-                if (recovery == null) {
-                    pending = withContext(Dispatchers.IO) { workflow.pending() }
-                    return@LaunchedEffect
-                }
-                val next = recovery.progress
-                if (recovery.archived) {
-                    if (LocalReceiptDestination.decode(savedDestination, ownerKey) == null) {
-                        openLocal(LocalReceiptDestination.Result(next.pending.id))
-                    }
-                    pending = withContext(Dispatchers.IO) { workflow.pending() }
-                    progress = null
-                    message = null
-                    reload += 1
-                    return@LaunchedEffect
-                }
-                progress = next
-                message = null
-                failures = 0
-                if (!workflow.needsPolling(next)) return@LaunchedEffect
-                when ((next as? ReceiptProgress.Observed)?.job?.mode) {
-                    ReceiptMode.Background -> { interval = maxOf(interval, 30_000L); maximum = 60_000L }
-                    ReceiptMode.Batch -> { interval = maxOf(interval, 60_000L); maximum = 120_000L }
-                    else -> Unit
-                }
-            } catch (error: ReceiptApiException) {
-                failures += 1
-                message = messageFor(error)
-                if (error.status == 401 || error.status == 403 || failures >= 6) return@LaunchedEffect
-            } catch (_: IOException) {
-                message = "受付状況を読み込めませんでした。"
-                return@LaunchedEffect
-            }
-            delay(interval)
-            interval = minOf(interval * 2, maximum)
-        }
+    val receiveMessage = when (val failure = received.failure) {
+        ReceiptReceiveFailure.PendingStorage -> "保存した受付番号を確認できません。再起動後に確認してください。"
+        ReceiptReceiveFailure.ResultStorage -> "受付状況を読み込めませんでした。"
+        is ReceiptReceiveFailure.Request -> messageFor(failure.cause)
+        null -> null
     }
 
     suspend fun CoroutineScope.openCrop(source: ReceiptImageSource, replacement: ReceiptCropSelection? = null) {
@@ -289,7 +243,7 @@ private fun ConnectedReceipt(
                 }
             }
             checkCropOwner()
-            if (pending != null || crop !== replacement) return
+            if (hasPending() || crop !== replacement) return
             crop = ReceiptCropSelection(source.groupId, source.kind, checkNotNull(opened))
             opened = null
             cropError = null
@@ -315,13 +269,13 @@ private fun ConnectedReceipt(
             busy = true
             scope.launch {
                 try {
-                    while (pending == null && crop == null && imageQueue.isNotEmpty()) {
+                    while (!hasPending() && crop == null && imageQueue.isNotEmpty()) {
                         val source = imageQueue.first()
                         imageQueue = imageQueue.drop(1)
                         openCrop(source)
                     }
                 } finally {
-                    if (pending != null) {
+                    if (hasPending()) {
                         imageQueue.forEach { it.image.close() }
                         imageQueue = emptyList()
                     }
@@ -336,7 +290,7 @@ private fun ConnectedReceipt(
         imageTarget = null
         val limits = config?.limits
         val replacement = target?.replacement
-        if (replacement != null && crop === replacement && !busy && pending == null && ownsCrop.get()) {
+        if (replacement != null && crop === replacement && !busy && !hasPending() && ownsCrop.get()) {
             val image = selected.singleOrNull()
             if (image != null) {
                 busy = true
@@ -352,7 +306,7 @@ private fun ConnectedReceipt(
             }
         }
         if (target != null && replacement == null && limits != null && selected.isNotEmpty() && !busy &&
-            pending == null && crop == null && ownsCrop.get()
+            !hasPending() && crop == null && ownsCrop.get()
         ) {
             val limit = minOf(target.request.limit, draft.remainingImages(limits, target.groupId))
             if (selected.size > limit) {
@@ -373,7 +327,7 @@ private fun ConnectedReceipt(
         source: ManeImageSource, groupId: String? = null, replacement: ReceiptCropSelection? = null,
     ) {
         val limits = config?.limits ?: return
-        if (imageTarget != null || busy || pending != null || (replacement == null && imageQueue.isNotEmpty())) return
+        if (imageTarget != null || busy || hasPending() || (replacement == null && imageQueue.isNotEmpty())) return
         val limit = if (replacement == null) draft.remainingImages(limits, groupId) else 1
         if (limit == 0) return
         val request = ImagePickerRequest(source, limit)
@@ -407,7 +361,7 @@ private fun ConnectedReceipt(
                 },
                 onConfirm = confirm@{ frame ->
                     val limits = config?.limits ?: return@confirm
-                    if (busy || pending != null || crop !== selection) return@confirm
+                    if (busy || hasPending() || crop !== selection) return@confirm
                     val current = draft
                     val remainingBytes = limits.maxTotalImageBytes - current.imageBytes
                     busy = true
@@ -420,7 +374,7 @@ private fun ConnectedReceipt(
                                 }
                             }
                             checkCropOwner()
-                            if (pending != null || crop !== selection) return@launch
+                            if (hasPending() || crop !== selection) return@launch
                             draft = current.addPage(selection.groupId, page, config?.limits ?: limits)
                             closeCrop()
                         } catch (error: ReceiptApiException) {
@@ -442,7 +396,7 @@ private fun ConnectedReceipt(
         when (val destination = LocalReceiptDestination.decode(savedDestination, ownerKey)) {
             LocalReceiptDestination.History -> {
                 routeState.SaveableStateProvider("history") {
-                    LocalReceiptHistoryScreen(localResults, revision = reload, onBack = { openLocal(null) }) { id ->
+                    LocalReceiptHistoryScreen(localResults, revision = reload + (archived?.revision ?: 0), onBack = { openLocal(null) }) { id ->
                         openLocal(LocalReceiptDestination.Result(id))
                     }
                 }
@@ -463,49 +417,34 @@ private fun ConnectedReceipt(
         }
     }
 
-    if (confirming && workflow != null && pendingLoaded && pending == null && draft.imageCount > 0) {
+    if (confirming && receiver != null && pendingLoaded && pending == null && draft.imageCount > 0) {
         val walletSource = remember(context, accountId) {
             (context as? CreditWalletOwner)?.creditWalletSource?.takeIf { it.accountId == accountId }
         }
-        ReceiptConfirmation(draft, config, mode, configLoading, configError, message, busy, walletSource, diagnostics,
+        ReceiptConfirmation(draft, config, mode, configLoading, configError, message ?: receiveMessage, busy, walletSource, diagnostics,
             onMode = { mode = it }, onRefresh = { reload++ }, onBack = { confirming = false },
             onSend = send@{ approvedConfig, approvedQuote ->
                 if (busy || configLoading || config !== approvedConfig || mode != approvedQuote.mode ||
-                    pending != null || !pendingLoaded
+                    hasPending() || receiver.state.value.loaded != true
                 ) return@send
                 busy = true
                 val snapshot = draft.groups
                 scope.launch {
                     try {
-                        val next = withContext(Dispatchers.IO) { workflow.submit(approvedConfig, approvedQuote, snapshot) }
-                        progress = next
-                        pending = next.pending
+                        receiver.submit(approvedConfig, approvedQuote, snapshot)
                         draft = ReceiptDraft()
                         confirming = false
                         message = null
                     } catch (error: ReceiptApiException) {
                         message = messageFor(error)
-                        if (error.code == "receipt_already_pending") {
-                            try {
-                                pending = withContext(Dispatchers.IO) { workflow.pending() }
-                                if (pending != null) confirming = false
-                            } catch (_: IOException) {
-                                pendingLoaded = false
-                                message = "保存した受付番号を確認できません。再起動後に確認してください。"
-                            }
-                        }
+                        if (error.code == "receipt_already_pending") confirming = false
                         if (error.status == 409 || error.code == "receipt_intake_paused") {
                             configLoading = true
                             reload++
                         }
                     } catch (_: IOException) {
                         message = "受付番号の保存を確認できませんでした。送信前に受付状況を確認してください。"
-                        try {
-                            pending = withContext(Dispatchers.IO) { workflow.pending() }
-                            if (pending != null) confirming = false
-                        } catch (_: IOException) {
-                            pendingLoaded = false
-                        }
+                        confirming = false
                     } finally {
                         busy = false
                     }
@@ -521,7 +460,7 @@ private fun ConnectedReceipt(
     }
 
     BackHandler(enabled = busy || draft.imageCount > 0) { goBack() }
-    val confirmationFooter: (@Composable () -> Unit)? = if (workflow != null && pending == null &&
+    val confirmationFooter: (@Composable () -> Unit)? = if (receiver != null && pending == null &&
         draft.imageCount > 0 && pendingLoaded
     ) {
         {
@@ -539,22 +478,22 @@ private fun ConnectedReceipt(
         }
     } else null
     ReceiptPage("AIレシート", draftScroll, ::goBack, confirmationFooter) {
-        message?.let {
+        (message ?: receiveMessage)?.let {
             Text(it, color = MaterialTheme.colorScheme.error)
             if (diagnostics != null && pending == null) ReceiptDiagnosticsPanel(diagnostics)
         }
         if (busy) CircularProgressIndicator()
 
         val currentPending = pending
-        if (currentPending != null && workflow != null) {
-            val current = progress?.takeIf { it.pending == currentPending }
+        if (currentPending != null && receiver != null) {
+            val current = received.progress?.takeIf { it.pending == currentPending }
             Text("受付状況", style = MaterialTheme.typography.titleLarge)
             when (current) {
                 null, is ReceiptProgress.Awaiting -> Text("受付の結果を確認しています。同じ画像を送信し直す必要はありません。")
                 is ReceiptProgress.Absent -> Text("サーバーで受付を確認できませんでした。再確認するか、この受付を閉じます。")
                 is ReceiptProgress.Observed -> ReceiptJobReview(current.job, accountId, finance, busy) { busy = it }
             }
-            OutlinedButton(onClick = { recheck += 1 }, enabled = !busy) { Text("受付状況を再確認") }
+            OutlinedButton(onClick = { message = null; receiver.recheck() }, enabled = !busy) { Text("受付状況を再確認") }
             if (current != null && (current is ReceiptProgress.Absent ||
                 current is ReceiptProgress.Observed && current.job.state.terminal && current.job.settled)
             ) {
@@ -578,12 +517,8 @@ private fun ConnectedReceipt(
                             busy = true
                             scope.launch {
                                 try {
-                                    val finished = withContext(Dispatchers.IO) {
-                                        workflow.finish(confirmed, localResults)
-                                    }
+                                    val finished = receiver.finish(confirmed)
                                     if (finished) {
-                                        pending = null
-                                        progress = null
                                         message = null
                                         reload += 1
                                     } else {
@@ -621,7 +556,7 @@ private fun ConnectedReceipt(
                 ReceiptCopy("書類 ${draft.groups.size}件 · 画像 ${draft.imageCount}枚")
             }
         }
-        if (workflow == null) Text("画像を送信するには、本人確認済みのアカウントが必要です。")
+        if (receiver == null) Text("画像を送信するには、本人確認済みのアカウントが必要です。")
 
         val editable = !busy && !configLoading && currentConfig?.intakePaused == false && pendingLoaded
         for ((groupIndex, group) in draft.groups.withIndex()) {

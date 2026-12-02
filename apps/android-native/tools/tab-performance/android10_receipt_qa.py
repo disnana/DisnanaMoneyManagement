@@ -1,6 +1,8 @@
 """Exercise the receipt flow with a generated image on an offline API 29 emulator."""
 
 import argparse
+from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import re
@@ -240,8 +242,15 @@ def verify_expense_in_ledger(android):
 
     # Restart before reading the ledger to verify the stored expense, not UI state from the receipt.
     android.shell("am", "force-stop", PACKAGE)
+    pending, archived = seed_foreground_recovery(android)
     start_activity(android)
     home = expect(android, "現在の総資産", "取引")
+    deadline = time.monotonic() + 20
+    while not receipt_archived(android, pending, archived):
+        if time.monotonic() >= deadline:
+            raise AssertionError("The receipt must be archived while the app stays on Home")
+        time.sleep(0.25)
+    print("PASS receipt QA: an existing pending receipt is archived from Home", flush=True)
     tap(android, home, "取引")
     search = "取引を検索"
     transactions = expect(android, "レシートを読み取る", search)
@@ -292,6 +301,37 @@ def verify_expense_in_ledger(android):
     wait_for(android, "the stored synthetic expense for 120 yen", posted)
     android.capture("receipt-qa-expense-in-ledger")
     print("PASS receipt QA: 120 yen preview and expense persisted in the ledger after app restart", flush=True)
+
+
+def seed_foreground_recovery(android):
+    # The installed test-only transport already wrote its completed synthetic response.
+    # Give it a fresh ID so recovery must retrieve it from the synthetic server, not a saved result.
+    owner = sha256(b"synthetic-receipt-qa").hexdigest()
+    job_id = "synthetic-foreground-recovery"
+    server = "no_backup/synthetic-receipt-server-v1.json"
+    pending = f"no_backup/receipt-pending/{owner}"
+    archived = f"no_backup/receipt-results-v2/{owner}/{job_id}.result"
+    if android.shell("run-as", PACKAGE, "sh", "-c", f"test ! -e {pending} && test ! -e {archived} && echo fresh") != "fresh":
+        raise AssertionError("Foreground recovery requires an unused synthetic receipt")
+    response = json.loads(android.shell("run-as", PACKAGE, "cat", server))
+    if (response.get("state") != "COMPLETED" or response.get("settled") is not True or
+            response["groups"][0]["result"]["documents"][0].get("merchant") != MERCHANT):
+        raise AssertionError("Expected the completed synthetic fixture from the receipt QA transport")
+    response["id"] = job_id
+    android.shell("run-as", PACKAGE, "mkdir", "-p", "no_backup/receipt-pending")
+
+    def write(path, contents):
+        command = shlex.join(("run-as", PACKAGE, "sh", "-c", f"cat > {path}"))
+        android.run("exec-in", command, data=contents, timeout=10)
+
+    write(server, json.dumps(response, ensure_ascii=False).encode("utf-8"))
+    write(pending, f"1\n{owner}\n{job_id}\n{int(time.time() * 1000)}".encode("ascii"))
+    return pending, archived
+
+
+def receipt_archived(android, pending, archived):
+    return android.shell("run-as", PACKAGE, "sh", "-c",
+                         f"if test ! -e {pending} && test -s {archived}; then echo archived; fi") == "archived"
 
 
 def check_flow(android):

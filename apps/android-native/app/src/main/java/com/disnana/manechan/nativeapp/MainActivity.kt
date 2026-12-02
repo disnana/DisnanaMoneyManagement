@@ -54,8 +54,10 @@ import com.disnana.manechan.nativeapp.lock.DocumentPurpose
 import com.disnana.manechan.nativeapp.lock.DocumentScope
 import com.disnana.manechan.nativeapp.lock.LocalDocumentResults
 import com.disnana.manechan.nativeapp.lock.LockSession
+import com.disnana.manechan.nativeapp.lock.LockVisibility
 import com.disnana.manechan.nativeapp.receipt.ReceiptScreen
 import com.disnana.manechan.nativeapp.receipt.ReceiptConnectionOwner
+import com.disnana.manechan.nativeapp.receipt.rememberForegroundReceiptReceiver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -100,6 +102,10 @@ class ManeContentActivity : FragmentActivity() {
                             lockEnabled = lockSession.state.enabled,
                             lockBusy = lockSession.state.busy,
                             onLockChange = appLock::setEnabled,
+                            receiptGateOpen = {
+                                val state = lockSession.state
+                                state.visibility == LockVisibility.FOREGROUND && !state.showCover
+                            },
                             appearance = appearance,
                             onAppearanceChange = {
                                 preferences.edit().putString("appearance", it).apply()
@@ -150,12 +156,15 @@ private data class AttachmentOwner(val state: JSONObject, val generation: String
 private fun NativeRoot(
     repository: FinanceRepository, preferences: SharedPreferences,
     lockEnabled: Boolean, lockBusy: Boolean, onLockChange: (Boolean) -> Unit,
+    receiptGateOpen: () -> Boolean,
     appearance: String, onAppearanceChange: (String) -> Unit,
     haptics: Boolean, onHapticsChange: (Boolean) -> Unit,
     reduceMotion: Boolean, onReduceMotionChange: (Boolean) -> Unit,
 ) {
     val application = LocalContext.current.applicationContext
     val creditSource = (application as? CreditWalletOwner)?.creditWalletSource
+    val receiptOwner = application as? ReceiptConnectionOwner
+    val receiptConnection = receiptOwner?.receiptConnection
     var snapshot by remember { mutableStateOf<JSONObject?>(null) }
     var attachmentOwner by remember { mutableStateOf<AttachmentOwner?>(null) }
     var attachmentOwnerError by remember { mutableStateOf<JSONObject?>(null) }
@@ -165,6 +174,13 @@ private fun NativeRoot(
     var loadAttempt by remember { mutableIntStateOf(0) }
     var guideClosed by rememberSaveable { mutableStateOf(false) }
     var page by rememberSaveable { mutableStateOf(Page.Tab) }
+    val receiptReceiver = rememberForegroundReceiptReceiver(
+        receiptConnection?.client, receiptConnection?.accountId, reviewing = page == Page.Receipt,
+    ) {
+        receiptGateOpen() && receiptOwner?.receiptConnection?.let { current ->
+            current.client === receiptConnection?.client && current.accountId == receiptConnection?.accountId
+        } == true
+    }
     var tab by rememberSaveable { mutableStateOf(MainTab.Home) }
     var tabHistory by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var monthKey by rememberSaveable { mutableStateOf(YearMonth.now().toString()) }
@@ -388,7 +404,7 @@ private fun NativeRoot(
                     page == Page.AccountSettings -> {
                         if (creditSource == null) AccountSettingsScreen(::back)
                         else key(creditSource) {
-                            val diagnostics = (application as? ReceiptConnectionOwner)?.receiptConnection?.diagnostics
+                            val diagnostics = receiptConnection?.diagnostics
                             CreditWalletRoute(creditSource, ::back, diagnostics)
                         }
                     }
@@ -423,11 +439,10 @@ private fun NativeRoot(
                         TransactionSearchScreen(state, activeLedgerId, ::selectLedger, { navigate(Page.EditTransaction, it) }, ::back)
                     }
                     page == Page.Receipt -> {
-                        val connection = (application as? ReceiptConnectionOwner)?.receiptConnection
                         ReceiptScreen(
-                            client = connection?.client, accountId = connection?.accountId,
+                            client = receiptConnection?.client, accountId = receiptConnection?.accountId,
                             finance = ReceiptFinanceTarget(state, repository, activeLedgerId, ::update), onBack = ::back,
-                            diagnostics = connection?.diagnostics,
+                            diagnostics = receiptConnection?.diagnostics, receiver = receiptReceiver,
                         )
                     }
                 }
