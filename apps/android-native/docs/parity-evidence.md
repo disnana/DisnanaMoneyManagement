@@ -10,7 +10,7 @@
 | ID | 比較対象 | 合格条件 | Expoの根拠 |
 |---|---|---|---|
 | UI-01 | 初回起動と再起動 | 取引が空の初回だけ案内を自動表示。閉じた後は再起動で繰り返さず、設定から再表示と画像拡大ができる。保存済み家計は新規サンプルに変わらない | `home/index.tsx`、`GettingStarted`、`guide*`、`financeLoader.test.ts` |
-| UI-02 | 4タブと＋ | ホーム・取引・分析・口座・中央の＋の順と役割が一致。過去月から別タブを直接押すと遷移先は現在月。＋をキャンセルすると開いていた画面へ戻る。Androidのシステム戻るはタブ履歴を辿る | `(tabs)/_layout.tsx`、`AddButton`、`useFinanceSubmit` |
+| UI-02 | 4タブと＋ | ホーム・取引・分析・口座・中央の＋の順と役割が一致。過去月から別タブを直接押すと遷移先は現在月。＋をキャンセルすると開いていた画面へ戻る。Androidのシステム戻るはタブ履歴を辿る。Android 10でボタンの配置、文字のベースライン、選択時と押下時の画像を比較する | `(tabs)/_layout.tsx`、`AddButton`、`useFinanceSubmit` |
 | UI-03 | 設定の戻る | ホームと口座から設定を開いて戻る。直接開いた設定からは口座へ戻れる。Android 10の薄暗いテーマで白フレームを確認し、動画で比較する | `app/_layout.tsx`、`settings/_layout.tsx`、`motionPref.ts` |
 | UI-04 | ホーム | 現在残高と選んだ月の収支が独立。対象が5口座なら先頭4件から残りを展開できる。グループ変更、残高を隠す操作、カード支払い表示、最近の取引、各詳細遷移を確認する | `home/index.tsx`、`HeroCard`、`currentBalances`、`preferences.test.mjs` |
 | UI-05 | 取引一覧 | 月と家計グループを変更し、全て・収入・支出・振替を比較。同じ日に複数取引がある場合の順序と日別合計が一致。項目から編集して戻ると金額が更新される | `transactions/index.tsx`、`TxGroups`、`metrics.test.ts` |
