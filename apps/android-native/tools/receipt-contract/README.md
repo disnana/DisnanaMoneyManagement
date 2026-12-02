@@ -78,6 +78,25 @@ kotlinc "$proof/DeviceProof.kt" tools/receipt-contract/DeviceProofFixture.kt \
 java -jar "$qa_dir/proof.jar"
 ```
 
+### 署名つきの受付と結果取得
+
+QA版では、画像送信を確定する操作と受付の再確認も端末署名を通ります。合成ノードがチャレンジと署名、同じ送信バイトを照合し、結果のみを端末内に保存します。HTTPやログイン環境は使用しません。
+
+JVMで、一時鍵・合成ノードを使って送信前の期限切れやアカウント変更、送信後の応答消失を再現できます。失われた応答の後は、同じ受付IDに対してGETのみが行われることを確認します。
+
+```sh
+qa_dir=$(mktemp -d)
+trap 'rm -r -- "$qa_dir"' EXIT
+native=app/src/main/java/com/disnana/manechan/nativeapp
+json=/path/to/json-20250107.jar
+coroutines=/path/to/kotlinx-coroutines-core-jvm.jar
+kotlinc -classpath "$json:$coroutines" "$native/proof/DeviceProof.kt" \
+  "$native/receipt/ReceiptClient.kt" "$native/receipt/ReceiptModels.kt" "$native/receipt/ReceiptJson.kt" \
+  "$native/receipt/ReceiptWorkflow.kt" "$native/receipt/ProvedReceiptTransport.kt" \
+  tools/receipt-contract/ProvedReceiptTransportFixture.kt -include-runtime -d "$qa_dir/proved-receipt.jar"
+java -cp "$qa_dir/proved-receipt.jar:$json:$coroutines" com.disnana.manechan.nativeapp.receipt.ProvedReceiptTransportFixtureKt
+```
+
 ## 支出への変換と端末保存用の結果
 
 Expo版の金額・明細マッピングをKotlinで再現し、金額の上限、日付、カテゴリ選択も確認します。端末保存用の合成結果をクライアントと同じパーサーで読み直し、支払いの要約とカードの下4桁を保存し、4桁以外は保存しないことと受付IDの照合を確認します。

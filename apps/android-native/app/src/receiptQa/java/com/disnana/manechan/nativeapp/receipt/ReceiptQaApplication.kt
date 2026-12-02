@@ -2,10 +2,12 @@ package com.disnana.manechan.nativeapp.receipt
 
 import android.app.Application
 import android.content.pm.ApplicationInfo
+import android.os.SystemClock
 import android.util.AtomicFile
 import com.disnana.manechan.nativeapp.credits.CreditWalletOwner
 import com.disnana.manechan.nativeapp.proof.AndroidDeviceProof
 import com.disnana.manechan.nativeapp.proof.DeviceChallenge
+import com.disnana.manechan.nativeapp.proof.DeviceCommitment
 import com.disnana.manechan.nativeapp.proof.DeviceProofMethod
 import com.disnana.manechan.nativeapp.proof.deviceCommitment
 import com.disnana.manechan.nativeapp.proof.verifyDeviceChallenge
@@ -21,15 +23,18 @@ internal class ReceiptQaApplication : Application(), ReceiptConnectionOwner, Cre
     override val receiptConnection by lazy {
         checkOfflinePackage()
         val result = AtomicFile(File(noBackupFilesDir, "synthetic-receipt-server-v1.json"))
-        val transport = ReceiptQaTransport(result)
+        val issuer = creditWalletSource.issuerNodeId
+        val session = ReceiptProofSession(qaAccountId, issuer, 1L)
+        val endpoint = SyntheticReceiptProofEndpoint(ReceiptQaTransport(result))
+        val transport = ProvedReceiptTransport({ session }, AndroidDeviceProof::sign, endpoint, SystemClock::elapsedRealtime)
         val preferences = getSharedPreferences("receipt-diagnostics-v1", MODE_PRIVATE)
         val probeAttempts = AtomicInteger()
         val diagnostics = ReceiptDiagnostics(
             enabled = preferences.getBoolean("enabled", false),
-            nodeId = creditWalletSource.issuerNodeId,
+            nodeId = issuer,
             persistEnabled = { enabled -> preferences.edit().putBoolean("enabled", enabled).commit() },
             checkWithoutImage = {
-                if (probeAttempts.incrementAndGet() % 2 == 1) checkSyntheticDeviceProof(creditWalletSource.issuerNodeId)
+                if (probeAttempts.incrementAndGet() % 2 == 1) checkSyntheticDeviceProof(issuer)
                 else ReceiptProbeResult(ReceiptTraceOutcome.HttpError, 503)
             },
         )
@@ -54,14 +59,42 @@ private fun checkSyntheticDeviceProof(issuer: String): ReceiptProbeResult {
     )
     val challenge = DeviceChallenge(UUID.randomUUID().toString(), UUID.randomUUID().toString(), issuer, operation.windowMillis)
     val identity = AndroidDeviceProof.publicIdentity()
-    val received = android.os.SystemClock.elapsedRealtime()
+    val received = SystemClock.elapsedRealtime()
     challenge.validate(operation, issuer)
     val signature = AndroidDeviceProof.sign(challenge.value)
-    if (challenge.remainingMillis(received, android.os.SystemClock.elapsedRealtime()) == 0L) {
+    if (challenge.remainingMillis(received, SystemClock.elapsedRealtime()) == 0L) {
         return ReceiptProbeResult(ReceiptTraceOutcome.Timeout)
     }
     return if (verifyDeviceChallenge(identity, challenge.value, signature)) ReceiptProbeResult()
     else ReceiptProbeResult(ReceiptTraceOutcome.InvalidResponse)
+}
+
+/** A local, one-use challenge issued for a single session and operation. */
+private class SyntheticReceiptProofEndpoint(private val transport: ReceiptQaTransport) : ReceiptProofEndpoint {
+    private data class Issued(val session: ReceiptProofSession, val commitment: DeviceCommitment, val proof: DeviceChallenge)
+    private val identity by lazy(AndroidDeviceProof::publicIdentity)
+    private var issued: Issued? = null
+
+    override suspend fun acquire(session: ReceiptProofSession, commitment: DeviceCommitment): ReceivedReceiptChallenge {
+        // Initialize the test key before stamping when the challenge was received.
+        check(identity.fingerprint.isNotEmpty())
+        val challenge = DeviceChallenge(UUID.randomUUID().toString(), UUID.randomUUID().toString(), session.issuer, commitment.windowMillis)
+        issued = Issued(session, commitment, challenge)
+        return ReceivedReceiptChallenge(challenge, SystemClock.elapsedRealtime())
+    }
+
+    override suspend fun dispatch(session: ReceiptProofSession, request: SignedReceiptRequest): ReceiptTransportResponse {
+        val expected = issued
+        issued = null
+        val commitment = request.commitment
+        val actual = deviceCommitment(commitment.method, commitment.path, request.body)
+        if (expected != Issued(session, actual, request.challenge) || actual != commitment ||
+            !verifyDeviceChallenge(identity, request.challenge.value, request.signature)
+        ) return qaResponse(403, """{"error":"receipt_auth_failed"}""")
+        val method = if (commitment.method == DeviceProofMethod.GET) ReceiptHttpMethod.GET else ReceiptHttpMethod.POST
+        val expectedAccount = if (commitment.path == "/v1/ai/receipt-config") null else session.accountId
+        return transport.execute(method, commitment.path, expectedAccount, request.body.toString(Charsets.UTF_8))
+    }
 }
 
 private const val qaAccountId = "synthetic-receipt-qa"
@@ -72,17 +105,17 @@ private const val qaConfig =
 private const val qaJobBase = "/v1/ai/receipt-jobs/"
 
 /** Simulates the receipt protocol locally. Only the synthetic response is retained. */
-private class ReceiptQaTransport(private val result: AtomicFile) : ReceiptTransport {
-    override suspend fun execute(request: ReceiptTransportRequest): ReceiptTransportResponse = synchronized(result) {
-        if (request.method == ReceiptHttpMethod.GET && request.path == "/v1/ai/receipt-config" &&
-            request.expectedAccountId == null
+private class ReceiptQaTransport(private val result: AtomicFile) {
+    fun execute(method: ReceiptHttpMethod, path: String, accountId: String?, body: String): ReceiptTransportResponse = synchronized(result) {
+        if (method == ReceiptHttpMethod.GET && path == "/v1/ai/receipt-config" &&
+            accountId == null
         ) return@synchronized qaResponse(200, qaConfig)
-        if (request.expectedAccountId != qaAccountId || !request.path.startsWith(qaJobBase)) {
+        if (accountId != qaAccountId || !path.startsWith(qaJobBase)) {
             return@synchronized qaResponse(403, """{"error":"receipt_auth_failed"}""")
         }
-        val id = request.path.removePrefix(qaJobBase)
+        val id = path.removePrefix(qaJobBase)
         if (!receiptIdentifier.matches(id)) return@synchronized qaInvalidRequest()
-        if (request.method == ReceiptHttpMethod.GET) {
+        if (method == ReceiptHttpMethod.GET) {
             val stored = try {
                 result.readFully().takeIf { ReceiptJson.parseJob(it, id).id == id }
             } catch (_: FileNotFoundException) {
@@ -96,7 +129,7 @@ private class ReceiptQaTransport(private val result: AtomicFile) : ReceiptTransp
                 ?: qaResponse(404, """{"error":"receipt_not_found"}""")
         }
         val job = try {
-            createSyntheticJob(id, checkNotNull(request.body))
+            createSyntheticJob(id, body)
         } catch (_: IllegalArgumentException) {
             return@synchronized qaInvalidRequest()
         } catch (_: IllegalStateException) {
@@ -104,16 +137,16 @@ private class ReceiptQaTransport(private val result: AtomicFile) : ReceiptTransp
         } catch (_: JSONException) {
             return@synchronized qaInvalidRequest()
         }
-        val body = receiptLocalResultJson(job).toString().toByteArray(Charsets.UTF_8)
+        val answer = receiptLocalResultJson(job).toString().toByteArray(Charsets.UTF_8)
         val stream = result.startWrite()
         try {
-            stream.write(body)
+            stream.write(answer)
             result.finishWrite(stream)
         } catch (error: Exception) {
             result.failWrite(stream)
             throw error
         }
-        ReceiptTransportResponse(200, body)
+        ReceiptTransportResponse(200, answer)
     }
 }
 
