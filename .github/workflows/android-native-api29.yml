@@ -38,13 +38,34 @@ jobs:
       - name: Check Japanese navigation and back stack on API 29
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
-          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd \
-            --name mane-api29 --package 'system-images;android-29;default;x86_64' --device pixel_2
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/mane-avd" ANDROID_USER_HOME="$RUNNER_TEMP/mane-android"
+          mkdir -p "$ANDROID_AVD_HOME/mane-api29.avd" "$ANDROID_USER_HOME"
+          cat >"$ANDROID_AVD_HOME/mane-api29.ini" <<EOF
+          avd.ini.encoding=UTF-8
+          path=$ANDROID_AVD_HOME/mane-api29.avd
+          target=android-29
+          EOF
+          cat >"$ANDROID_AVD_HOME/mane-api29.avd/config.ini" <<'EOF'
+          AvdId=mane-api29
+          abi.type=x86_64
+          hw.cpu.arch=x86_64
+          hw.cpu.ncore=2
+          hw.ramSize=2048
+          hw.lcd.width=720
+          hw.lcd.height=1600
+          hw.lcd.density=320
+          hw.keyboard=yes
+          hw.gpu.enabled=yes
+          disk.dataPartition.size=1536M
+          image.sysdir.1=system-images/android-29/default/x86_64/
+          PlayStore.enabled=false
+          EOF
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx mane-api29
+          adb start-server
           "$ANDROID_HOME/emulator/emulator" -avd mane-api29 -port 5554 -accel on -gpu swiftshader_indirect \
             -no-window -no-audio -no-snapshot -no-boot-anim -no-metrics >"$RUNNER_TEMP/emulator.log" 2>&1 &
           emulator_pid=$!
           trap 'kill "$emulator_pid" 2>/dev/null || true; tail -30 "$RUNNER_TEMP/emulator.log"' EXIT
-          timeout 180s adb -s emulator-5554 wait-for-device
           for attempt in {1..60}; do
             if [[ "$(timeout 3s adb -s emulator-5554 shell getprop sys.boot_completed || true)" == 1 ]]; then break; fi
             kill -0 "$emulator_pid"
