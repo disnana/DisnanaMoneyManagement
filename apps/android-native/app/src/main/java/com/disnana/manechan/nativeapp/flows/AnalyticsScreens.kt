@@ -10,27 +10,34 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -46,11 +53,19 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
@@ -73,6 +88,7 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.PI
+import kotlin.math.roundToInt
 
 private enum class AnalyticsMode(val label: String, val kind: String, val trend: Boolean) {
     ExpenseBreakdown("支出内訳", "expense", false),
@@ -83,7 +99,10 @@ private enum class AnalyticsMode(val label: String, val kind: String, val trend:
     val kindLabel get() = if (kind == "income") "収入" else "支出"
 }
 
-private data class AnalyticsCategory(val id: String, val name: String, val color: Color, val amount: Double)
+private val analyticsModes = AnalyticsMode.entries.map { it.name to it.label }
+private val analyticsSortOptions = listOf("amount" to "金額順", "custom" to "並び順")
+
+private data class AnalyticsCategory(val id: String, val name: String, val color: Color, val amount: Double, val icon: String)
 
 @Composable
 internal fun AnalyticsScreen(
@@ -110,7 +129,7 @@ internal fun AnalyticsScreen(
         currentRows.groupBy(AnalyticsEntry::categoryId).map { (id, rows) ->
             val category = FinanceDomain.category(state, id)
             AnalyticsCategory(id, analyticsCategoryName(category, id), analyticsColor(category.optString("color"), color),
-                rows.sumOf(AnalyticsEntry::amount))
+                rows.sumOf(AnalyticsEntry::amount), FinanceDomain.string(category, "icon") ?: id)
         }
     }
     val selectedId = categoryId
@@ -124,31 +143,20 @@ internal fun AnalyticsScreen(
     }
     val kindLabel = mode.kindLabel
     val total = currentRows.sumOf(AnalyticsEntry::amount)
-    LazyColumn(
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.fillMaxSize()
-            .monthHorizontalSwipe(selectedMonth, ledgerId to mode, haptics) { onMonthChange(it.toString()) }
-            .padding(horizontal = 16.dp),
+    FinanceList(
+        "分析", homeStyle = true, itemSpacing = 0.dp,
+        listModifier = Modifier.monthHorizontalSwipe(selectedMonth, ledgerId to mode, haptics) { onMonthChange(it.toString()) },
     ) {
         if (onLedgerChange != null) {
             item {
-                AnalyticsLedgerFilter(state, ledgerId, onLedgerChange)
+                Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalArrangement = Arrangement.End) {
+                    LedgerControl(state, ledgerId.orEmpty()) { onLedgerChange(it.ifBlank { null }) }
+                }
             }
         }
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                AnalyticsMode.entries.chunked(2).forEach { options ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        options.forEach { option ->
-                            FilterChip(
-                                selected = mode == option,
-                                onClick = { modeKey = option.name },
-                                label = { Text(option.label) },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
-                }
+            Box(Modifier.padding(bottom = 16.dp)) {
+                FinanceSegment(analyticsModes, modeKey) { modeKey = it }
             }
         }
         if (mode.trend) {
@@ -157,27 +165,27 @@ internal fun AnalyticsScreen(
             }
         } else {
             item {
-                AnalyticsCard {
-                    Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        AnalyticsMonthRow(selectedMonth, onMonthChange)
-                        AnalyticsDonut(breakdown, kindLabel, total, selectedMonthKey, ledgerId)
-                    }
+                AnalyticsMonthCard(selectedMonth, onMonthChange) {
+                    AnalyticsDonut(breakdown, kindLabel, total, selectedMonthKey, ledgerId)
                 }
             }
             item {
                 Row(
-                    Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    Modifier.fillMaxWidth().padding(start = 4.dp, top = 16.dp, end = 4.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text("カテゴリ別", style = MaterialTheme.typography.titleMedium)
-                    if (onPlanning != null) TextButton(onClick = onPlanning) { Text("予算・計画") }
+                    Text("カテゴリ別", Modifier.semantics { heading() }, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    if (onPlanning != null) Text(
+                        "予算・計画", Modifier.clickable(role = Role.Button, onClick = onPlanning),
+                        color = MaterialTheme.colorScheme.primary, fontSize = 15.sp, fontWeight = FontWeight.Medium,
+                    )
                 }
             }
             if (breakdown.size > 1) {
                 item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = !customOrder, onClick = { customOrder = false }, label = { Text("金額順") })
-                        FilterChip(selected = customOrder, onClick = { customOrder = true }, label = { Text("並び順") })
+                    Box(Modifier.padding(bottom = 16.dp)) {
+                        FinanceSegment(analyticsSortOptions, if (customOrder) "custom" else "amount") { customOrder = it == "custom" }
                     }
                 }
             }
@@ -189,9 +197,9 @@ internal fun AnalyticsScreen(
                 val sorted = if (customOrder) {
                     breakdown.sortedByDescending { it.amount }.sortedBy { ranks[it.id] ?: Int.MAX_VALUE }
                 } else breakdown.sortedByDescending { it.amount }
-                items(sorted, key = { it.id }) { category ->
-                    AnalyticsCard {
-                        AnalyticsCategoryRow(category, total) { categoryId = category.id }
+                itemsIndexed(sorted, key = { _, category -> category.id }) { index, category ->
+                    AnalyticsCategoryRow(category, total, first = index == 0, last = index == sorted.lastIndex) {
+                        categoryId = category.id
                     }
                 }
             }
@@ -283,71 +291,150 @@ internal fun AnalyticsMonthRow(month: YearMonth, onMonthChange: (String) -> Unit
 }
 
 @Composable
+private fun AnalyticsMonthCard(month: YearMonth, onMonthChange: (String) -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    FinanceCard(border = true, homeStyle = true) {
+        FinanceMonthHeader(month, onChange = { onMonthChange(it.toString()) }, homeStyle = true)
+        Column(Modifier.fillMaxWidth().padding(14.dp), content = content)
+    }
+}
+
+private val donutSize = 200.dp
+private val donutStroke = 26.dp
+
+private data class AnalyticsSlice(val category: AnalyticsCategory, val start: Float, val sweep: Float)
+
+@Composable
 private fun AnalyticsDonut(categories: List<AnalyticsCategory>, label: String, total: Double, month: String, ledgerId: String?) {
-    val fill = MaterialTheme.colorScheme.surfaceVariant
-    val positive = categories.filter { it.amount > 0 }.sortedByDescending { it.amount }
-    val sum = positive.sumOf { it.amount }
+    val palette = MaterialTheme.colorScheme
+    val slices = remember(categories) {
+        val positive = categories.filter { it.amount > 0 }.sortedByDescending { it.amount }
+        val sum = positive.sumOf { it.amount }
+        val degreesPerDp = (360 / (PI * (donutSize - donutStroke).value)).toFloat()
+        val gap = if (positive.size > 1) 2 * degreesPerDp else 0f
+        var start = 0f
+        positive.map { category ->
+            val span = (category.amount / sum * 360).toFloat()
+            AnalyticsSlice(category, start, (span - gap).coerceAtLeast(0.5f * degreesPerDp)).also { start += span }
+        }
+    }
     var selection by rememberSaveable(label, month, ledgerId) { mutableStateOf<String?>(null) }
-    val selected = positive.find { it.id == selection }
-    val selectSlice = Modifier.pointerInput(positive, selection) {
+    val selected = slices.find { it.category.id == selection }?.category
+    fun toggleSelection(id: String) {
+        selection = id.takeUnless { it == selection }
+    }
+    val selectSlice = Modifier.pointerInput(slices) {
         detectTapGestures { offset ->
             val center = Offset(size.width / 2f, size.height / 2f)
             val delta = offset - center
             val distance = hypot(delta.x.toDouble(), delta.y.toDouble()).toFloat()
             val radius = minOf(size.width, size.height) / 2f
-            if (distance > radius || distance < radius - 32.dp.toPx()) return@detectTapGestures
+            if (distance > radius || distance < radius - donutStroke.toPx()) return@detectTapGestures
             val angle = (atan2(delta.y.toDouble(), delta.x.toDouble()) * 180 / PI + 450) % 360
-            var boundary = 0.0
-            val match = positive.firstOrNull { slice ->
-                boundary += slice.amount / sum * 360
-                angle < boundary
-            }
-            if (match != null) selection = match.id.takeUnless { it == selection }
+            slices.firstOrNull { angle >= it.start && angle < it.start + it.sweep }
+                ?.let { toggleSelection(it.category.id) }
         }
     }
-    Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(204.dp).then(selectSlice)) {
-            val stroke = 20.dp.toPx()
-            val side = size.minDimension - stroke
-            val topLeft = Offset(stroke / 2, stroke / 2)
-            val diameter = Size(side, side)
-            drawArc(fill, -90f, 360f, false, topLeft, diameter, style = Stroke(stroke))
-            var start = -90f
-            positive.forEach { category ->
-                val sweep = (category.amount / sum * 360).toFloat()
-                val alpha = if (selected == null || selected.id == category.id) 1f else 0.38f
-                drawArc(category.color.copy(alpha = alpha), start, sweep, false, topLeft, diameter, style = Stroke(stroke))
-                start += sweep
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(donutSize), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.matchParentSize().then(selectSlice).semantics {
+                customActions = slices.map { slice ->
+                    val category = slice.category
+                    CustomAccessibilityAction(
+                        "${category.name}、${analyticsMoney(category.amount)}、${analyticsPercent(category.amount, total)}",
+                    ) {
+                        toggleSelection(category.id)
+                        true
+                    }
+                }
+            }) {
+                val stroke = donutStroke.toPx()
+                val side = (size.minDimension - stroke).coerceAtLeast(0f)
+                val topLeft = Offset((size.width - side) / 2, (size.height - side) / 2)
+                val diameter = Size(side, side)
+                val ring = Stroke(stroke)
+                drawArc(palette.surfaceVariant, -90f, 360f, false, topLeft, diameter, style = ring)
+                slices.forEach { slice ->
+                    val alpha = if (selected == null || selected.id == slice.category.id) 1f else 0.35f
+                    drawArc(slice.category.color.copy(alpha = alpha), slice.start - 90f, slice.sweep, false, topLeft, diameter, style = ring)
+                }
+            }
+            Column(Modifier.widthIn(max = 138.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(selected?.name ?: label, color = palette.onSurfaceVariant, fontSize = 12.sp,
+                    lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                BasicText(
+                    analyticsMoney(selected?.amount ?: total),
+                    style = TextStyle(color = palette.onSurface, fontSize = 22.sp, lineHeight = 28.sp,
+                        fontWeight = FontWeight.ExtraBold, fontFeatureSettings = "tnum", textAlign = TextAlign.Center),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, autoSize = TextAutoSize.StepBased(12.sp, 22.sp, 0.25.sp),
+                )
+                if (selected != null) Text(analyticsPercent(selected.amount, total), color = palette.onSurfaceVariant,
+                    fontSize = 12.sp, lineHeight = 16.sp)
             }
         }
-        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 28.dp)) {
-            Text(selected?.name ?: label, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(analyticsMoney(selected?.amount ?: total), style = MaterialTheme.typography.headlineSmall)
+    }
+    if (slices.isNotEmpty()) {
+        Text("色のついた部分をタップすると内訳を表示します", Modifier.fillMaxWidth(), color = palette.onSurfaceVariant,
+            fontSize = 12.sp, lineHeight = 16.sp, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+private fun AnalyticsCategoryRow(category: AnalyticsCategory, total: Double, first: Boolean, last: Boolean, onClick: () -> Unit) {
+    val percent = if (total > 0) (category.amount / total * 100).roundToInt() else 0
+    val share = percent.coerceIn(0, 100) / 100f
+    val palette = MaterialTheme.colorScheme
+    val top = if (first) 20.dp else 0.dp
+    val bottom = if (last) 20.dp else 0.dp
+    Surface(
+        modifier = Modifier.fillMaxWidth(), color = palette.surface,
+        shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom),
+    ) {
+        Column {
+            if (!first && palette.background.luminance() < 0.5f) {
+                HorizontalDivider(Modifier.padding(start = 16.dp), thickness = Dp.Hairline, color = palette.outlineVariant)
+            }
+            Row(
+                Modifier.fillMaxWidth().clickable(onClick = onClick, role = Role.Button).padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AnalyticsCategoryBadge(category)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(category.name, fontSize = 15.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Box(Modifier.fillMaxWidth().height(6.dp).background(palette.surfaceVariant, CircleShape)) {
+                        if (share > 0) Box(Modifier.fillMaxWidth(share).height(6.dp).background(category.color, CircleShape))
+                    }
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(analyticsMoney(category.amount), fontSize = 15.sp, lineHeight = 18.sp, fontWeight = FontWeight.Bold,
+                        style = TextStyle(fontFeatureSettings = "tnum"))
+                    Text("$percent%", color = palette.onSurfaceVariant, fontSize = 12.sp, lineHeight = 16.sp)
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun AnalyticsCategoryRow(category: AnalyticsCategory, total: Double, onClick: () -> Unit) {
-    val share = if (total > 0) (category.amount / total).coerceIn(0.0, 1.0) else 0.0
-    val fill = MaterialTheme.colorScheme.surfaceVariant
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick, role = Role.Button).heightIn(min = 58.dp).padding(14.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(12.dp).background(category.color, RoundedCornerShape(100)))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(category.name, style = MaterialTheme.typography.titleSmall)
-            Box(Modifier.fillMaxWidth().height(5.dp).background(fill, RoundedCornerShape(100))) {
-                if (share > 0) Box(Modifier.fillMaxWidth(share.toFloat()).height(5.dp).background(category.color, RoundedCornerShape(100)))
-            }
-        }
-        Column(horizontalAlignment = Alignment.End) {
-            Text(analyticsMoney(category.amount), style = MaterialTheme.typography.titleSmall)
-            Text("${(share * 100).toInt()}%", color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.labelSmall)
-        }
+private fun AnalyticsCategoryBadge(category: AnalyticsCategory) {
+    val glyph = when (category.icon) {
+        "food" -> Glyph.Food
+        "salary", "misc_income" -> Glyph.Money
+        "business_ops" -> Glyph.Wallet
+        "investment_income" -> Glyph.Bank
+        "transfer", transferFeeCategory -> Glyph.Transfer
+        else -> null
     }
+    Box(Modifier.size(40.dp).background(category.color.copy(alpha = 36f / 255f), CircleShape),
+        contentAlignment = Alignment.Center) {
+        if (glyph == null) Box(Modifier.size(9.dp).background(category.color, CircleShape))
+        else FinanceGlyph(glyph, category.color, Modifier.size(19.2.dp))
+    }
+}
+
+private fun analyticsPercent(amount: Double, total: Double): String {
+    val tenths = if (total > 0) (amount / total * 1000).roundToInt() else 0
+    return if (tenths % 10 == 0) "${tenths / 10}%" else "${tenths / 10f}%"
 }
 
 @Composable
@@ -368,9 +455,8 @@ private fun AnalyticsTrend(
     val max = values.maxOf { it.second }.coerceAtLeast(0.0)
     val min = values.minOf { it.second }.coerceAtMost(0.0)
     val range = (max - min).coerceAtLeast(1.0)
-    AnalyticsCard {
-        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            AnalyticsMonthRow(month, onMonthChange)
+    AnalyticsMonthCard(month, onMonthChange) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("過去12か月の$label　${analyticsMoney(values.sumOf { it.second })}")
             Text("${analyticsMonthLabel(selected.first)}の$label　${analyticsMoney(selected.second)}",
                 style = MaterialTheme.typography.titleSmall)
@@ -396,10 +482,13 @@ private fun AnalyticsTrend(
             }
         }
     }
-    values.asReversed().forEach { (key, amount) ->
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(analyticsMonthLabel(key))
-            Text(analyticsMoney(amount), color = if (amount == 0.0) MaterialTheme.colorScheme.onSurfaceVariant else color)
+    Spacer(Modifier.height(16.dp))
+    AnalyticsCard {
+        values.asReversed().forEach { (key, amount) ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(analyticsMonthLabel(key))
+                Text(analyticsMoney(amount), color = if (amount == 0.0) MaterialTheme.colorScheme.onSurfaceVariant else color)
+            }
         }
     }
 }

@@ -122,16 +122,34 @@ def check_navigation(android, today):
         return android.wait_for(label, lambda nodes: shown(nodes, label) and extra(nodes))
 
     home = expect("現在の総資産")
+    android.capture("home")
     android.tap(home, "取引", bottom=True)
     transactions = expect("カレンダー表示", lambda nodes: shown(nodes, "すべて"))
+    android.capture("transactions")
     current = f"{today.year}年{today.month}月"
     prior = today.replace(day=1) - timedelta(days=1)
-    android.tap(transactions, "前の月")
-    prior_month = expect(f"{prior.year}年{prior.month}月")
+    android.tap(transactions, "前月")
+    prior_month = expect(f"年月を選ぶ {prior.year}年{prior.month}月")
     android.tap(prior_month, "分析", bottom=True)
-    analytics = expect("支出内訳", lambda nodes: shown(nodes, current))
+    modes = ("支出内訳", "収入内訳", "支出推移", "収入推移")
+    analytics = expect("支出内訳", lambda nodes: shown(nodes, f"年月を選ぶ {current}") and
+                       all(shown(nodes, label) for label in modes))
+    if not any(has(node, "分析") and (bounds := rect(node)) and bounds[1] < 160 for node in analytics):
+        raise AssertionError("Expected a visible analytics header above its tab bar")
+    positions = [min(bounds[1] for node in analytics if has(node, label) and (bounds := rect(node)))
+                 for label in modes]
+    if max(positions) - min(positions) > 2:
+        raise AssertionError(f"Expected analytics modes in one row, got {positions}")
+    android.capture("analytics")
+    android.tap(analytics, "収入推移")
+    trend = android.wait_for("Income trend", lambda nodes:
+                             any(has(node, "過去12か月の収入", True) and rect(node) for node in nodes))
+    android.tap(trend, "支出内訳")
+    analytics = expect("色のついた部分をタップすると内訳を表示します")
+    print("PASS analytics modes share a row and switch between trend and breakdown", flush=True)
     android.tap(analytics, "口座", bottom=True)
     accounts = expect("口座残高の合計")
+    android.capture("accounts")
     android.tap(accounts, "ホーム", bottom=True)
     home = expect("現在の総資産")
     print("PASS four tabs and direct selection resets the month", flush=True)

@@ -75,7 +75,8 @@ internal fun LazyListScope.transactionDayItems(
                     HorizontalDivider(Modifier.padding(start = 16.dp, end = if (calendar) 0.dp else 16.dp),
                         thickness = Dp.Hairline, color = divider)
                 }
-                FinanceTransactionRow(state, accountNames, tx, showDate = false, showMemo = !calendar, onActions = onActions) {
+                FinanceTransactionRow(state, accountNames, tx, showDate = false, showMemo = !calendar,
+                    listStyle = true, onActions = onActions) {
                     onEdit(tx.field("id"))
                 }
             }

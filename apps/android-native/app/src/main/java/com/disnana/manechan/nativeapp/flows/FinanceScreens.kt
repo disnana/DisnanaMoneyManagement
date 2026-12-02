@@ -34,6 +34,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -61,6 +62,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -76,6 +78,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.disnana.manechan.nativeapp.R
 import com.disnana.manechan.nativeapp.data.FinanceDomain
 import java.time.LocalDate
 import java.time.YearMonth
@@ -295,7 +298,7 @@ internal fun TransactionsScreen(
         listModifier = Modifier.monthHorizontalSwipe(month, Triple(ledger, calendar, filter), haptics, onMonthChange),
         itemSpacing = 0.dp,
         actions = {
-            if (onReceipt != null) FinanceIconAction("レシートを読み取る", Glyph.Receipt, onReceipt, outlined = false)
+            if (onReceipt != null) FinanceIconAction("レシートを読み取る", Glyph.Scanner, onReceipt, outlined = false)
             if (onSearch != null) FinanceIconAction("取引を検索", Glyph.Search, onSearch, outlined = false)
             FinanceIconAction("一覧表示", Glyph.List, { calendar = false; pickedDay = "" }, outlined = false, selected = !calendar)
             FinanceIconAction("カレンダー表示", Glyph.Calendar, { calendar = true }, outlined = false, selected = calendar)
@@ -309,11 +312,11 @@ internal fun TransactionsScreen(
         if (!calendar) item {
             FinanceSegment(listOf("all" to "すべて", "expense" to "支出", "income" to "収入", "transfer" to "振替"),
                 filter, prominent = true, onSelect = onFilterChange)
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(16.dp))
         }
         item {
             CashFlowCard(month, data.monthTotals, onMonthChange, showNetSign = false)
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(16.dp))
         }
         if (calendar) item {
             TransactionCalendar(month, data.days, selected, today, haptics) { pickedDay = it.toString() }
@@ -646,7 +649,7 @@ private fun accountNames(state: JSONObject): Map<String, String> =
 @Composable
 internal fun FinanceTransactionRow(
     state: JSONObject, accountNames: Map<String, String>, tx: JSONObject, showDate: Boolean, showMemo: Boolean,
-    homeStyle: Boolean = false, onActions: ((JSONObject) -> Unit)? = null, onClick: () -> Unit,
+    homeStyle: Boolean = false, listStyle: Boolean = false, onActions: ((JSONObject) -> Unit)? = null, onClick: () -> Unit,
 ) {
     val category = remember(state, tx) { FinanceDomain.category(state, tx.field("categoryId")) }
     val type = tx.field("type")
@@ -667,6 +670,10 @@ internal fun FinanceTransactionRow(
     val detail = listOf(transactionPointDetail(type, amount, tx.amount("pointUsed"), fees), memo)
         .filter(String::isNotEmpty).joinToString("\n")
     val colors = MaterialTheme.colorScheme
+    val useCategoryBadge = homeStyle || listStyle
+    val badgeTone = if (useCategoryBadge) remember(category, colors.primary) {
+        runCatching { Color(android.graphics.Color.parseColor(category.field("color"))) }.getOrDefault(colors.primary)
+    } else colors.primary
     val amountTint = when {
         amount == 0.0 || type == "income" -> colors.secondary
         type == "expense" -> colors.error
@@ -680,12 +687,11 @@ internal fun FinanceTransactionRow(
         when {
             type == "transfer" -> Glyph.Transfer
             tx.field("categoryId") == "food" -> Glyph.Food
-            homeStyle && type == "income" -> Glyph.Money
+            useCategoryBadge && type == "income" -> Glyph.Money
             else -> Glyph.Receipt
         },
-        onClick, homeStyle = homeStyle, transactionStyle = homeStyle,
-        badgeTone = if (homeStyle) runCatching { Color(android.graphics.Color.parseColor(category.field("color"))) }
-            .getOrDefault(MaterialTheme.colorScheme.primary) else MaterialTheme.colorScheme.primary,
+        onClick, homeStyle = useCategoryBadge, transactionStyle = useCategoryBadge,
+        badgeTone = badgeTone,
         onLongClick = onActions?.let { show -> { show(tx) } },
         detail = detail,
     )
@@ -718,10 +724,13 @@ private fun FinanceValueRow(
         } else FinanceBadge(glyph)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             if (homeStyle) Text(title, fontSize = if (transactionStyle) 16.sp else 15.sp,
-                fontWeight = if (transactionStyle) FontWeight.SemiBold else FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                lineHeight = 20.sp, fontWeight = if (transactionStyle) FontWeight.SemiBold else FontWeight.Bold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
             else Text(title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (subtitle.isNotEmpty()) Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = if (transactionStyle) 13.sp else 12.sp, maxLines = if (homeStyle) 2 else Int.MAX_VALUE)
+                fontSize = if (transactionStyle) 13.sp else 12.sp, lineHeight = 17.sp,
+                maxLines = if (transactionStyle) 1 else if (homeStyle) 2 else Int.MAX_VALUE,
+                overflow = TextOverflow.Ellipsis)
             if (detail.isNotEmpty()) Text(detail, Modifier.padding(top = 2.dp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, lineHeight = 18.sp,
                 maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -739,11 +748,11 @@ private fun CashFlowCard(
     showNetSign: Boolean = true, homeStyle: Boolean = false,
 ) {
     FinanceCard(border = true, homeStyle = homeStyle) {
-        FinanceMonthHeader(month, onChange, homeStyle = homeStyle)
-        Row(Modifier.fillMaxWidth().padding(horizontal = if (homeStyle) 8.dp else 0.dp, vertical = if (homeStyle) 11.dp else 10.dp)) {
-            FinanceMoneyStat("収入", stats.income, stats.income, homeStyle = homeStyle)
-            FinanceMoneyStat("支出", stats.expense, -stats.expense, homeStyle = homeStyle)
-            FinanceMoneyStat("収支", stats.net, stats.net, plus = showNetSign && stats.net > 0, homeStyle = homeStyle)
+        FinanceMonthHeader(month, onChange, homeStyle = true)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 11.dp)) {
+            FinanceMoneyStat("収入", stats.income, stats.income)
+            FinanceMoneyStat("支出", stats.expense, -stats.expense)
+            FinanceMoneyStat("収支", stats.net, stats.net, plus = showNetSign && stats.net > 0)
         }
     }
 }
@@ -876,21 +885,21 @@ private fun MonthPickerStep(label: String, glyph: Glyph, enabled: Boolean, onCli
 
 @Composable
 private fun androidx.compose.foundation.layout.RowScope.FinanceMoneyStat(
-    label: String, amount: Double, colorAmount: Double, plus: Boolean = false, homeStyle: Boolean = false,
+    label: String, amount: Double, colorAmount: Double, plus: Boolean = false,
 ) {
     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(if (homeStyle) 3.dp else 1.dp)) {
+        verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(label, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontWeight = if (homeStyle) FontWeight.SemiBold else FontWeight.Normal)
+            lineHeight = 16.sp, fontWeight = FontWeight.SemiBold)
         val value = (if (plus) "+" else "") + yen(amount)
-        if (homeStyle) Text(value, color = amountColor(colorAmount), fontSize = 16.sp,
-            fontWeight = FontWeight.Bold, maxLines = 1, style = TextStyle(fontFeatureSettings = "tnum"))
-        else Text(value, color = amountColor(colorAmount), fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        BasicText(value, style = TextStyle(color = amountColor(colorAmount), fontSize = 16.sp, lineHeight = 20.sp,
+            fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"), maxLines = 1,
+            autoSize = TextAutoSize.StepBased(10.sp, 16.sp, 0.25.sp))
     }
 }
 
 @Composable
-private fun LedgerControl(state: JSONObject, ledger: String, homeStyle: Boolean = false, onChange: (String) -> Unit) {
+internal fun LedgerControl(state: JSONObject, ledger: String, homeStyle: Boolean = false, onChange: (String) -> Unit) {
     var selecting by remember { mutableStateOf(false) }
     val ledgers = remember(state) { FinanceDomain.orderedLedgers(state).associateBy { it.getString("id") } }
     val choices = remember(ledgers) { listOf("" to "すべて") + ledgers.map { (id, value) -> id to value.getString("name") } }
@@ -1102,8 +1111,12 @@ private fun Color.over(background: Color): Color = Color(
     blue * alpha + background.blue * (1 - alpha),
 )
 
-internal enum class Glyph { Left, Right, Down, Check, Delete, Settings, Search, Calendar, List, Receipt,
-    Wallet, Bank, Card, Visibility, VisibilityOff, Food, Money, Transfer, Group, Plan, Text, Yen, Attachment }
+internal enum class Glyph(val drawable: Int? = null) {
+    Left, Right, Down, Check, Delete, Settings,
+    Search(R.drawable.guide_search), Calendar(R.drawable.guide_calendar_month),
+    List(R.drawable.transaction_view_list), Scanner(R.drawable.transaction_document_scanner), Receipt,
+    Wallet, Bank, Card, Visibility, VisibilityOff, Food, Money, Transfer, Group, Plan, Text, Yen, Attachment,
+}
 
 @Composable
 internal fun FinanceBadge(glyph: Glyph) {
@@ -1123,7 +1136,7 @@ internal fun FinanceIconAction(
             shape = if (outlined) CircleShape else RoundedCornerShape(12.dp),
             color = if (outlined || selected) palette.surfaceVariant else Color.Transparent,
             border = if (outlined) BorderStroke(0.5.dp, palette.outline) else null,
-            modifier = Modifier.size(39.dp),
+            modifier = Modifier.size(if (outlined) 39.dp else 44.dp),
         ) {
             Box(contentAlignment = Alignment.Center) {
                 FinanceGlyph(glyph, if (outlined || selected) palette.primary else palette.onSurface, Modifier.size(20.dp))
@@ -1134,6 +1147,11 @@ internal fun FinanceIconAction(
 
 @Composable
 internal fun FinanceGlyph(glyph: Glyph, tint: Color, modifier: Modifier = Modifier) {
+    val drawable = glyph.drawable
+    if (drawable != null) {
+        Icon(painterResource(drawable), contentDescription = null, modifier = modifier, tint = tint)
+        return
+    }
     Canvas(modifier) {
         val unit = size.minDimension / 24
         fun point(x: Float, y: Float) = Offset(x * unit, y * unit)
@@ -1147,10 +1165,6 @@ internal fun FinanceGlyph(glyph: Glyph, tint: Color, modifier: Modifier = Modifi
             Glyph.Down -> { line(5, 9, 12, 16); line(12, 16, 19, 9) }
             Glyph.Check -> { line(4, 12, 9, 17); line(9, 17, 20, 6) }
             Glyph.Delete -> { line(4, 6, 20, 6); line(9, 3, 15, 3); rect(6, 6, 12, 15); line(10, 9, 10, 17); line(14, 9, 14, 17) }
-            Glyph.Search -> {
-                drawCircle(tint, 5.8f * unit, point(10f, 10f), style = Stroke(1.8f * unit))
-                line(15, 15, 21, 21)
-            }
             Glyph.Settings -> {
                 drawCircle(tint, 7.0f * unit, point(12f, 12f), style = Stroke(2f * unit))
                 drawCircle(tint, 2.6f * unit, point(12f, 12f), style = Stroke(1.6f * unit))
@@ -1161,8 +1175,8 @@ internal fun FinanceGlyph(glyph: Glyph, tint: Color, modifier: Modifier = Modifi
                     drawLine(tint, point(12 + 7 * dx, 12 + 7 * dy), point(12 + 10 * dx, 12 + 10 * dy), 2.5f * unit, StrokeCap.Round)
                 }
             }
-            Glyph.Calendar -> { rect(3, 5, 18, 16); line(3, 10, 21, 10); line(7, 3, 7, 7); line(17, 3, 17, 7) }
-            Glyph.Receipt, Glyph.List, Glyph.Plan, Glyph.Text -> {
+            Glyph.Search, Glyph.Calendar, Glyph.List, Glyph.Scanner -> Unit
+            Glyph.Receipt, Glyph.Plan, Glyph.Text -> {
                 if (glyph != Glyph.Text) rect(5, 3, 14, 18, 1f)
                 line(8, 8, 16, 8); line(8, 12, 16, 12); line(8, 16, 14, 16)
             }
