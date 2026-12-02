@@ -12,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
+import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -22,6 +23,8 @@ import com.disnana.manechan.nativeapp.attachments.AttachmentRetirement
 import com.disnana.manechan.nativeapp.attachments.TransactionAttachmentsScreen
 import com.disnana.manechan.nativeapp.data.FinanceDomain
 import com.disnana.manechan.nativeapp.data.FinanceRepository
+import com.disnana.manechan.nativeapp.credits.CreditWalletOwner
+import com.disnana.manechan.nativeapp.credits.CreditWalletRoute
 import com.disnana.manechan.nativeapp.flows.AccountEditorScreen
 import com.disnana.manechan.nativeapp.flows.AccountSettingsScreen
 import com.disnana.manechan.nativeapp.flows.AccountDetailScreen
@@ -151,6 +154,7 @@ private fun NativeRoot(
     reduceMotion: Boolean, onReduceMotionChange: (Boolean) -> Unit,
 ) {
     val application = LocalContext.current.applicationContext
+    val creditSource = (application as? CreditWalletOwner)?.creditWalletSource
     var snapshot by remember { mutableStateOf<JSONObject?>(null) }
     var attachmentOwner by remember { mutableStateOf<AttachmentOwner?>(null) }
     var attachmentOwnerError by remember { mutableStateOf<JSONObject?>(null) }
@@ -350,13 +354,16 @@ private fun NativeRoot(
                         onAppearanceChange = onAppearanceChange, onDataManagement = { navigate(Page.Backup) },
                         onCategories = { navigate(Page.Categories) }, onLedgers = { navigate(Page.Ledgers) },
                         onTax = { navigate(Page.Tax) }, onAdvances = { navigate(Page.Advances) },
-                        onAccountSettings = { navigate(Page.AccountSettings) }, accountStatus = "未ログイン",
+                        onAccountSettings = { navigate(Page.AccountSettings) }, accountStatus = creditSource?.accountLabel ?: "未ログイン",
                         onAttachmentCompression = { navigate(Page.AttachmentCompression) },
                         onAppIcon = { navigate(Page.AppIcon) },
                         haptics = haptics, onHapticsChange = onHapticsChange,
                         reduceMotion = reduceMotion, onReduceMotionChange = onReduceMotionChange,
                         lockEnabled = lockEnabled, lockBusy = lockBusy, onLockChange = onLockChange)
-                    page == Page.AccountSettings -> AccountSettingsScreen(::back)
+                    page == Page.AccountSettings -> {
+                        if (creditSource == null) AccountSettingsScreen(::back)
+                        else key(creditSource) { CreditWalletRoute(creditSource, ::back) }
+                    }
                     page == Page.Categories -> CategorySettingsScreen(state, repository, ::update, ::back)
                     page == Page.Ledgers -> LedgerSettingsScreen(state, repository, ::update, ::back,
                         onDeleted = { id, destination, next ->

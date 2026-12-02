@@ -3,20 +3,30 @@ package com.disnana.manechan.nativeapp.receipt
 import android.app.Application
 import android.content.pm.ApplicationInfo
 import android.util.AtomicFile
+import com.disnana.manechan.nativeapp.credits.CreditWalletOwner
 import java.io.File
 import java.io.FileNotFoundException
 import java.util.Base64
 import org.json.JSONException
 import org.json.JSONObject
 
-internal class ReceiptQaApplication : Application(), ReceiptConnectionOwner {
+internal class ReceiptQaApplication : Application(), ReceiptConnectionOwner, CreditWalletOwner {
     override val receiptConnection by lazy {
-        check(packageName == "com.disnana.mane_chan.native.receiptqa" &&
-            applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
-        )
+        checkOfflinePackage()
         val result = AtomicFile(File(noBackupFilesDir, "synthetic-receipt-server-v1.json"))
         val transport = ReceiptQaTransport(result)
         ReceiptConnection(ReceiptClient(transport), qaAccountId)
+    }
+
+    override val creditWalletSource by lazy {
+        checkOfflinePackage()
+        SyntheticCreditWallet(qaAccountId)
+    }
+
+    private fun checkOfflinePackage() {
+        check(packageName == "com.disnana.mane_chan.native.receiptqa" &&
+            applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+        )
     }
 }
 
