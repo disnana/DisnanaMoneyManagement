@@ -376,8 +376,7 @@ def check_guide(android):
         preview = expect("手順へ戻る")
         if not shown(preview, step):
             raise AssertionError(f"Wrong guide preview: {step}")
-        if index == 0:
-            android.capture("guide-preview")
+        android.capture("guide-preview" if index == 0 else "guide-preview-vibration")
         tap_back(preview, "手順へ戻る")
     android.tap(expect("一覧へ戻る"), "一覧へ戻る")
     tap_back(expect("設定へ戻る"), "設定へ戻る")

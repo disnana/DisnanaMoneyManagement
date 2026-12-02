@@ -120,6 +120,13 @@ jobs:
           prepare_offline_emulator
           set +x
           failed=false
+          if ! python3 tools/tab-performance/android10_guide_assets.py --serial emulator-5554 \
+              --screenshots "$RUNNER_TEMP/mane-api29-guide-source" app/build/outputs/apk/debug/app-debug.apk; then
+            failed=true
+          fi
+          if adb -s emulator-5554 shell pm path com.disnana.mane_chan.native | grep -q '^package:'; then
+            adb -s emulator-5554 uninstall com.disnana.mane_chan.native
+          fi
           if ! python3 tools/tab-performance/android10_navigation.py --serial emulator-5554 \
               --screenshots "$RUNNER_TEMP/mane-api29-ui" app/build/outputs/apk/debug/app-debug.apk; then
             failed=true
@@ -139,6 +146,14 @@ jobs:
             adb -s emulator-5554 logcat -b crash -d -t 30 || true
             exit 1
           fi
+      - name: Save Japanese guide source captures
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: api29-native-guide-source
+          path: ${{ runner.temp }}/mane-api29-guide-source
+          if-no-files-found: ignore
+          retention-days: 3
       - name: Save synthetic settings and guide screenshots
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
