@@ -20,6 +20,7 @@ EXPO = "com.disnana.mane_chan/com.disnana.mane_chan.MainActivity"
 NATIVE = "com.disnana.mane_chan.native/com.disnana.manechan.nativeapp.MainActivity"
 NATIVE_CONTENT = "com.disnana.mane_chan.native/com.disnana.manechan.nativeapp.ManeContentActivity"
 LABELS = ("取引", "分析", "口座", "ホーム")
+TAB_PAGES = ("カレンダー表示", "支出内訳", "口座残高の合計", "現在の総資産")
 BOUNDS = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
 
 
@@ -63,24 +64,42 @@ def seed_equal_stores(android, folder, fixture):
         raise RuntimeError("ADB must be back to the shell user for measurement")
 
 
+def app_nodes(android, package):
+    remote = "/data/local/tmp/mane-paired.xml"
+    android.shell("rm", "-f", remote)
+    android.shell("uiautomator", "dump", remote, timeout=12)
+    root = ET.fromstring(android.run("exec-out", "cat", remote, timeout=5))
+    return [node for node in root.iter("node") if node.get("package") == package]
+
+
+def verify_tab_routes(android, package, points):
+    for point, expected in zip(points, TAB_PAGES, strict=True):
+        android.shell("input", "tap", *point.split(","))
+        for _ in range(5):
+            try:
+                nodes = app_nodes(android, package)
+            except (ET.ParseError, RuntimeError, subprocess.TimeoutExpired):
+                continue
+            if any(expected in (node.get("text"), node.get("content-desc")) for node in nodes):
+                break
+        else:
+            raise RuntimeError(f"Tab target {point} did not open {expected!r} in {package}")
+
+
 def launch_and_check(android, launcher, totals):
     package = launcher.split("/")[0]
     result = android.start(launcher)
     if not re.search(r"^Status:\s*ok\s*$", result, re.MULTILINE):
         raise RuntimeError(f"Setup launch failed for {package}: {result}")
-    remote = "/data/local/tmp/mane-paired.xml"
     last_labels = []
     last_error = ""
     for _ in range(8):
         try:
-            android.shell("rm", "-f", remote)
-            android.shell("uiautomator", "dump", remote, timeout=12)
-            root = ET.fromstring(android.run("exec-out", "cat", remote, timeout=5))
+            nodes = app_nodes(android, package)
         except (ET.ParseError, RuntimeError, subprocess.TimeoutExpired) as error:
             last_error = str(error)
             time.sleep(0.25)
             continue
-        nodes = [node for node in root.iter("node") if node.get("package") == package]
         last_labels = [value for node in nodes for value in (node.get("text", ""), node.get("content-desc", "")) if value]
         observed = [re.sub(r"[\s,¥円]", "", unicodedata.normalize("NFKC", value)).replace("−", "-") for value in last_labels]
         if all(any(re.search(rf"(?<!\d){number}(?!\d)", value) for value in observed) for number in totals):
@@ -94,6 +113,7 @@ def launch_and_check(android, launcher, totals):
                 left, top, right, bottom = max(bounds, key=lambda box: box[3])
                 points.append(f"{(left + right) // 2},{(top + bottom) // 2}")
             if len(set(points)) == len(TAB_ORDER):
+                verify_tab_routes(android, package, points)
                 print(f"Verified synthetic Home and all four tab targets in {package}", flush=True)
                 return ":".join(points)
         time.sleep(0.25)

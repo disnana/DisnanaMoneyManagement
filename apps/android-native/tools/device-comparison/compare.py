@@ -33,7 +33,7 @@ TAB_COUNTERS = {
 COUNTERS = {
     "total_time_ms": r"^TotalTime:\s*(\d+)\s*$",
     "wait_time_ms": r"^WaitTime:\s*(\d+)\s*$",
-    "pss_kib": r"^\s*TOTAL PSS:\s*(\d+)",
+    "pss_kib": r"^[ \t]*TOTAL(?: PSS:[ \t]*|:[ \t]*)(\d+)(?=[ \t]+TOTAL SWAP PSS:|[ \t]*$|[ \t]+TOTAL RSS:)",
     "rss_kib": r"\bTOTAL RSS:\s*(\d+)",
     "frames": r"^Total frames rendered:\s*(\d+)",
     "janky_frames": r"^Janky frames:\s*(\d+)",
@@ -47,15 +47,24 @@ def measured(pattern, source):
 
 def idle_cpu_percent(top, pids):
     """Use only the second top frame, which covers the explicit one-second interval."""
-    headers = tuple(re.finditer(r"^\s*PID\s+%CPU\s+.*$", top, re.MULTILINE))
+    lines = top.splitlines()
+    headers = []
+    for index, line in enumerate(lines):
+        columns = [column.strip("[]").upper() for column in line.split()]
+        if columns[:1] != ["PID"]:
+            continue
+        cpu = next((offset for offset, column in enumerate(columns) if column in ("%CPU", "CPU%")), None)
+        if cpu is not None:
+            headers.append((index, cpu))
     if len(headers) < 2:
         return None
+    index, cpu = headers[-1]
     readings = {}
-    for line in top[headers[-1].end():].splitlines():
-        fields = line.split(maxsplit=2)
-        if len(fields) >= 2 and fields[0] in pids:
+    for line in lines[index + 1:]:
+        fields = line.split()
+        if len(fields) > cpu and fields[0] in pids:
             try:
-                readings[fields[0]] = float(fields[1].removesuffix("%"))
+                readings[fields[0]] = float(fields[cpu].removesuffix("%"))
             except ValueError:
                 return None
     return sum(readings.values()) if readings.keys() == set(pids) else None
@@ -213,8 +222,7 @@ def capture(android, output, stem, variant, pair, slot, phase, component, packag
     active = android.pids(package)
     meminfo = android.shell("dumpsys", "meminfo", "-s", package, optional=True)
     render = android.shell("dumpsys", "gfxinfo", package, "framestats", optional=True)
-    cpu = android.shell("top", "-b", "-n", "2", "-d", "1", "-p", ",".join(active),
-                        "-o", "PID,%CPU,ARGS", optional=True) if active else ""
+    cpu = android.shell("top", "-b", "-n", "2", "-d", "1", "-p", ",".join(active), optional=True) if active else ""
     output.joinpath(stem + "-meminfo.txt").write_text(meminfo, encoding="utf-8")
     output.joinpath(stem + "-framestats.txt").write_text(render, encoding="utf-8")
     output.joinpath(stem + "-idle-cpu.txt").write_text(cpu, encoding="utf-8")
