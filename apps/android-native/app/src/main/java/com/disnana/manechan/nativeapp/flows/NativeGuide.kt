@@ -32,7 +32,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -150,16 +149,20 @@ internal fun NativeGuide(
             Modifier.widthIn(max = 480.dp).fillMaxSize().padding(horizontal = if (review && topic == null) 16.dp else 24.dp),
         ) {
             when {
-                preview != null || (review && topic == null) -> Box(Modifier.padding(top = 6.dp)) {
+                review && (preview != null || topic == null) -> Box(Modifier.padding(top = 6.dp)) {
                     ManeBackButton(::back, label = if (preview != null) "手順へ戻る" else "設定へ戻る")
                 }
+                preview != null -> GuideTextAction(
+                    "← 手順へ戻る", ::back, Modifier.padding(top = 6.dp), label = "手順へ戻る",
+                )
                 !review -> Row(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
+                    Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text("${index + 1} / ${introduction.size}", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Text("${index + 1} / ${introduction.size}", fontSize = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, style = guideInstructionStyle,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                    TextButton(onClick = onClose) { Text("スキップ") }
+                    GuideTextAction("スキップ", onClose, horizontalPadding = 6.dp)
                 }
             }
             when {
@@ -201,7 +204,7 @@ internal fun NativeGuide(
                             }
                         }
                     }
-                    Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         val last = index == introduction.lastIndex
                         Button(
                             onClick = { if (review) back() else if (last) onClose() else index += 1 },
@@ -211,9 +214,8 @@ internal fun NativeGuide(
                                 fontSize = 16.sp, fontWeight = FontWeight.Bold)
                         }
                         if (!review) {
-                            if (index > 0) TextButton(onClick = { index -= 1 }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                                Text("前へ", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                            } else Spacer(Modifier.height(48.dp))
+                            if (index > 0) GuideTextAction("前へ", { index -= 1 }, Modifier.fillMaxWidth(), small = true)
+                            else Spacer(Modifier.height(44.dp))
                         }
                     }
                 }
@@ -259,6 +261,28 @@ internal fun NativeGuide(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun GuideTextAction(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    horizontalPadding: Dp = 0.dp,
+    label: String? = null,
+    small: Boolean = false,
+) {
+    Box(
+        modifier.heightIn(min = 44.dp).clickable(role = Role.Button, indication = null, interactionSource = null, onClick = onClick)
+            .padding(horizontal = horizontalPadding),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text, color = MaterialTheme.colorScheme.primary,
+            fontSize = if (small) 14.sp else 15.sp, fontWeight = FontWeight.SemiBold, style = guideInstructionStyle,
+            modifier = if (label == null) Modifier else Modifier.clearAndSetSemantics { contentDescription = label },
+        )
     }
 }
 

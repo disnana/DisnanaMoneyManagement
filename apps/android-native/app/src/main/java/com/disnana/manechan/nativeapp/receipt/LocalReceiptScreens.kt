@@ -2,7 +2,6 @@ package com.disnana.manechan.nativeapp.receipt
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,7 +13,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -33,6 +31,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.disnana.manechan.nativeapp.flows.FinanceToolbar
 import java.io.IOException
 import java.time.Instant
 import java.time.ZoneId
@@ -66,47 +65,51 @@ internal fun LocalReceiptHistoryScreen(
     }
 
     BackHandler(onBack = onBack)
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-        Column(
-            Modifier.padding(vertical = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+    Column(Modifier.fillMaxSize()) {
+        FinanceToolbar("端末に保存した結果", onBack)
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp),
         ) {
-            Text("端末に保存した結果", style = MaterialTheme.typography.headlineMedium)
-            OutlinedButton(onClick = onBack) { Text("戻る") }
-        }
-        val saved = entries
-        when {
-            error -> {
-                LocalReceiptError("端末に保存した履歴を読み込めませんでした。")
-                TextButton(onClick = { retry++ }) { Text("もう一度読み込む") }
-            }
-            saved == null -> CircularProgressIndicator()
-            saved.isEmpty() -> Text("保存した結果はありません。")
-            else -> LazyColumn(contentPadding = PaddingValues(bottom = 20.dp)) {
-                item {
-                    Text(
-                        "保存した結果はオフラインでも確認できます。",
-                        Modifier.padding(bottom = 12.dp), style = MaterialTheme.typography.bodyMedium,
-                    )
+            val saved = entries
+            when {
+                error -> item {
+                    LocalReceiptError("端末に保存した履歴を読み込めませんでした。")
+                    TextButton(onClick = { retry++ }) { Text("もう一度読み込む") }
                 }
-                items(saved, key = { it.id }) { entry ->
-                    val merchant = entry.merchant
-                    val title = when {
-                        merchant == null -> "読み取り結果"
-                        entry.documentCount > 1 -> "$merchant ほか"
-                        else -> merchant
+                saved == null -> item { CircularProgressIndicator() }
+                saved.isEmpty() -> item {
+                    ReceiptSection {
+                        ReceiptCopy("保存した結果は、サーバーの受信期間を過ぎてもオフラインで確認できます。")
+                        ReceiptHeading("保存した結果はありません")
                     }
-                    ListItem(
-                        modifier = Modifier.clickable(role = Role.Button) { onOpen(entry.id) },
-                        headlineContent = { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                        supportingContent = {
-                            Text(
-                                "${savedDateFormat.format(Instant.ofEpochMilli(entry.savedAt))} · " +
-                                    "書類 ${entry.documentCount}件 · ${historyStatus(entry.state)}",
-                            )
-                        },
-                    )
-                    HorizontalDivider()
+                }
+                else -> {
+                    item {
+                        Text(
+                            "保存した結果は、サーバーの受信期間を過ぎてもオフラインで確認できます。",
+                            Modifier.padding(bottom = 12.dp), style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                    items(saved, key = { it.id }) { entry ->
+                        val merchant = entry.merchant
+                        val title = when {
+                            merchant == null -> "読み取り結果"
+                            entry.documentCount > 1 -> "$merchant ほか"
+                            else -> merchant
+                        }
+                        ListItem(
+                            modifier = Modifier.clickable(role = Role.Button) { onOpen(entry.id) },
+                            headlineContent = { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                            supportingContent = {
+                                Text(
+                                    "${savedDateFormat.format(Instant.ofEpochMilli(entry.savedAt))} · " +
+                                        "書類 ${entry.documentCount}件 · ${historyStatus(entry.state)}",
+                                )
+                            },
+                        )
+                        HorizontalDivider()
+                    }
                 }
             }
         }
@@ -149,10 +152,7 @@ internal fun LocalReceiptJobScreen(
     BackHandler { if (!busy) onBack() }
     val pageKey = selection?.let { "document-${it.groupId}-${it.index}" } ?: "result"
     scrollStates.SaveableStateProvider(pageKey) {
-        ReceiptPage(if (selection == null) "解析結果" else "書類の詳細") {
-            OutlinedButton(onClick = onBack, enabled = !busy) {
-                Text(if (selection == null) "履歴に戻る" else "解析結果に戻る")
-            }
+        ReceiptPage(if (selection == null) "解析状況" else "書類の読み取り結果", onBack = { if (!busy) onBack() }) {
             val saved = result
             when {
                 loading -> CircularProgressIndicator()

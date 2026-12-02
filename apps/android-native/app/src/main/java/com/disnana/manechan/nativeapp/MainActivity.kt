@@ -57,6 +57,7 @@ import com.disnana.manechan.nativeapp.lock.LockSession
 import com.disnana.manechan.nativeapp.receipt.ReceiptScreen
 import com.disnana.manechan.nativeapp.receipt.ReceiptConnectionOwner
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.time.LocalDate
@@ -331,13 +332,19 @@ private fun NativeRoot(
                                 onRowActions = { transactionAction = it })
                             MainTab.Analytics -> AnalyticsScreen(state, tabData, monthKey, { monthKey = it }, activeLedgerId,
                                 ::selectLedger, { navigate(Page.EditTransaction, it) }, onPlanning = { navigate(Page.Planning) },
-                                haptics = haptics)
+                                haptics = haptics, preferences = preferences,
+                                onCategoryOrderChange = { kind, ids, expected ->
+                                    withContext(NonCancellable) {
+                                        update(withContext(Dispatchers.IO) { repository.setCategoryOrder(kind, ids, expected) })
+                                    }
+                                })
                             MainTab.Accounts -> AccountsScreen(state, tabData, month,
                                 { navigate(if (it == null) Page.EditAccount else Page.AccountDetails, it) },
                                 { navigate(Page.Settings) },
                                 onReorder = { ids, expected ->
-                                    val updated = withContext(Dispatchers.IO) { repository.reorderAccounts(ids, expected) }
-                                    update(updated)
+                                    withContext(NonCancellable) {
+                                        update(withContext(Dispatchers.IO) { repository.reorderAccounts(ids, expected) })
+                                    }
                                 }, onAddCard = { navigate(Page.AddCard) },
                                 activeLedgerId = activeLedgerId, onActiveLedgerChange = ::selectLedger)
                         }
@@ -347,6 +354,11 @@ private fun NativeRoot(
                         onSaved = ::showSavedTransaction)
                     page == Page.AccountDetails -> AccountDetailScreen(state, requireNotNull(activeId), month,
                         { navigate(Page.EditAccount, it) }, { navigate(Page.EditTransaction, it) }, ::back,
+                        onMoveLedger = { account, ledgerId ->
+                            val patch = JSONObject().put("id", account.getString("id")).put("ledgerId", ledgerId)
+                            val updated = withContext(Dispatchers.IO) { repository.upsertAccount(patch, expected = account) }
+                            update(updated)
+                        },
                         onMonthChange = ::updateMonth, onEditBilling = { id, date -> navigate(Page.CardStatement, id, date) },
                         onRecordPayment = { id, date -> navigate(Page.CardPayment, id, date) },
                         onRecordExpense = { navigate(Page.AccountExpense, it) }, haptics = haptics,

@@ -219,8 +219,9 @@ def check_account_order(android):
 
     def drag(nodes):
         assert order(nodes, bank, cash)
+        # Android 10 counts the long-press timeout as part of the drag duration.
         android.shell("input", "draganddrop", "640", str(account_y(nodes, bank)),
-                      "640", str(account_y(nodes, cash)), "550")
+                      "640", str(account_y(nodes, cash)), "1100")
         return android.wait_for("Reordered accounts", lambda rows:
                                 shown(rows, "完了") and order(rows, cash, bank))
 
@@ -231,7 +232,9 @@ def check_account_order(android):
 
     sorting = start(listed(bank, cash))
     android.capture("accounts-reorder")
-    android.tap(drag(sorting), "キャンセル")
+    moved = drag(sorting)
+    android.capture("accounts-reordered-preview")
+    android.tap(moved, "キャンセル")
     restored = listed(bank, cash)
     android.tap(drag(start(restored)), "完了")
     listed(cash, bank)
@@ -240,6 +243,7 @@ def check_account_order(android):
     home = android.wait_for("Home after account reordering", lambda nodes: shown(nodes, "現在の総資産"))
     android.tap(home, "口座", bottom=True)
     persisted = listed(cash, bank)
+    android.capture("accounts-order-persisted")
     print("PASS account drag order is restored by Cancel and persisted by Done across a cold relaunch", flush=True)
     return persisted
 
@@ -384,11 +388,22 @@ def check_first_run_guide(android):
     if android.shell("pm", "clear", PACKAGE) != "Success":
         raise RuntimeError("Could not reset the synthetic test app")
     launch_installed_app(android)
+    instruction = "どのタブからでも、画面下の中央にある＋を押します。"
+    expand = f"画面を拡大：{instruction}"
+    first_step = android.wait_for("Initial guide first step with image", lambda nodes:
+                                  shown(nodes, "1 / 5") and shown(nodes, expand))
+    android.capture("guide-first-launch")
+    android.tap(first_step, expand)
+    preview = android.wait_for("Initial guide image preview", lambda nodes:
+                               shown(nodes, instruction) and shown(nodes, "手順へ戻る"))
+    android.capture("guide-first-launch-preview")
+    android.tap(preview, "手順へ戻る")
+    android.wait_for("Initial guide first step after image preview", lambda nodes:
+                     shown(nodes, "1 / 5") and shown(nodes, expand) and shown(nodes, "次へ"))
+    print("PASS initial guide image opens and the back action restores the same step", flush=True)
     for index in range(1, 5):
         guide = android.wait_for(f"Initial guide step {index}", lambda nodes:
                                  shown(nodes, f"{index} / 5") and shown(nodes, "次へ"))
-        if index == 1:
-            android.capture("guide-first-launch")
         android.tap(guide, "次へ")
     final_step = android.wait_for("Initial guide final step", lambda nodes:
                                   shown(nodes, "5 / 5") and shown(nodes, "はじめる"))

@@ -1,5 +1,6 @@
 package com.disnana.manechan.nativeapp.flows
 
+import android.content.SharedPreferences
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -33,7 +34,9 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -41,6 +44,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,9 +61,11 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
@@ -101,6 +107,7 @@ private enum class AnalyticsMode(val label: String, val kind: String, val trend:
 
 private val analyticsModes = AnalyticsMode.entries.map { it.name to it.label }
 private val analyticsSortOptions = listOf("amount" to "金額順", "custom" to "並び順")
+private const val analyticsSortPreference = "dmm_analytics_sort"
 
 private data class AnalyticsCategory(val id: String, val name: String, val color: Color, val amount: Double, val icon: String)
 
@@ -115,13 +122,19 @@ internal fun AnalyticsScreen(
     onTransaction: ((String) -> Unit)? = null,
     onPlanning: (() -> Unit)? = null,
     haptics: Boolean = true,
+    preferences: SharedPreferences,
+    onCategoryOrderChange: suspend (kind: String, ids: List<String>, expectedState: JSONObject) -> Unit,
 ) {
     var modeKey by rememberSaveable { mutableStateOf(AnalyticsMode.ExpenseBreakdown.name) }
     var categoryId by rememberSaveable { mutableStateOf<String?>(null) }
-    var customOrder by rememberSaveable { mutableStateOf(false) }
+    var sort by rememberSaveable { mutableStateOf(preferences.getString(analyticsSortPreference, "amount") ?: "amount") }
     val mode = AnalyticsMode.valueOf(modeKey)
     val selectedMonth = remember(month) { runCatching { YearMonth.parse(month) }.getOrElse { YearMonth.now() } }
     val selectedMonthKey = selectedMonth.toString()
+    var previousOrder by rememberSaveable(modeKey, selectedMonthKey, ledgerId, sort) { mutableStateOf<ArrayList<String>?>(null) }
+    var savingOrder by remember { mutableStateOf(false) }
+    var failedOrder by rememberSaveable(modeKey, selectedMonthKey, ledgerId, sort) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val byKind = data.analyticsByKind[mode.kind].orEmpty()
     val currentRows = data.monthAnalyticsByKind[mode.kind].orEmpty()
     val color = MaterialTheme.colorScheme.primary
@@ -143,6 +156,49 @@ internal fun AnalyticsScreen(
     }
     val kindLabel = mode.kindLabel
     val total = currentRows.sumOf(AnalyticsEntry::amount)
+    val fullOrder = remember(state, mode.kind) {
+        FinanceDomain.categories(state, mode.kind).map { it.getString("id") }
+    }
+    val categoryRows = remember(breakdown, fullOrder, sort) {
+        val byAmount = breakdown.sortedByDescending { it.amount }
+        if (sort == "custom") {
+            val rank = fullOrder.withIndex().associate { (index, id) -> id to index }
+            byAmount.sortedBy { rank[it.id] ?: fullOrder.size }
+        } else byAmount
+    }
+    val sortableRows = remember(categoryRows, fullOrder, sort) {
+        if (sort == "custom") {
+            val available = fullOrder.toSet()
+            categoryRows.filter { it.id != transferFeeCategory && it.id in available }
+        } else emptyList()
+    }
+    val canReorder = sortableRows.size > 1
+    val staticRows = remember(categoryRows, sortableRows, canReorder) {
+        if (!canReorder) categoryRows
+        else {
+            val sortableIds = sortableRows.mapTo(mutableSetOf()) { it.id }
+            categoryRows.filterNot { it.id in sortableIds }
+        }
+    }
+
+    fun saveOrder(ids: List<String>, restoring: Boolean = false) {
+        if (savingOrder || ids == fullOrder) return
+        savingOrder = true
+        failedOrder = false
+        scope.launch {
+            try {
+                onCategoryOrderChange(mode.kind, ids, state)
+                if (restoring) previousOrder = null
+                else if (previousOrder == null) previousOrder = ArrayList(fullOrder)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                failedOrder = true
+            } finally {
+                savingOrder = false
+            }
+        }
+    }
     FinanceList(
         "分析", homeStyle = true, itemSpacing = 0.dp,
         listModifier = Modifier.monthHorizontalSwipe(selectedMonth, ledgerId to mode, haptics) { onMonthChange(it.toString()) },
@@ -150,13 +206,13 @@ internal fun AnalyticsScreen(
         if (onLedgerChange != null) {
             item {
                 Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalArrangement = Arrangement.End) {
-                    LedgerControl(state, ledgerId.orEmpty()) { onLedgerChange(it.ifBlank { null }) }
+                    AnalyticsLedgerPicker(state, ledgerId, onLedgerChange)
                 }
             }
         }
         item {
             Box(Modifier.padding(bottom = 16.dp)) {
-                FinanceSegment(analyticsModes, modeKey) { modeKey = it }
+                FinanceSegment(analyticsModes, modeKey, enabled = !savingOrder) { modeKey = it }
             }
         }
         if (mode.trend) {
@@ -185,24 +241,73 @@ internal fun AnalyticsScreen(
             if (breakdown.size > 1) {
                 item {
                     Box(Modifier.padding(bottom = 16.dp)) {
-                        FinanceSegment(analyticsSortOptions, if (customOrder) "custom" else "amount") { customOrder = it == "custom" }
+                        FinanceSegment(analyticsSortOptions, sort, enabled = !savingOrder) { next ->
+                            if (next != sort) {
+                                preferences.edit().putString(analyticsSortPreference, next).apply()
+                                sort = next
+                            }
+                        }
                     }
                 }
             }
             if (breakdown.isEmpty()) {
                 item { AnalyticsEmpty("${kindLabel}データがありません") }
             } else {
-                val ranks = FinanceDomain.categories(state, mode.kind)
-                    .mapIndexed { index, category -> category.optString("id") to index }.toMap()
-                val sorted = if (customOrder) {
-                    breakdown.sortedByDescending { it.amount }.sortedBy { ranks[it.id] ?: Int.MAX_VALUE }
-                } else breakdown.sortedByDescending { it.amount }
-                itemsIndexed(sorted, key = { _, category -> category.id }) { index, category ->
-                    AnalyticsCategoryRow(category, total, first = index == 0, last = index == sorted.lastIndex) {
+                if (canReorder) {
+                    item {
+                        val original = previousOrder
+                        if (original == null) {
+                            Text("行を長押しして並べ替え", Modifier.padding(horizontal = 4.dp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                        } else {
+                            AnalyticsOrderActions(enabled = !savingOrder, onUndo = {
+                                if (original == fullOrder) previousOrder = null else saveOrder(original, restoring = true)
+                            }, onDone = { previousOrder = null })
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        if (failedOrder) Text("並べ替えを保存できませんでした", Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            color = MaterialTheme.colorScheme.error)
+                        FinanceOrderList(
+                            items = sortableRows, itemId = AnalyticsCategory::id, itemLabel = AnalyticsCategory::name,
+                            enabled = !savingOrder,
+                            onMove = { from, to ->
+                                saveOrder(moveAnalyticsCategory(fullOrder, sortableRows.map(AnalyticsCategory::id), from, to))
+                            },
+                        ) { category ->
+                            AnalyticsCategoryContent(category, total, sorting = true) { categoryId = category.id }
+                        }
+                        if (staticRows.isNotEmpty()) Spacer(Modifier.height(16.dp))
+                    }
+                }
+                itemsIndexed(staticRows, key = { _, category -> category.id }) { index, category ->
+                    AnalyticsCategoryRow(category, total, first = index == 0, last = index == staticRows.lastIndex) {
                         categoryId = category.id
                     }
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AnalyticsLedgerPicker(state: JSONObject, ledgerId: String?, onChange: (String?) -> Unit) {
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 36.dp) {
+        LedgerControl(state, ledgerId.orEmpty()) { onChange(it.ifBlank { null }) }
+    }
+}
+
+@Composable
+private fun AnalyticsOrderActions(enabled: Boolean, onUndo: () -> Unit, onDone: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Bottom) {
+        Text("並べ替え中", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+            Text("元に戻す", Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onUndo),
+                color = colors.onSurfaceVariant, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text("完了", Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onDone),
+                color = colors.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -293,7 +398,7 @@ internal fun AnalyticsMonthRow(month: YearMonth, onMonthChange: (String) -> Unit
 @Composable
 private fun AnalyticsMonthCard(month: YearMonth, onMonthChange: (String) -> Unit, content: @Composable ColumnScope.() -> Unit) {
     FinanceCard(border = true, homeStyle = true) {
-        FinanceMonthHeader(month, onChange = { onMonthChange(it.toString()) }, homeStyle = true)
+        FinanceMonthHeader(month, onChange = { onMonthChange(it.toString()) }, homeStyle = true, actionSize = 44.dp)
         Column(Modifier.fillMaxWidth().padding(14.dp), content = content)
     }
 }
@@ -380,8 +485,6 @@ private fun AnalyticsDonut(categories: List<AnalyticsCategory>, label: String, t
 
 @Composable
 private fun AnalyticsCategoryRow(category: AnalyticsCategory, total: Double, first: Boolean, last: Boolean, onClick: () -> Unit) {
-    val percent = if (total > 0) (category.amount / total * 100).roundToInt() else 0
-    val share = percent.coerceIn(0, 100) / 100f
     val palette = MaterialTheme.colorScheme
     val top = if (first) 20.dp else 0.dp
     val bottom = if (last) 20.dp else 0.dp
@@ -393,30 +496,45 @@ private fun AnalyticsCategoryRow(category: AnalyticsCategory, total: Double, fir
             if (!first && palette.background.luminance() < 0.5f) {
                 HorizontalDivider(Modifier.padding(start = 16.dp), thickness = Dp.Hairline, color = palette.outlineVariant)
             }
-            Row(
-                Modifier.fillMaxWidth().clickable(onClick = onClick, role = Role.Button).padding(horizontal = 14.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
-            ) {
-                AnalyticsCategoryBadge(category)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(category.name, fontSize = 15.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Box(Modifier.fillMaxWidth().height(6.dp).background(palette.surfaceVariant, CircleShape)) {
-                        if (share > 0) Box(Modifier.fillMaxWidth(share).height(6.dp).background(category.color, CircleShape))
-                    }
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(analyticsMoney(category.amount), fontSize = 15.sp, lineHeight = 18.sp, fontWeight = FontWeight.Bold,
-                        style = TextStyle(fontFeatureSettings = "tnum"))
-                    Text("$percent%", color = palette.onSurfaceVariant, fontSize = 12.sp, lineHeight = 16.sp)
-                }
-            }
+            AnalyticsCategoryContent(category, total, onClick = onClick)
         }
     }
 }
 
 @Composable
-private fun AnalyticsCategoryBadge(category: AnalyticsCategory) {
+private fun AnalyticsCategoryContent(
+    category: AnalyticsCategory,
+    total: Double,
+    sorting: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val percent = if (total > 0) (category.amount / total * 100).roundToInt() else 0
+    val share = percent.coerceIn(0, 100) / 100f
+    val palette = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick, role = Role.Button)
+            .padding(start = if (sorting) 0.dp else 14.dp, top = if (sorting) 8.dp else 12.dp,
+                end = 14.dp, bottom = if (sorting) 8.dp else 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AnalyticsCategoryBadge(category, size = if (sorting) 34.dp else 40.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(category.name, fontSize = 15.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Box(Modifier.fillMaxWidth().height(6.dp).background(palette.surfaceVariant, CircleShape)) {
+                if (share > 0) Box(Modifier.fillMaxWidth(share).height(6.dp).background(category.color, CircleShape))
+            }
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            Text(analyticsMoney(category.amount), fontSize = 15.sp, lineHeight = 18.sp, fontWeight = FontWeight.Bold,
+                style = TextStyle(fontFeatureSettings = "tnum"))
+            Text("$percent%", color = palette.onSurfaceVariant, fontSize = 12.sp, lineHeight = 16.sp)
+        }
+    }
+}
+
+@Composable
+private fun AnalyticsCategoryBadge(category: AnalyticsCategory, size: Dp) {
     val glyph = when (category.icon) {
         "food" -> Glyph.Food
         "salary", "misc_income" -> Glyph.Money
@@ -425,10 +543,10 @@ private fun AnalyticsCategoryBadge(category: AnalyticsCategory) {
         "transfer", transferFeeCategory -> Glyph.Transfer
         else -> null
     }
-    Box(Modifier.size(40.dp).background(category.color.copy(alpha = 36f / 255f), CircleShape),
+    Box(Modifier.size(size).background(category.color.copy(alpha = 36f / 255f), CircleShape),
         contentAlignment = Alignment.Center) {
         if (glyph == null) Box(Modifier.size(9.dp).background(category.color, CircleShape))
-        else FinanceGlyph(glyph, category.color, Modifier.size(19.2.dp))
+        else FinanceGlyph(glyph, category.color, Modifier.size(size * 0.48f))
     }
 }
 

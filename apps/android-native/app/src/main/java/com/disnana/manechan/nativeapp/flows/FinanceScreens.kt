@@ -1,11 +1,14 @@
 package com.disnana.manechan.nativeapp.flows
 
+import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -64,6 +67,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -82,7 +86,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.disnana.manechan.nativeapp.R
 import com.disnana.manechan.nativeapp.data.FinanceDomain
-import com.disnana.manechan.nativeapp.data.moveAccountInSection
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -303,15 +306,22 @@ internal fun TransactionsScreen(
         listModifier = Modifier.monthHorizontalSwipe(month, Triple(ledger, calendar, filter), haptics, onMonthChange),
         itemSpacing = 0.dp,
         actions = {
-            if (onReceipt != null) FinanceIconAction("レシートを読み取る", Glyph.Scanner, onReceipt, outlined = false)
-            if (onSearch != null) FinanceIconAction("取引を検索", Glyph.Search, onSearch, outlined = false)
-            FinanceIconAction("一覧表示", Glyph.List, { calendar = false; pickedDay = "" }, outlined = false, selected = !calendar)
-            FinanceIconAction("カレンダー表示", Glyph.Calendar, { calendar = true }, outlined = false, selected = calendar)
+            Row(Modifier.padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (onReceipt != null) TransactionHeaderAction("レシートを読み取る", Glyph.Scanner, haptics, onClick = onReceipt)
+                if (onSearch != null) TransactionHeaderAction("取引を検索", Glyph.Search, haptics, onClick = onSearch)
+                Row(Modifier.selectableGroup()) {
+                    TransactionHeaderAction("一覧表示", Glyph.List, haptics, selected = !calendar) {
+                        calendar = false
+                        pickedDay = ""
+                    }
+                    TransactionHeaderAction("カレンダー表示", Glyph.Calendar, haptics, selected = calendar) { calendar = true }
+                }
+            }
         },
     ) {
         item {
-            Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.End) {
-                LedgerControl(state, ledger) { onActiveLedgerChange(it.takeIf(String::isNotBlank)) }
+            Row(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 10.dp), horizontalArrangement = Arrangement.End) {
+                LedgerControl(state, ledger, transactionStyle = true) { onActiveLedgerChange(it.takeIf(String::isNotBlank)) }
             }
         }
         if (!calendar) item {
@@ -338,6 +348,38 @@ internal fun TransactionsScreen(
 }
 
 @Composable
+private fun TransactionHeaderAction(
+    label: String,
+    glyph: Glyph,
+    haptics: Boolean,
+    selected: Boolean? = null,
+    onClick: () -> Unit,
+) {
+    val palette = MaterialTheme.colorScheme
+    val view = LocalView.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val click: () -> Unit = {
+        if (haptics) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        onClick()
+    }
+    val action = if (selected == null) {
+        Modifier.clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = click)
+    } else {
+        Modifier.selectable(selected, interactionSource = interaction, indication = null, role = Role.Button, onClick = click)
+    }
+    Box(
+        Modifier.size(44.dp)
+            .background(if (selected == true || pressed) palette.surfaceVariant else Color.Transparent, RoundedCornerShape(12.dp))
+            .then(action)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        FinanceGlyph(glyph, if (selected == true) palette.primary else palette.onSurface, Modifier.size(20.dp))
+    }
+}
+
+@Composable
 internal fun AccountsScreen(
     state: JSONObject,
     data: FinanceTabData,
@@ -350,7 +392,9 @@ internal fun AccountsScreen(
     onActiveLedgerChange: (String?) -> Unit = {},
 ) {
     val ledger = activeLedgerId.orEmpty()
-    val allIds = remember(state) { FinanceDomain.rows(state, "accounts").map(::accountId) }
+    val allAccounts = remember(state) { FinanceDomain.rows(state, "accounts") }
+    val allIds = remember(allAccounts) { allAccounts.map(::accountId) }
+    val names = remember(allAccounts) { allAccounts.associate { accountId(it) to it.field("name") } }
     val accounts = data.accounts
     val balances = data.balances
     val cashAccounts = accounts.filterNot(::paymentCard)
@@ -424,31 +468,15 @@ internal fun AccountsScreen(
         }
         item { HomeSectionTitle("口座", if (sorting) null else "口座を追加") { onEdit(null) } }
         item {
-            if (sorting) {
-                AccountOrderList(cashAccounts, !saving, onMove = { from, to ->
-                    saveOrder(moveAccountInSection(allIds, cashAccounts.map(::accountId), from, to))
-                })
-            } else FinanceAccountList(cashAccounts, balances, "この家計グループに口座がありません", homeStyle = true, onEdit = onEdit)
+            AccountSummaryList(cashAccounts, names, balances, empty = "この家計グループに口座がありません",
+                sorting = sorting, enabled = !saving, onEdit = onEdit, allIds = allIds, onOrderChanged = { saveOrder(it) })
         }
         item { HomeSectionTitle("カード", if (sorting || onAddCard == null) null else "カードを追加", onAddCard) }
         item {
-            if (sorting) {
-                AccountOrderList(cards, !saving, onMove = { from, to ->
-                    saveOrder(moveAccountInSection(allIds, cards.map(::accountId), from, to))
-                })
-            } else FinanceCard(border = true) {
-                if (cards.isEmpty()) EmptyFinanceRow("この家計グループにカードがありません")
-                cards.forEachIndexed { index, account ->
-                    if (index > 0) FinanceDivider()
-                    val id = accountId(account)
-                    val balance = balances[id] ?: 0.0
-                    if (account.field("type") == "credit") {
-                        val statement = data.statements.getValue(id)
-                        FinanceAccountRow(account, statement.remaining, "${monthLabel(month)}分の残額",
-                            homeStyle = true, valueColor = MaterialTheme.colorScheme.error) { onEdit(id) }
-                    } else FinanceAccountRow(account, balance, homeStyle = true) { onEdit(id) }
-                }
-            }
+            AccountSummaryList(cards, names, balances, empty = "この家計グループにカードがありません",
+                sorting = sorting, enabled = !saving, onEdit = onEdit, allIds = allIds, onOrderChanged = { saveOrder(it) },
+                billingAmounts = data.statements.mapValues { (_, statement) -> statement.remaining },
+                billLabel = "${monthLabel(month)}分の残額")
         }
     }
 }
@@ -461,6 +489,7 @@ fun AccountDetailScreen(
     onEditAccount: (String) -> Unit,
     onEditTransaction: (String) -> Unit,
     onBack: () -> Unit,
+    onMoveLedger: suspend (JSONObject, String) -> Unit,
     onMonthChange: ((YearMonth) -> Unit)? = null,
     onEditBilling: ((String, YearMonth) -> Unit)? = null,
     onRecordPayment: ((String, YearMonth) -> Unit)? = null,
@@ -486,13 +515,21 @@ fun AccountDetailScreen(
     val debit = account.field("type") == "debit"
     val card = paymentCard(account)
     val bank = accounts.find { it.field("id") == account.field("linkedBankAccountId") && it.field("type") == "bank" }
-    val ledger = FinanceDomain.accountLedger(account, FinanceDomain.ledgers(state))
+    val ledgers = remember(state) { FinanceDomain.orderedLedgers(state).associateBy { it.field("id") } }
+    val ledger = remember(state, account) { FinanceDomain.accountLedger(account, FinanceDomain.ledgers(state)) }
+    val scope = rememberCoroutineScope()
+    var choosingLedger by rememberSaveable(accountId) { mutableStateOf(false) }
+    var savingLedger by remember(accountId) { mutableStateOf(false) }
+    var ledgerError by rememberSaveable(accountId) { mutableStateOf(false) }
+    BackHandler(enabled = savingLedger) {}
     val statement = remember(account, accountRows, month, balance) {
         if (account.field("type") == "credit") cardStatement(account, accountRows, balance, month) else null
     }
+    val palette = MaterialTheme.colorScheme
     FinanceList(
         account.field("name"),
-        onBack,
+        onBack = { if (!savingLedger) onBack() },
+        homeStyle = true,
         listModifier = Modifier.monthHorizontalSwipe(month, accountId, haptics, onMonthChange),
     ) {
         if (statement != null) {
@@ -503,7 +540,10 @@ fun AccountDetailScreen(
                     onRecordPayment?.let { record -> { record(accountId, month) } },
                 )
             }
-            item { CreditUsageCard(statement) }
+            item {
+                Spacer(Modifier.height(16.dp))
+                CreditUsageCard(statement)
+            }
         } else {
             item {
                 val numbers = if (debit) monthRows.filter { it.field("type") == "expense" && it.field("accountId") == accountId }
@@ -514,52 +554,88 @@ fun AccountDetailScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            FinanceBadge(if (debit) Glyph.Card else if (account.field("type") == "bank") Glyph.Bank else Glyph.Wallet)
-                            Column {
-                                Text(if (debit) "選択月の利用額" else "現在の残高", fontWeight = FontWeight.Bold)
+                            val tint = palette.primary
+                            Box(Modifier.size(36.dp).background(tint.copy(alpha = 0.14f), CircleShape),
+                                contentAlignment = Alignment.Center) {
+                                Icon(painterResource(accountTypeIcon(account.field("type"))), contentDescription = null,
+                                    tint = tint, modifier = Modifier.size(17.3.dp))
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(if (debit) "選択月の利用額" else "現在の残高",
+                                    Modifier.semantics { heading() }, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                                 Text(accountTypeName(account.field("type")), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                             }
                         }
-                        Text(yen(numbers), color = amountColor(if (debit) -numbers else numbers),
-                            fontWeight = FontWeight.ExtraBold, fontSize = 34.sp)
+                        AccountDetailAmount(yen(numbers), amountColor(if (debit) -numbers else numbers),
+                            Modifier.fillMaxWidth(), fontSize = 34, weight = FontWeight.ExtraBold)
                     }
                 }
             }
-            item { FinanceCard(border = true) { FinanceMonthHeader(month, onMonthChange) } }
+            item {
+                Spacer(Modifier.height(16.dp))
+                AccountDetailMonthBar(month, onMonthChange)
+            }
         }
         item {
-            FinanceSection(if (card) "カード情報" else "口座情報", "設定") { onEditAccount(accountId) }
+            Spacer(Modifier.height(16.dp))
+            AccountDetailHeading(if (card) "カード情報" else "口座情報") {
+                if (!savingLedger) onEditAccount(accountId)
+            }
         }
         item {
             FinanceCard(border = true) {
-                AccountInformationRow("家計グループ", ledger.field("name"), Glyph.Group)
+                val tint = ledgerColor(ledger.field("color")) ?: palette.primary
+                AccountInformationRow("家計グループ", ledger.field("name"), leading = {
+                    Box(Modifier.size(32.dp).background(tint.copy(alpha = 0.14f), CircleShape),
+                        contentAlignment = Alignment.Center) {
+                        LedgerIcon(ledger, Modifier.size(15.4.dp))
+                    }
+                }, onClick = { choosingLedger = true }, enabled = !savingLedger)
                 if (card) {
                     FinanceDivider()
-                    AccountInformationRow("引落口座", bank?.field("name") ?: "未設定", Glyph.Bank)
+                    AccountInformationRow("引落口座", bank?.field("name") ?: "未設定")
                     if (onRecordExpense != null) {
                         FinanceDivider()
-                        AccountInformationRow("このカードで支出を記録", "", Glyph.Receipt) { onRecordExpense(accountId) }
+                        AccountInformationRow("このカードで支出を記録", enabled = !savingLedger) { onRecordExpense(accountId) }
                     }
                 }
             }
+            if (ledgerError) {
+                Text("家計グループを変更できませんでした。もう一度お試しください。",
+                    Modifier.padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                    color = palette.error, fontSize = 13.sp)
+            }
         }
-        item { FinanceSection("取引履歴") }
-        if (days.isEmpty()) item { FinanceCard { EmptyFinanceRow("この月の取引はありません") } }
-        items(days.entries.toList(), key = { it.key }) { (date, rows) ->
-            FinanceCard(border = true) {
-                val net = cashFlow(rows).net
-                Row(
-                    Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(dateOf(rows.first())?.format(dayLabel) ?: date, fontWeight = FontWeight.Bold)
-                    Text("日計 ${yen(net)}", color = amountColor(net), fontSize = 13.sp)
-                }
-                rows.forEachIndexed { index, tx ->
-                    if (index != 0) FinanceDivider()
-                    FinanceTransactionRow(state, accountNames, tx, false, true, onActions = onRowActions) {
-                        onEditTransaction(tx.field("id"))
-                    }
+        item {
+            Spacer(Modifier.height(16.dp))
+            AccountDetailHeading("取引履歴")
+        }
+        if (days.isEmpty()) item {
+            Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
+                Text("この月の取引はありません", color = palette.onSurfaceVariant)
+            }
+        }
+        // The account history uses the same inset day groups as the transaction calendar.
+        transactionDayItems(days, state, accountNames, calendar = true, onEdit = onEditTransaction, onActions = onRowActions)
+    }
+    val currentLedger = ledger.field("id")
+    if (choosingLedger) FinanceChoices(
+        "家計グループ", ledgers.map { (id, value) -> id to value.field("name") }, currentLedger,
+        onClose = { choosingLedger = false },
+        leading = { id -> LedgerIcon(ledgers[id], Modifier.size(20.dp)) },
+    ) { selected ->
+        if (!savingLedger && selected != currentLedger) {
+            savingLedger = true
+            ledgerError = false
+            scope.launch {
+                try {
+                    onMoveLedger(account, selected)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    ledgerError = true
+                } finally {
+                    savingLedger = false
                 }
             }
         }
@@ -567,16 +643,64 @@ fun AccountDetailScreen(
 }
 
 @Composable
-private fun AccountInformationRow(label: String, value: String, glyph: Glyph, onClick: (() -> Unit)? = null) {
-    Row(
-        Modifier.fillMaxWidth().then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick))
-            .heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 7.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
+private fun AccountDetailHeading(title: String, onSettings: (() -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
+        Text(title, Modifier.semantics { heading() }, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        if (onSettings != null) Text("設定", Modifier.clickable(role = Role.Button, onClick = onSettings),
+            color = MaterialTheme.colorScheme.primary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun AccountDetailMonthBar(month: YearMonth, onChange: ((YearMonth) -> Unit)?) {
+    var selectingMonth by rememberSaveable { mutableStateOf(false) }
+    if (onChange == null) {
+        Box(Modifier.fillMaxWidth().heightIn(min = 44.dp), contentAlignment = Alignment.Center) {
+            Text(monthLabel(month), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        }
+        return
+    }
+    HomeMonthActions(month, onChange) { selectingMonth = true }
+    if (selectingMonth) FinanceMonthPicker(month, onCancel = { selectingMonth = false }) { selected ->
+        selectingMonth = false
+        onChange(selected)
+    }
+}
+
+@Composable
+private fun AccountDetailAmount(
+    amount: String, color: Color, modifier: Modifier = Modifier, fontSize: Int = 16,
+    weight: FontWeight = FontWeight.Bold,
+) {
+    BasicText(amount, modifier,
+        style = TextStyle(color = color, fontWeight = weight, fontSize = fontSize.sp, fontFeatureSettings = "tnum"),
+        autoSize = TextAutoSize.StepBased(11.sp, fontSize.sp, 0.5.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+private fun AccountInformationRow(
+    label: String, value: String = "", leading: (@Composable () -> Unit)? = null,
+    enabled: Boolean = true, onClick: (() -> Unit)? = null,
+) {
+    val palette = MaterialTheme.colorScheme
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().then(if (onClick == null) Modifier else Modifier.clickable(
+            enabled = enabled, role = Role.Button, onClick = onClick,
+        )).heightIn(min = 52.dp).padding(horizontal = 10.dp, vertical = 6.dp),
+        contentAlignment = Alignment.CenterStart,
     ) {
-        FinanceBadge(glyph)
-        Text(label, Modifier.weight(1f), fontWeight = FontWeight.Medium)
-        if (value.isNotBlank()) Text(value, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (onClick != null) FinanceGlyph(Glyph.Right, MaterialTheme.colorScheme.primary, Modifier.size(13.dp))
+        val valueWidth = maxWidth * 0.5f
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            leading?.invoke()
+            Text(label, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (value.isNotBlank()) Text(value, Modifier.widthIn(max = valueWidth), fontWeight = FontWeight.Bold,
+                fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (onClick != null) Icon(painterResource(R.drawable.finance_account_chevron_right), contentDescription = null,
+                modifier = Modifier.size(14.dp), tint = palette.onSurfaceVariant)
+        }
     }
 }
 
@@ -592,11 +716,12 @@ private fun CreditStatementCard(
     val palette = MaterialTheme.colorScheme
     val paid = statement.gross > 0 && statement.remaining == 0.0
     val nextMonth = statement.month.plusMonths(1)
+    val nextAmount = yen(statement.nextRemaining)
     FinanceCard(border = true) {
-        FinanceMonthHeader(statement.month, onMonthChange)
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        FinanceMonthHeader(statement.month, onMonthChange, homeStyle = true)
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("支払残額", Modifier.semantics { heading() }, fontWeight = FontWeight.Bold)
+                Text("支払残額", Modifier.semantics { heading() }, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 Text(
                     if (paid) "支払い済み" else if (statement.confirmed) "確定" else "見込み",
                     Modifier.background(if (paid) palette.primary.copy(alpha = .1f) else palette.surfaceVariant,
@@ -605,12 +730,14 @@ private fun CreditStatementCard(
                     fontSize = 12.sp, fontWeight = FontWeight.Bold,
                 )
             }
-            Text(yen(statement.remaining), color = amountColor(-statement.remaining),
-                fontWeight = FontWeight.ExtraBold, fontSize = 36.sp)
-            Text("${cardDayLabel(account.optInt("paymentDay", 27).coerceIn(1, 31))}払い · ${cardCycleLabel(account, statement.month)}",
-                color = palette.onSurfaceVariant, fontSize = 13.sp)
-            paymentWarning(account, statement.month, statement.remaining, today)?.let {
-                Text(it, color = palette.error, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                AccountDetailAmount(yen(statement.remaining), amountColor(-statement.remaining),
+                    Modifier.fillMaxWidth(), fontSize = 36, weight = FontWeight.ExtraBold)
+                Text("${cardDayLabel(account.optInt("paymentDay", 27).coerceIn(1, 31))}払い · ${cardCycleLabel(account, statement.month)}",
+                    color = palette.onSurfaceVariant, fontSize = 13.sp)
+                paymentWarning(account, statement.month, statement.remaining, today)?.let {
+                    Text(it, color = palette.error, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
             }
             if (statement.settled > 0) Text("請求額 ${yen(statement.gross)} · 支払い記帳済み ${yen(statement.settled)}",
                 color = palette.onSurfaceVariant, fontSize = 13.sp)
@@ -619,30 +746,42 @@ private fun CreditStatementCard(
                     if (onRecord != null && statement.remaining > 0) Button(
                         onClick = onRecord, modifier = Modifier.weight(1f).heightIn(min = 46.dp),
                         shape = RoundedCornerShape(10.dp),
-                    ) { Text("支払いを記録") }
+                    ) { Text("支払いを記録", fontSize = 14.sp, fontWeight = FontWeight.Bold) }
                     if (onEdit != null) TextButton(onClick = onEdit) {
-                        Text(if (statement.confirmed) "確定額を編集" else "確定額を入力")
+                        Text(if (statement.confirmed) "確定額を編集" else "確定額を入力",
+                            fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
         }
-        Row(
+        HorizontalDivider(thickness = Dp.Hairline, color = palette.outline)
+        BoxWithConstraints(
             Modifier.fillMaxWidth().background(palette.surfaceVariant)
-                .then(if (onMonthChange == null) Modifier else Modifier.clickable { onMonthChange(nextMonth) })
-                .heightIn(min = 60.dp).padding(horizontal = 14.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
+                .then(if (onMonthChange == null) Modifier else Modifier.clickable(role = Role.Button) {
+                    onMonthChange(nextMonth)
+                }.semantics { contentDescription = "翌月の支払残額 ${monthLabel(nextMonth)} $nextAmount" })
+                .heightIn(min = 56.dp).padding(14.dp),
+            contentAlignment = Alignment.CenterStart,
         ) {
-            FinanceBadge(Glyph.Calendar)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("翌月の支払残額", fontWeight = FontWeight.Bold)
-                Text("${monthLabel(nextMonth)} · ${if (statement.nextConfirmed) "確定" else "見込み"}",
-                    color = palette.onSurfaceVariant, fontSize = 12.sp)
-                paymentWarning(account, nextMonth, statement.nextRemaining, today)?.let {
-                    Text(it, color = palette.error, fontSize = 12.sp)
+            val balanceWidth = maxWidth * 0.36f
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(32.dp).background(palette.primary.copy(alpha = 0.14f), CircleShape),
+                    contentAlignment = Alignment.Center) {
+                    FinanceGlyph(Glyph.Calendar, palette.primary, Modifier.size(15.4.dp))
                 }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("翌月の支払残額", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text("${monthLabel(nextMonth)} · ${if (statement.nextConfirmed) "確定" else "見込み"}",
+                        color = palette.onSurfaceVariant, fontSize = 12.sp)
+                    paymentWarning(account, nextMonth, statement.nextRemaining, today)?.let {
+                        Text(it, color = palette.error, fontSize = 12.sp)
+                    }
+                }
+                AccountDetailAmount(nextAmount, palette.onSurface, Modifier.widthIn(max = balanceWidth))
+                if (onMonthChange != null) Icon(painterResource(R.drawable.finance_account_chevron_right),
+                    contentDescription = null, modifier = Modifier.size(12.dp), tint = palette.primary)
             }
-            Text(yen(statement.nextRemaining), fontWeight = FontWeight.Bold)
-            if (onMonthChange != null) FinanceGlyph(Glyph.Right, palette.primary, Modifier.size(13.dp))
         }
     }
 }
@@ -652,28 +791,27 @@ private fun CreditUsageCard(statement: CardStatement) {
     val palette = MaterialTheme.colorScheme
     FinanceCard(border = true) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("カードの利用状況", Modifier.semantics { heading() }, fontWeight = FontWeight.Bold)
+            Text("カードの利用状況", Modifier.semantics { heading() }, fontWeight = FontWeight.Bold, fontSize = 15.sp)
             if (statement.limit > 0) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("現在の利用可能額", color = palette.onSurfaceVariant, fontSize = 13.sp)
-                    Text(yen((statement.limit - statement.unpaid).coerceAtLeast(0.0)),
-                        color = amountColor(0.0), fontWeight = FontWeight.Bold)
+                    AccountDetailAmount(yen((statement.limit - statement.unpaid).coerceAtLeast(0.0)), amountColor(0.0))
                 }
                 LinearProgressIndicator(
                     progress = { (statement.unpaid / statement.limit).toFloat().coerceIn(0f, 1f) },
                     modifier = Modifier.fillMaxWidth().semantics { contentDescription = "利用枠の使用率" },
                 )
                 Text("利用枠 ${yen(statement.limit)}", color = palette.onSurfaceVariant, fontSize = 12.sp)
-                FinanceDivider()
+                HorizontalDivider(thickness = Dp.Hairline, color = palette.outline)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text("現在の未払い残高", color = palette.onSurfaceVariant, fontSize = 12.sp)
-                    Text(yen(statement.unpaid), color = amountColor(-statement.unpaid), fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                    AccountDetailAmount(yen(statement.unpaid), amountColor(-statement.unpaid), fontSize = 17)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text("${statement.month.monthValue}月のカード利用額", color = palette.onSurfaceVariant, fontSize = 12.sp)
-                    Text(yen(statement.usage), fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                    AccountDetailAmount(yen(statement.usage), palette.onSurface, fontSize = 17)
                 }
             }
         }
@@ -681,29 +819,14 @@ private fun CreditUsageCard(statement: CardStatement) {
 }
 
 @Composable
-private fun FinanceAccountList(
-    accounts: List<JSONObject>,
-    balances: Map<String, Double>,
-    empty: String,
-    homeStyle: Boolean = false,
-    onEdit: (String) -> Unit,
-) = FinanceCard(border = true) {
-    if (accounts.isEmpty()) EmptyFinanceRow(empty)
-    accounts.forEachIndexed { index, account ->
-        if (index > 0) FinanceDivider()
-        FinanceAccountRow(account, balances[accountId(account)] ?: 0.0, homeStyle = homeStyle) { onEdit(accountId(account)) }
-    }
-}
-
-@Composable
 private fun FinanceAccountRow(
     account: JSONObject, balance: Double, valueLabel: String? = null, warning: String? = null,
-    homeStyle: Boolean = false, valueColor: Color? = null, onClick: () -> Unit,
+    homeStyle: Boolean = false, onClick: () -> Unit,
 ) {
     val type = account.field("type")
     val detail = listOf(accountTypeName(type), account.field("institution"), valueLabel.orEmpty())
         .filter { it.isNotBlank() }.joinToString(" · ") + warning?.let { "\n$it" }.orEmpty()
-    FinanceValueRow(account.field("name"), detail, yen(balance), valueColor ?: amountColor(balance),
+    FinanceValueRow(account.field("name"), detail, yen(balance), amountColor(balance),
         if (paymentCard(account)) Glyph.Card else if (type == "bank" || type == "foreign_bank") Glyph.Bank else Glyph.Wallet,
         onClick, homeStyle = homeStyle, badgeTone = if (homeStyle) when (type) {
             "credit" -> Color(0xFF8167BF)
@@ -832,11 +955,12 @@ internal fun FinanceMonthHeader(
     onChange: ((YearMonth) -> Unit)?,
     homeStyle: Boolean = false,
     plainSurface: Boolean = false,
+    actionSize: Dp = 48.dp,
 ) {
     var picker by rememberSaveable { mutableStateOf(false) }
     if (homeStyle && onChange != null) {
         Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primaryContainer)) {
-            HomeMonthActions(month, onChange) { picker = true }
+            HomeMonthActions(month, onChange, actionSize) { picker = true }
             HorizontalDivider(thickness = Dp.Hairline, color = MaterialTheme.colorScheme.outline)
         }
     } else Row(
@@ -968,7 +1092,10 @@ private fun androidx.compose.foundation.layout.RowScope.FinanceMoneyStat(
 }
 
 @Composable
-internal fun LedgerControl(state: JSONObject, ledger: String, homeStyle: Boolean = false, onChange: (String) -> Unit) {
+internal fun LedgerControl(
+    state: JSONObject, ledger: String, homeStyle: Boolean = false, transactionStyle: Boolean = false,
+    onChange: (String) -> Unit,
+) {
     var selecting by remember { mutableStateOf(false) }
     val ledgers = remember(state) { FinanceDomain.orderedLedgers(state).associateBy { it.getString("id") } }
     val choices = remember(ledgers) { listOf("" to "すべて") + ledgers.map { (id, value) -> id to value.getString("name") } }
@@ -993,12 +1120,14 @@ internal fun LedgerControl(state: JSONObject, ledger: String, homeStyle: Boolean
         }
     } else Surface(modifier = Modifier.heightIn(min = 36.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant,
         onClick = { selecting = true }) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.padding(horizontal = if (transactionStyle) 14.dp else 12.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (transactionStyle) 7.dp else 6.dp)) {
             LedgerIcon(selectedLedger, Modifier.size(14.dp))
-            Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            Text(label, modifier = if (transactionStyle) Modifier.widthIn(max = 200.dp) else Modifier,
+                fontSize = if (transactionStyle) 15.sp else 13.sp, fontWeight = FontWeight.SemiBold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            FinanceGlyph(Glyph.Down, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(12.dp))
+            FinanceGlyph(Glyph.Down, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(if (transactionStyle) 11.dp else 12.dp))
         }
     }
     if (selecting) FinanceChoices(
@@ -1345,21 +1474,21 @@ private fun HomeSectionTitle(title: String, action: String? = null, onAction: ((
 }
 
 @Composable
-private fun HomeMonthActions(month: YearMonth, onChange: (YearMonth) -> Unit, open: () -> Unit) {
+private fun HomeMonthActions(month: YearMonth, onChange: (YearMonth) -> Unit, actionSize: Dp, open: () -> Unit) {
     val palette = MaterialTheme.colorScheme
     val largeText = LocalDensity.current.fontScale >= 1.3f
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        val centerWidth = (maxWidth - 96.dp).coerceIn(0.dp, if (largeText) 218.dp else 150.dp)
+        val centerWidth = (maxWidth - actionSize * 2).coerceIn(0.dp, if (largeText) 218.dp else 150.dp)
         Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             IconButton(
                 onClick = { onChange(month.minusMonths(1)) },
-                modifier = Modifier.size(48.dp).semantics { contentDescription = "前月" },
+                modifier = Modifier.size(actionSize).semantics { contentDescription = "前月" },
             ) {
                 FinanceGlyph(Glyph.Left, palette.primary, Modifier.size(15.dp))
             }
             val title = monthLabel(month)
             Row(
-                Modifier.width(centerWidth).heightIn(min = 48.dp)
+                Modifier.width(centerWidth).heightIn(min = actionSize)
                     .clickable(role = Role.Button, onClick = open).padding(horizontal = 5.dp)
                     .semantics { contentDescription = "年月を選ぶ $title" },
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -1371,7 +1500,7 @@ private fun HomeMonthActions(month: YearMonth, onChange: (YearMonth) -> Unit, op
             }
             IconButton(
                 onClick = { onChange(month.plusMonths(1)) },
-                modifier = Modifier.size(48.dp).semantics { contentDescription = "翌月" },
+                modifier = Modifier.size(actionSize).semantics { contentDescription = "翌月" },
             ) {
                 FinanceGlyph(Glyph.Right, palette.primary, Modifier.size(15.dp))
             }
