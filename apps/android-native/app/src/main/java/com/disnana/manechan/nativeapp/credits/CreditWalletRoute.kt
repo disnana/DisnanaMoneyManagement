@@ -7,13 +7,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import com.disnana.manechan.nativeapp.receipt.ReceiptDiagnostics
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun CreditWalletRoute(source: CreditWalletSource, onBack: () -> Unit) {
+internal fun CreditWalletRoute(source: CreditWalletSource, onBack: () -> Unit, diagnostics: ReceiptDiagnostics? = null) {
     val scope = rememberCoroutineScope()
     var wallet by remember { mutableStateOf<CreditWallet?>(null) }
     var refreshing by remember { mutableStateOf(false) }
@@ -60,5 +61,6 @@ internal fun CreditWalletRoute(source: CreditWalletSource, onBack: () -> Unit) {
         refreshing = refreshing,
         refreshFailed = refreshFailed,
         onRefresh = { scope.launch { refresh() } },
+        diagnostics = diagnostics,
     )
 }

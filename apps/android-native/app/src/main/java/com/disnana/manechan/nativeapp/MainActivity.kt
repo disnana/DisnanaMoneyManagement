@@ -362,7 +362,10 @@ private fun NativeRoot(
                         lockEnabled = lockEnabled, lockBusy = lockBusy, onLockChange = onLockChange)
                     page == Page.AccountSettings -> {
                         if (creditSource == null) AccountSettingsScreen(::back)
-                        else key(creditSource) { CreditWalletRoute(creditSource, ::back) }
+                        else key(creditSource) {
+                            val diagnostics = (application as? ReceiptConnectionOwner)?.receiptConnection?.diagnostics
+                            CreditWalletRoute(creditSource, ::back, diagnostics)
+                        }
                     }
                     page == Page.Categories -> CategorySettingsScreen(state, repository, ::update, ::back)
                     page == Page.Ledgers -> LedgerSettingsScreen(state, repository, ::update, ::back,
@@ -398,6 +401,7 @@ private fun NativeRoot(
                         ReceiptScreen(
                             client = connection?.client, accountId = connection?.accountId,
                             finance = ReceiptFinanceTarget(state, repository, activeLedgerId, ::update), onBack = ::back,
+                            diagnostics = connection?.diagnostics,
                         )
                     }
                 }

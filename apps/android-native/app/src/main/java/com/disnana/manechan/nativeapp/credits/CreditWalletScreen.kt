@@ -41,6 +41,8 @@ import androidx.compose.ui.unit.dp
 import com.disnana.manechan.nativeapp.flows.SettingsTitle
 import com.disnana.manechan.nativeapp.flows.FinanceBadge
 import com.disnana.manechan.nativeapp.flows.Glyph
+import com.disnana.manechan.nativeapp.receipt.ReceiptDiagnostics
+import com.disnana.manechan.nativeapp.receipt.ReceiptDiagnosticsPanel
 
 internal enum class CreditHistoryLoad { Idle, Loading, Failed }
 
@@ -55,6 +57,7 @@ internal fun CreditWalletScreen(
     refreshing: Boolean,
     refreshFailed: Boolean,
     onRefresh: () -> Unit,
+    diagnostics: ReceiptDiagnostics?,
 ) {
     val expiryRows = remember(wallet?.lots) {
         try { creditExpiryRows(wallet?.lots.orEmpty()) } catch (_: ArithmeticException) { emptyList() }
@@ -105,6 +108,9 @@ internal fun CreditWalletScreen(
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
                 )
             }
+        }
+        if (diagnostics != null) {
+            item { ReceiptDiagnosticsPanel(diagnostics) }
         }
 
         if (credits != null && credits > 0L) {

@@ -7,6 +7,7 @@ import com.disnana.manechan.nativeapp.credits.CreditWalletOwner
 import java.io.File
 import java.io.FileNotFoundException
 import java.util.Base64
+import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -15,7 +16,18 @@ internal class ReceiptQaApplication : Application(), ReceiptConnectionOwner, Cre
         checkOfflinePackage()
         val result = AtomicFile(File(noBackupFilesDir, "synthetic-receipt-server-v1.json"))
         val transport = ReceiptQaTransport(result)
-        ReceiptConnection(ReceiptClient(transport), qaAccountId)
+        val preferences = getSharedPreferences("receipt-diagnostics-v1", MODE_PRIVATE)
+        val probeAttempts = AtomicInteger()
+        val diagnostics = ReceiptDiagnostics(
+            enabled = preferences.getBoolean("enabled", false),
+            nodeId = creditWalletSource.issuerNodeId,
+            persistEnabled = { enabled -> preferences.edit().putBoolean("enabled", enabled).commit() },
+            checkWithoutImage = {
+                if (probeAttempts.incrementAndGet() % 2 == 1) ReceiptProbeResult()
+                else ReceiptProbeResult(ReceiptTraceOutcome.HttpError, 503)
+            },
+        )
+        ReceiptConnection(ReceiptClient(transport, diagnostics), qaAccountId, diagnostics)
     }
 
     override val creditWalletSource by lazy {

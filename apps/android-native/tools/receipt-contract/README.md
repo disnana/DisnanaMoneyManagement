@@ -47,6 +47,24 @@ java -cp /tmp/mane-receipt-workflow.jar:/path/to/json-20250107.jar \
 6. 複数ページの下書きでサムネイルを押し、拡大表示が選んだページか確認する。「閉じる」とAndroidの戻るをそれぞれ試し、並び順とスクロール位置が戻ることを確認する。
 7. 切り抜き画面の「撮り直す」「選び直す」から同じ種類の入口を開く。取消・読込失敗では元の画像と枠が残ることを確認する。選び直し成功時は枠が全体に戻り、後続ページの順序と書類が維持されることを確認する。
 
+## 通信診断
+
+QA版の「設定」→「Googleアカウント」で通信診断を有効にします。画像なしのテストを2回実行すると、最初は成功の表示だけ、次は擬似HTTP 503がログに1件追加されます。機内モードで同じ結果になることを確認します。共有はAndroidの共有シートを開くところまでとし、送付は不要です。ログの選択、消去、スイッチOFFでの即時クリア、再起動後にスイッチだけが残ることを確認します。
+
+JVMでは、次のコマンドで通信状態を合成し、OFF時の記録停止、成功時の無記録、40件上限、ノードと相関IDの検証、ログ消去後に遅れて返った通信の無視、レスポンス本文やIDが記録されないことを検証できます。`json` と `coroutines` は `org.json:json` と `kotlinx-coroutines-core-jvm` のJARです。
+
+```sh
+qa_dir=$(mktemp -d)
+trap 'rm -r -- "$qa_dir"' EXIT
+client=app/src/main/java/com/disnana/manechan/nativeapp/receipt
+json=/path/to/json-20250107.jar
+coroutines=/path/to/kotlinx-coroutines-core-jvm.jar
+kotlinc -classpath "$json:$coroutines" \
+  "$client/ReceiptClient.kt" "$client/ReceiptModels.kt" "$client/ReceiptJson.kt" "$client/ReceiptDiagnostics.kt" \
+  tools/receipt-contract/DiagnosticsFixture.kt -include-runtime -d "$qa_dir/diagnostics.jar"
+java -cp "$qa_dir/diagnostics.jar:$json:$coroutines" com.disnana.manechan.nativeapp.receipt.DiagnosticsFixtureKt
+```
+
 ## 支出への変換と端末保存用の結果
 
 Expo版の金額・明細マッピングをKotlinで再現し、金額の上限、日付、カテゴリ選択も確認します。端末保存用の合成結果をクライアントと同じパーサーで読み直し、支払いの要約とカードの下4桁を保存し、4桁以外は保存しないことと受付IDの照合を確認します。

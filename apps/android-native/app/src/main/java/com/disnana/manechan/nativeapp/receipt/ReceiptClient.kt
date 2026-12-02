@@ -2,6 +2,7 @@ package com.disnana.manechan.nativeapp.receipt
 
 import java.io.IOException
 import java.util.Base64
+import java.util.concurrent.CancellationException
 
 private const val configPath = "/v1/ai/receipt-config"
 private const val receiptJobsPath = "/v1/ai/receipt-jobs/"
@@ -9,10 +10,15 @@ private const val maxClientJsonBytes = 4 * 1024 * 1024
 private const val maxConfigResponseBytes = 64 * 1024
 private const val maxJobResponseBytes = 2 * 1024 * 1024
 
-internal data class ReceiptConnection(val client: ReceiptClient, val accountId: String)
+internal enum class ReceiptTraceOperation { Config, Upload, Poll, Probe }
+internal enum class ReceiptTraceOutcome { HttpError, Timeout, Cancelled, NetworkError, InvalidResponse }
 
-internal interface ReceiptConnectionOwner {
-    val receiptConnection: ReceiptConnection
+internal fun interface ReceiptTraceRecorder {
+    fun begin(operation: ReceiptTraceOperation): ReceiptTraceFailure?
+}
+
+internal fun interface ReceiptTraceFailure {
+    fun report(outcome: ReceiptTraceOutcome, status: Int?, rayId: String?)
 }
 
 enum class ReceiptHttpMethod { GET, POST }
@@ -28,7 +34,7 @@ class ReceiptTransportRequest internal constructor(
     val maxResponseBytes: Int,
 )
 
-class ReceiptTransportResponse(val status: Int, val body: ByteArray)
+class ReceiptTransportResponse(val status: Int, val body: ByteArray, val rayId: String? = null)
 
 /**
  * A native implementation must use the current authorized direct-node session and reject account
@@ -68,7 +74,11 @@ class ReceiptSubmission internal constructor(
 )
 
 /** No requests are sent unless an authorized transport is supplied. */
-class ReceiptClient(private val transport: ReceiptTransport) {
+class ReceiptClient internal constructor(
+    private val transport: ReceiptTransport, private val traces: ReceiptTraceRecorder?,
+) {
+    constructor(transport: ReceiptTransport) : this(transport, null)
+
     suspend fun fetchConfig(): ReceiptConfig =
         execute(get(configPath, null, maxConfigResponseBytes), ReceiptJson::parseConfig)
 
@@ -140,20 +150,37 @@ class ReceiptClient(private val transport: ReceiptTransport) {
 
     private suspend fun <T> execute(request: ReceiptTransportRequest, parse: (ByteArray) -> T): T {
         val posting = request.method == ReceiptHttpMethod.POST
+        val trace = traces?.begin(when {
+            request.path == configPath -> ReceiptTraceOperation.Config
+            posting -> ReceiptTraceOperation.Upload
+            else -> ReceiptTraceOperation.Poll
+        })
         val response = try {
             transport.execute(request)
+        } catch (error: CancellationException) {
+            trace?.report(ReceiptTraceOutcome.Cancelled, null, null)
+            throw error
         } catch (error: ReceiptTransportFailure) {
             val code = error.code.takeIf(receiptErrorCode::matches) ?: errorCode(error.status)
+            val outcome = when {
+                code == "receipt_timeout" || error.status == 408 -> ReceiptTraceOutcome.Timeout
+                error.status != null -> ReceiptTraceOutcome.HttpError
+                else -> ReceiptTraceOutcome.NetworkError
+            }
+            trace?.report(outcome, error.status, null)
             val paused = error.status == 503 && code == "receipt_intake_paused"
             throw ReceiptApiException(error.status, code, posting && error.mayHaveCommitted && !paused)
         } catch (_: IOException) {
+            trace?.report(ReceiptTraceOutcome.NetworkError, null, null)
             // The transport did not identify the phase. Do not retry an ambiguous upload.
             throw ReceiptApiException(null, "receipt_unavailable", posting)
         }
         if (response.body.size > request.maxResponseBytes) {
+            trace?.report(ReceiptTraceOutcome.InvalidResponse, response.status, response.rayId)
             throw ReceiptApiException(response.status, "invalid_receipt_response", posting)
         }
         if (response.status !in 200..299) {
+            trace?.report(ReceiptTraceOutcome.HttpError, response.status, response.rayId)
             val code = ReceiptJson.errorCode(response.body) ?: errorCode(response.status)
             val paused = response.status == 503 && code == "receipt_intake_paused"
             val ambiguous = response.status in 300..399 || response.status == 408 || response.status >= 500
@@ -162,6 +189,7 @@ class ReceiptClient(private val transport: ReceiptTransport) {
         return try {
             parse(response.body)
         } catch (_: Exception) {
+            trace?.report(ReceiptTraceOutcome.InvalidResponse, response.status, response.rayId)
             throw ReceiptApiException(response.status, "invalid_receipt_response", posting)
         }
     }

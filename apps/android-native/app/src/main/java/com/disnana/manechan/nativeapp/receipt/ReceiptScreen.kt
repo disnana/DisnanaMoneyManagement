@@ -72,10 +72,13 @@ fun ReceiptScreen(client: ReceiptClient?, onBack: () -> Unit) = ReceiptScreen(cl
 /** The account ID must come from the verified session represented by the injected client. */
 @Composable
 fun ReceiptScreen(client: ReceiptClient?, accountId: String?, onBack: () -> Unit) =
-    ReceiptScreen(client, accountId, null, onBack)
+    ReceiptScreen(client, accountId, null, onBack = onBack)
 
 @Composable
-internal fun ReceiptScreen(client: ReceiptClient?, accountId: String?, finance: ReceiptFinanceTarget?, onBack: () -> Unit) {
+internal fun ReceiptScreen(
+    client: ReceiptClient?, accountId: String?, finance: ReceiptFinanceTarget?,
+    diagnostics: ReceiptDiagnostics? = null, onBack: () -> Unit,
+) {
     if (client == null) {
         ReceiptPage("AIレシート") {
             Text("このネイティブ版では、レシートを送信するためのアカウント接続を利用できません。")
@@ -84,7 +87,7 @@ internal fun ReceiptScreen(client: ReceiptClient?, accountId: String?, finance: 
     } else {
         val ownerKey = remember(accountId) { accountId?.let(::receiptOwnerKey) }
         key(ownerKey) {
-            ConnectedReceipt(client, accountId, ownerKey, finance, onBack)
+            ConnectedReceipt(client, accountId, ownerKey, finance, diagnostics, onBack)
         }
     }
 }
@@ -124,7 +127,8 @@ private fun ReceiptImageSourceButtons(enabled: Boolean, onChoose: (ManeImageSour
 
 @Composable
 private fun ConnectedReceipt(
-    client: ReceiptClient, accountId: String?, ownerKey: String?, finance: ReceiptFinanceTarget?, onBack: () -> Unit,
+    client: ReceiptClient, accountId: String?, ownerKey: String?, finance: ReceiptFinanceTarget?,
+    diagnostics: ReceiptDiagnostics?, onBack: () -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
@@ -452,7 +456,10 @@ private fun ConnectedReceipt(
     BackHandler(enabled = busy || draft.imageCount > 0) { goBack() }
     ReceiptPage("AIレシート", draftScroll) {
         OutlinedButton(onClick = ::goBack, enabled = !busy) { Text("戻る") }
-        message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        message?.let {
+            Text(it, color = MaterialTheme.colorScheme.error)
+            if (diagnostics != null && pending == null) ReceiptDiagnosticsPanel(diagnostics)
+        }
         if (busy) CircularProgressIndicator()
 
         if (localResults != null) {
