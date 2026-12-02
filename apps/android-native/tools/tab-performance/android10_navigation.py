@@ -201,15 +201,22 @@ def check_guide(android):
 
 
 def check_appearance(android):
+    def back_buttons(nodes):
+        return [bounds for node in nodes if has(node, "戻る") and (bounds := rect(node))]
+
     def open_appearance():
         home = android.wait_for("Home", lambda nodes: shown(nodes, "現在の総資産"))
         android.tap(home, "設定")
-        settings = android.wait_for("Settings", lambda nodes: shown(nodes, "使い方"))
-        back_bounds = next((rect(node) for node in settings if has(node, "戻る") and rect(node)), None)
+        settings = android.wait_for("Settings with back button",
+                                    lambda nodes: shown(nodes, "使い方") and bool(back_buttons(nodes)))
+        before = back_buttons(settings)
         android.shell("input", "swipe", "360", "1240", "360", "510", "500")
         appearance = android.wait_for("Appearance", lambda nodes: all(shown(nodes, label) for label in ("自動", "ライト", "ダーク")))
-        if back_bounds is None or not any(has(node, "戻る") and rect(node) == back_bounds for node in appearance):
-            raise AssertionError("Settings back button moved when the content scrolled")
+        after = back_buttons(appearance)
+        if not set(before).intersection(after):
+            details = [(node.get("text"), node.get("content-desc"), node.get("bounds"))
+                       for node in appearance if rect(node) and rect(node)[1] < 180]
+            raise AssertionError(f"Settings back bounds before scroll {before}, after {after}. Header nodes: {details}")
         return appearance
 
     def stored_appearance():
