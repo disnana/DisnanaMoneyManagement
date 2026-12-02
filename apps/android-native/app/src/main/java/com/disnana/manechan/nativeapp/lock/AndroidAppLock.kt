@@ -86,6 +86,14 @@ internal class LockSession(application: Application) : AndroidViewModel(applicat
     var activePrompt: ActiveLockPrompt? = null
 
     val documents = PendingDocumentResults<List<Uri>>()
+    var cameraCapture: ReceiptCameraCapture? = null
+
+    override fun onCleared() {
+        documents.clear()
+        cameraCapture?.close()
+        cameraCapture = null
+        super.onCleared()
+    }
 
     fun showNotice(title: String, detail: String) {
         notice = LockNotice(title, detail)

@@ -5,6 +5,7 @@ internal enum class DocumentOperation(val registryKey: String, val mimeType: Str
     OPEN_MULTIPLE("mane.documents.open.multiple"),
     PICK_PHOTO("mane.documents.photo"),
     PICK_MULTIPLE_PHOTOS("mane.documents.photo.multiple"),
+    TAKE_PHOTO("mane.documents.camera"),
     SAVE_JSON("mane.documents.save.json", "application/json"),
     SAVE_CSV("mane.documents.save.csv", "text/csv"),
     SAVE_ARCHIVE("mane.documents.save.attachment-archive", "application/octet-stream"),
@@ -32,7 +33,7 @@ internal data class DocumentDestination(
 
 /** Serializes selected documents behind the Activity's post-resume authorization. Main thread only. */
 internal class PendingDocumentResults<T : Any> {
-    private data class Outcome<T : Any>(val selected: T?)
+    private data class Outcome<T : Any>(val selected: T?, val onDiscard: (() -> Unit)?)
 
     private class Request<T : Any>(
         val id: Long,
@@ -67,7 +68,15 @@ internal class PendingDocumentResults<T : Any> {
     fun launchFailed(id: Long) {
         val existing = request?.takeIf { it.id == id } ?: return
         request = null
+        existing.outcome?.onDiscard?.invoke()
         if (deliveryAllowed) existing.callback?.invoke(null)
+    }
+
+    fun clear() {
+        val outcome = request?.outcome
+        request = null
+        deliveryAllowed = false
+        outcome?.onDiscard?.invoke()
     }
 
     fun pause() {
@@ -97,19 +106,24 @@ internal class PendingDocumentResults<T : Any> {
         deliverIfReady()
     }
 
-    fun receive(operation: DocumentOperation, selected: T?) {
+    fun receive(operation: DocumentOperation, selected: T?, onDiscard: (() -> Unit)? = null) {
         val existing = request?.takeIf { it.operation == operation }
         if (existing == null) {
             if (selected != null) reselectionNeeded = true
+            onDiscard?.invoke()
             return
         }
-        if (existing.outcome != null) return
+        if (existing.outcome != null) {
+            onDiscard?.invoke()
+            return
+        }
         if (existing.abandoned) {
             request = null
             if (selected != null) reselectionNeeded = true
+            onDiscard?.invoke()
             return
         }
-        existing.outcome = Outcome(selected)
+        existing.outcome = Outcome(selected, onDiscard)
         deliverIfReady()
     }
 
@@ -155,6 +169,7 @@ internal class PendingDocumentResults<T : Any> {
         if (outcome != null) {
             if (outcome.selected != null) reselectionNeeded = true
             request = null
+            outcome.onDiscard?.invoke()
         }
         // Keep an empty slot until the registry answers the abandoned operation.
         // Otherwise a late result on the same fixed key could match a newer launch.

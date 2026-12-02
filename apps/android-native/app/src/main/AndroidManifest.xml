@@ -2,6 +2,10 @@
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <application android:allowBackup="false" android:icon="@mipmap/mane_launcher_smile_mint" android:roundIcon="@mipmap/mane_launcher_smile_mint"
         android:label="マネーちゃん Native（実験版）" android:theme="@style/Theme.ManeChan">
+        <provider android:name=".lock.ReceiptCameraFileProvider"
+            android:authorities="${applicationId}.receipt-camera" android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/receipt_camera_paths" />
+        </provider>
         <activity android:name=".ManeContentActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".MainActivity" android:exported="true" android:excludeFromRecents="true"
             android:taskAffinity="" android:theme="@android:style/Theme.NoDisplay">

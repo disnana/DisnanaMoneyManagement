@@ -1,5 +1,8 @@
 package com.disnana.manechan.nativeapp.lock
 
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -13,6 +16,8 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.fragment.app.FragmentActivity
+import java.io.Closeable
+import java.io.IOException
 
 internal val LocalDocumentResults = compositionLocalOf<AndroidDocumentResults> {
     error("Document operations require the Mane content Activity.")
@@ -20,9 +25,13 @@ internal val LocalDocumentResults = compositionLocalOf<AndroidDocumentResults> {
 
 internal class DocumentLaunch<Input>(val launch: (Input) -> Boolean)
 
-internal enum class ManeImageSource { File, Gallery }
+internal enum class ManeImageSource { Camera, Gallery, File }
 
 internal data class ImagePickerRequest(val source: ManeImageSource, val limit: Int)
+
+internal class ManeImageSelection(val uri: Uri, private val capture: ReceiptCameraCapture? = null) : Closeable {
+    override fun close() { capture?.close() }
+}
 
 internal class AndroidDocumentResults(
     activity: FragmentActivity,
@@ -34,6 +43,7 @@ internal class AndroidDocumentResults(
     private var wasAuthorized = false
     private val gate = session.documents
     private val registry = activity.activityResultRegistry
+    private val application = activity.applicationContext
 
     private val pick = registry.register(
         DocumentOperation.OPEN.registryKey,
@@ -58,6 +68,29 @@ internal class AndroidDocumentResults(
         activity,
         ActivityResultContracts.PickMultipleVisualMedia(),
     ) { selected -> receive(DocumentOperation.PICK_MULTIPLE_PHOTOS, selected.takeIf { it.isNotEmpty() }) }
+
+    private val camera = registry.register(
+        DocumentOperation.TAKE_PHOTO.registryKey,
+        activity,
+        object : ActivityResultContracts.TakePicture() {
+            override fun createIntent(context: Context, input: Uri): Intent =
+                super.createIntent(context, input).apply {
+                    clipData = ClipData.newRawUri("receipt photo", input)
+                    addFlags(receiptCameraGrantFlags)
+                }
+        },
+    ) { taken ->
+        val capture = session.cameraCapture
+        session.cameraCapture = null
+        if (taken && capture != null) {
+            capture.revokeGrant()
+            receive(DocumentOperation.TAKE_PHOTO, listOf(capture.uri), capture::close)
+        } else {
+            capture?.close()
+            receive(DocumentOperation.TAKE_PHOTO, null)
+            if (taken) session.showNotice("撮影結果を開けませんでした", "もう一度撮影してください。")
+        }
+    }
 
     private val create = DocumentOperation.entries.mapNotNull { operation ->
         operation.mimeType?.let { mime ->
@@ -112,7 +145,9 @@ internal class AndroidDocumentResults(
     fun open(owner: Any, types: Array<String>, destination: DocumentDestination?, onResult: (Uri?) -> Unit): Boolean =
         launch(DocumentOperation.OPEN, owner, { onResult(it?.singleOrNull()) }, destination) { pick.launch(types) }
 
-    fun openImages(owner: Any, request: ImagePickerRequest, onResult: (List<Uri>) -> Unit): Boolean {
+    fun openImages(owner: Any, request: ImagePickerRequest, onResult: (List<ManeImageSelection>) -> Unit): Boolean {
+        if (request.source == ManeImageSource.Camera) return takePhoto(owner, onResult)
+        val deliver: (List<Uri>?) -> Unit = { selection -> onResult(selection.orEmpty().map { ManeImageSelection(it) }) }
         val multiple = request.limit > 1
         if (request.source == ManeImageSource.Gallery) {
             val operation = if (multiple) DocumentOperation.PICK_MULTIPLE_PHOTOS else DocumentOperation.PICK_PHOTO
@@ -121,14 +156,31 @@ internal class AndroidDocumentResults(
                 .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly)
                 .apply { if (multiple) setMaxItems(request.limit) }
                 .build()
-            return launch(operation, owner, { onResult(it.orEmpty()) }) { picker.launch(images) }
+            return launch(operation, owner, deliver) { picker.launch(images) }
         }
         val types = arrayOf("image/jpeg", "image/png")
         return if (multiple) {
-            launch(DocumentOperation.OPEN_MULTIPLE, owner, { onResult(it.orEmpty()) }) { pickMultiple.launch(types) }
+            launch(DocumentOperation.OPEN_MULTIPLE, owner, deliver) { pickMultiple.launch(types) }
         } else {
-            open(owner, types, null) { onResult(it?.let(::listOf).orEmpty()) }
+            open(owner, types, null) { deliver(it?.let(::listOf)) }
         }
+    }
+
+    private fun takePhoto(owner: Any, onResult: (List<ManeImageSelection>) -> Unit): Boolean {
+        var capture: ReceiptCameraCapture? = null
+        val started = launch(DocumentOperation.TAKE_PHOTO, owner, { selection ->
+            val uri = selection?.singleOrNull()
+            onResult(if (uri == null) emptyList() else listOf(ManeImageSelection(uri, checkNotNull(capture))))
+        }) {
+            capture = ReceiptCameraCapture.create(application)
+            session.cameraCapture = capture
+            camera.launch(checkNotNull(capture).uri)
+        }
+        if (!started && capture != null) {
+            session.cameraCapture = null
+            capture?.close()
+        }
+        return started
     }
 
     fun create(operation: DocumentOperation, owner: Any, fileName: String, onResult: (Uri?) -> Unit): Boolean =
@@ -137,10 +189,10 @@ internal class AndroidDocumentResults(
     private fun foregroundAuthorized() = activityResumed &&
         session.state.visibility == LockVisibility.FOREGROUND && !session.state.showCover
 
-    private fun receive(operation: DocumentOperation, selected: List<Uri>?) {
+    private fun receive(operation: DocumentOperation, selected: List<Uri>?, onDiscard: (() -> Unit)? = null) {
         // ActivityResultRegistry can call here before this Activity reaches onPostResume.
         gate.authorizationChanged(foregroundAuthorized())
-        gate.receive(operation, selected)
+        gate.receive(operation, selected, onDiscard)
         reportReselection()
     }
 
@@ -162,9 +214,14 @@ internal class AndroidDocumentResults(
         return try {
             start()
             true
-        } catch (_: RuntimeException) {
+        } catch (error: Exception) {
+            if (error !is RuntimeException && error !is IOException) throw error
             gate.launchFailed(id)
-            session.showNotice("ファイル選択を開けませんでした", "端末のファイルアプリを確認してください。")
+            if (operation == DocumentOperation.TAKE_PHOTO) {
+                session.showNotice("カメラを起動できませんでした", "写真かファイルから画像を選べます。")
+            } else {
+                session.showNotice("ファイル選択を開けませんでした", "端末のファイルアプリを確認してください。")
+            }
             false
         }
     }
@@ -177,7 +234,7 @@ internal class AndroidDocumentResults(
 }
 
 @Composable
-internal fun rememberOpenManeImages(onResult: (List<Uri>) -> Unit): DocumentLaunch<ImagePickerRequest> {
+internal fun rememberOpenManeImages(onResult: (List<ManeImageSelection>) -> Unit): DocumentLaunch<ImagePickerRequest> {
     val broker = LocalDocumentResults.current
     val owner = rememberDocumentOwner(broker)
     val handler = rememberUpdatedState(onResult)

@@ -1,6 +1,5 @@
 package com.disnana.manechan.nativeapp.receipt
 
-import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -40,6 +39,7 @@ import androidx.lifecycle.compose.currentStateAsState
 import com.disnana.manechan.nativeapp.data.FinanceConflictException
 import com.disnana.manechan.nativeapp.data.ReceiptExpenseAlreadyPostedException
 import com.disnana.manechan.nativeapp.lock.ImagePickerRequest
+import com.disnana.manechan.nativeapp.lock.ManeImageSelection
 import com.disnana.manechan.nativeapp.lock.ManeImageSource
 import com.disnana.manechan.nativeapp.lock.rememberOpenManeImages
 import java.io.IOException
@@ -93,13 +93,16 @@ internal fun ReceiptPage(title: String, content: @Composable () -> Unit) {
 }
 
 private data class ReceiptCropSelection(val groupId: String, val media: ReceiptCropMedia)
-private data class ReceiptImageSource(val groupId: String, val uri: Uri, val kind: ManeImageSource)
+private data class ReceiptImageSource(val groupId: String, val image: ManeImageSelection, val kind: ManeImageSource)
 private data class ReceiptImageTarget(val groupId: String?, val request: ImagePickerRequest)
 private data class ReceiptImageMenu(val groupId: String?)
 private val receiptCropBitmapWork = Mutex()
 
 @Composable
 private fun ReceiptImageSourceButtons(enabled: Boolean, onChoose: (ManeImageSource) -> Unit) {
+    Button(onClick = { onChoose(ManeImageSource.Camera) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+        Text("カメラで撮影")
+    }
     OutlinedButton(onClick = { onChoose(ManeImageSource.Gallery) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
         Text("写真から選ぶ")
     }
@@ -153,6 +156,7 @@ private fun ConnectedReceipt(
         onDispose {
             ownsCrop.set(false)
             crop?.media?.close()
+            imageQueue.forEach { it.image.close() }
         }
     }
 
@@ -251,7 +255,7 @@ private fun ConnectedReceipt(
                         try {
                             withContext(Dispatchers.IO) {
                                 receiptCropBitmapWork.withLock {
-                                    opened = ReceiptCropMedia.open(context, source.uri, source.kind == ManeImageSource.Gallery) {
+                                    opened = ReceiptCropMedia.open(context, source.image.uri, source.kind == ManeImageSource.Gallery) {
                                         checkCropOwner()
                                     }
                                 }
@@ -263,18 +267,23 @@ private fun ConnectedReceipt(
                         } catch (error: ReceiptApiException) {
                             message = messageFor(error)
                         } catch (_: IOException) {
-                            message = if (source.kind == ManeImageSource.Gallery) {
-                                "開けない写真がありました。端末で対応している静止画像を選んでください。"
-                            } else {
-                                "開けない画像がありました。JPEGまたはPNGの静止画像を選んでください。"
+                            message = when (source.kind) {
+                                ManeImageSource.Camera -> "撮影した画像を開けませんでした。もう一度撮影してください。"
+                                ManeImageSource.Gallery -> "開けない写真がありました。端末で対応している静止画像を選んでください。"
+                                ManeImageSource.File -> "開けない画像がありました。JPEGまたはPNGの静止画像を選んでください。"
                             }
                         } catch (_: SecurityException) {
                             message = "開く権限がない画像がありました。選び直してください。"
                         } finally {
                             opened?.close()
+                            source.image.close()
                         }
                     }
                 } finally {
+                    if (pending != null) {
+                        imageQueue.forEach { it.image.close() }
+                        imageQueue = emptyList()
+                    }
                     busy = false
                 }
             }
@@ -285,7 +294,9 @@ private fun ConnectedReceipt(
         val target = imageTarget
         imageTarget = null
         val limits = config?.limits
-        if (target != null && limits != null && selected.isNotEmpty() && !busy && pending == null && crop == null) {
+        if (target != null && limits != null && selected.isNotEmpty() && !busy &&
+            pending == null && crop == null && ownsCrop.get()
+        ) {
             val limit = minOf(target.request.limit, draft.remainingImages(limits, target.groupId))
             if (selected.size > limit) {
                 message = "一度に追加できる画像はあと ${limit} 枚です。"
@@ -295,8 +306,10 @@ private fun ConnectedReceipt(
                     ReceiptImageSource(target.groupId ?: UUID.randomUUID().toString(), it, target.request.source)
                 }
                 openNextImage()
+                return@rememberOpenManeImages
             }
         }
+        selected.forEach(ManeImageSelection::close)
     }
 
     fun chooseImages(source: ManeImageSource, groupId: String? = null) {

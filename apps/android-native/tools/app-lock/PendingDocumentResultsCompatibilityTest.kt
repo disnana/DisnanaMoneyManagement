@@ -152,6 +152,48 @@ private fun multipleResultsPreserveOrderAndRequireAuthorization() {
     }
 }
 
+private fun cameraOutputIsDiscardedOnlyWhenUnclaimed() {
+    val operation = DocumentOperation.TAKE_PHOTO
+    val gate = PendingDocumentResults<String>()
+    var deleted = 0
+    val discard = { deleted += 1 }
+    val delivered = mutableListOf<String?>()
+    val owner = Any()
+    fun start() {
+        gate.resumed(authorized = true, relocked = false)
+        checkNotNull(gate.begin(operation, owner, callback = delivered::add))
+        gate.pause()
+    }
+
+    start()
+    gate.receive(operation, "before-relock", discard)
+    check(deleted == 0)
+    gate.resumed(authorized = false, relocked = true)
+    check(deleted == 1 && delivered.isEmpty())
+
+    start()
+    gate.resumed(authorized = false, relocked = true)
+    gate.receive(operation, "after-relock", discard)
+    check(deleted == 2 && delivered.isEmpty())
+
+    start()
+    gate.receive(operation, "owner-cleared", discard)
+    gate.clear()
+    gate.clear()
+    check(deleted == 3 && delivered.isEmpty())
+
+    start()
+    gate.ownerClosed(owner)
+    gate.receive(operation, "owner-closed-before-result", discard)
+    check(deleted == 4 && delivered.isEmpty())
+
+    start()
+    gate.receive(operation, "accepted", discard)
+    gate.resumed(authorized = true, relocked = false)
+    gate.clear()
+    check(deleted == 4 && delivered == listOf("accepted"))
+}
+
 fun main() {
     quickReturnsWhenResultArrivesBeforeResume()
     expiredReturnsRejectEitherResultOrder()
@@ -159,5 +201,6 @@ fun main() {
     lostOwnerKeepsTheSlotUntilTheOriginalResultArrives()
     wrongKeyAndProcessRecreationNeverDeliver()
     multipleResultsPreserveOrderAndRequireAuthorization()
+    cameraOutputIsDiscardedOnlyWhenUnclaimed()
     println("PASS SAF gate: short and expired resumes, delivery ordering, cancellation, stale owner/key, recreation")
 }
