@@ -1,10 +1,12 @@
 package com.disnana.manechan.nativeapp.flows
 
+import android.text.InputType
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -15,15 +17,19 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -40,15 +46,22 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.PlatformTextInputInterceptor
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.disnana.manechan.nativeapp.R
 import com.disnana.manechan.nativeapp.data.FinanceConflictException
 import com.disnana.manechan.nativeapp.data.FinanceDomain
 import com.disnana.manechan.nativeapp.data.FinanceRepository
@@ -496,11 +509,12 @@ fun AccountEditorScreen(
     var kind by rememberSaveable(accountId, createCard) { mutableStateOf(existing?.field("type") ?: if (createCard) "credit" else "bank") }
     var name by rememberSaveable(accountId) { mutableStateOf(existing?.field("name").orEmpty()) }
     var institution by rememberSaveable(accountId) { mutableStateOf(existing?.field("institution").orEmpty()) }
-    var balance by rememberSaveable(accountId) { mutableStateOf(existing?.previousAmount("initialBalance")?.removePrefix("-").orEmpty()) }
-    var debt by rememberSaveable(accountId) { mutableStateOf((existing?.amount("initialBalance") ?: 0.0) < 0) }
+    var balance by rememberSaveable(accountId) { mutableStateOf(existing?.previousAmount("initialBalance").orEmpty()) }
     var ledgerId by rememberSaveable(accountId) {
-        mutableStateOf(existing?.let { FinanceDomain.accountLedger(it, ledgers).field("id") }
-            ?: selectedLedger?.field("id") ?: ledgers.firstOrNull()?.field("id").orEmpty())
+        mutableStateOf(existing?.field("ledgerId")?.takeIf(String::isNotBlank) ?: selectedLedger?.field("id")
+            ?: if (createCard || existing?.field("type") in setOf("credit", "debit")) {
+                ledgers.firstOrNull()?.field("id").orEmpty()
+            } else "")
     }
     val originalBank = existing?.field("linkedBankAccountId").orEmpty()
     var linkedBank by rememberSaveable(accountId, createCard) {
@@ -526,18 +540,18 @@ fun AccountEditorScreen(
     var refreshedConflict by remember { mutableStateOf(false) }
     val isCard = kind == "credit" || kind == "debit"
     val bank = banks.find { it.field("id") == linkedBank }
+    val ledger = ledgers.find { it.field("id") == ledgerId }
     val fixedBank = existing?.field("type") == "debit" && usedDebit && banks.any { it.field("id") == originalBank }
+    val focus = LocalFocusManager.current
     BackHandler(enabled = busy) {}
 
     fun save() {
         if (busy) return
         val initial = existing?.opt("initialBalance") as? Number
-        val initialText = existing?.previousAmount("initialBalance")?.removePrefix("-")
-        val starting: Number = if (isCard) initial ?: 0L else if (initial != null && balance == initialText) {
-            if (debt == (initial.toDouble() < 0)) initial else -initial.toDouble()
-        } else {
-            val digitsOnly = balance.toLongOrNull() ?: 0L
-            if (debt) -digitsOnly else digitsOnly
+        val starting: Number? = when {
+            isCard -> initial ?: 0L
+            balance.isEmpty() || balance == "-" -> 0L
+            else -> enteredAmount(balance, existing, "initialBalance")
         }
         val exchangeRate = rate.toDoubleOrNull()
         val creditLimit = enteredAmount(limit, existing, "creditLimit")
@@ -547,7 +561,8 @@ fun AccountEditorScreen(
             fixedBank && linkedBank != originalBank -> "記録済みの決済は現在の引落口座に紐づいています。"
             kind == "credit" && creditLimit != null && creditLimit.toDouble() !in 0.0..maxExactYen.toDouble() ->
                 "利用限度額を確認してください"
-            !starting.toDouble().isFinite() || kotlin.math.abs(starting.toDouble()) > maxExactYen -> "開始残高を確認してください"
+            starting == null || !starting.toDouble().isFinite() || kotlin.math.abs(starting.toDouble()) > maxExactYen ->
+                "開始残高を確認してください"
             kind == "credit" && closingDay.isNotBlank() && (closingDay.toIntOrNull() ?: 0) !in 1..31 -> "締め日は1日から31日で入力してください"
             kind == "credit" && paymentDay.isNotBlank() && (paymentDay.toIntOrNull() ?: 0) !in 1..31 -> "支払日は1日から31日で入力してください"
             kind == "foreign_bank" && currency != "JPY" && rate.isNotBlank() &&
@@ -556,7 +571,7 @@ fun AccountEditorScreen(
         }
         if (issue != null) { error = issue; return }
         val record = existing?.let { JSONObject(it.toString()) } ?: JSONObject()
-        record.put("id", draftId).put("name", name.trim()).put("type", kind).put("initialBalance", starting)
+        record.put("id", draftId).put("name", name.trim()).put("type", kind).put("initialBalance", requireNotNull(starting))
         record.putOrRemove("institution", institution.trim())
         record.putOrRemove("ledgerId", ledgerId)
         if (isCard) record.putOrRemove("linkedBankAccountId", bank?.field("id").orEmpty())
@@ -572,6 +587,7 @@ fun AccountEditorScreen(
             if (currency == "JPY" || exchangeRate == null) record.put("fxRateToJpy", JSONObject.NULL)
             else record.put("fxRateToJpy", exchangeRate)
         }
+        focus.clearFocus()
         busy = true
         scope.launch {
             try {
@@ -589,25 +605,33 @@ fun AccountEditorScreen(
 
     FinanceEditorPage(
         if (existing != null) if (isCard) "カード設定" else "口座の設定" else if (isCard) "カードを追加" else "口座を追加",
-        { if (!busy) onBack() }, { FinanceIconAction("保存", Glyph.Check, ::save) },
+        { if (!busy) onBack() }, {
+            IconButton(onClick = ::save, enabled = !busy, modifier = Modifier.size(44.dp)
+                .semantics { contentDescription = "保存" }) {
+                Icon(painterResource(R.drawable.account_editor_check), contentDescription = null,
+                    modifier = Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
+            }
+        },
     ) {
         if (isCard && existing == null) {
             FinanceSegment(listOf("credit" to "クレジット", "debit" to "デビット"), kind) { kind = it }
         }
         FinanceCard {
-            if (!isCard) FinanceField("種類", accountTypeName(kind), Glyph.Bank,
-                onClick = if (existing == null) ({ choosing = "type" }) else null)
+            if (!isCard) AccountEditorChoice("種類", accountTypeName(kind),
+                icon = { AccountEditorTypeBadge(kind) }, onClick = if (existing == null) ({ choosing = "type" }) else null)
             FinanceInput(if (isCard) "カード名" else "口座名", name, { name = it },
-                if (isCard) Glyph.Card else Glyph.Text, if (isCard) "例：メインカード" else "例：生活費口座")
-            FinanceInput(if (isCard) "発行会社（任意）" else "金融機関（任意）", institution, { institution = it },
-                Glyph.Bank, if (isCard) "カード会社名" else "金融機関・サービス名")
+                if (isCard) Glyph.Card else Glyph.Text, if (isCard) "例：メインカード" else "例：生活費口座",
+                iconResource = if (isCard) accountTypeIcon(kind) else R.drawable.account_editor_subject)
+            FinanceInput(if (isCard) "発行会社" else "金融機関", institution, { institution = it },
+                Glyph.Bank, if (isCard) "カード会社名" else "金融機関・サービス名", optional = true,
+                iconResource = if (isCard) R.drawable.account_editor_business else accountTypeIcon("bank"))
             if (!isCard) {
-                FinanceInput("開始残高", balance, { balance = digits(it).take(13) }, Glyph.Yen, "0", "円", numeric = true)
-                FinanceSwitch("マイナス残高", debt) { debt = it }
+                FinanceInput("開始残高", balance, { balance = startingBalanceInput(it) }, Glyph.Yen, "0", "円",
+                    numeric = true, signedNumeric = true, iconResource = R.drawable.account_editor_currency_yen)
             }
-            FinanceField("家計グループ", ledgers.find { it.field("id") == ledgerId }?.field("name") ?: "選択",
-                Glyph.Group, onClick = { choosing = "ledger" })
-            if (isCard) FinanceField("引落口座", bank?.field("name") ?: "未選択", Glyph.Bank,
+            AccountEditorChoice("家計グループ", ledger?.field("name") ?: "選択",
+                icon = ledger?.let { choice -> { AccountEditorLedgerBadge(choice) } }, onClick = { choosing = "ledger" })
+            if (isCard) AccountEditorChoice("引落口座", bank?.field("name") ?: "未選択",
                 onClick = if (fixedBank) null else ({
                     if (kind == "debit" && banks.isEmpty()) error = "登録済みの銀行口座がありません。"
                     else choosing = "bank"
@@ -615,20 +639,21 @@ fun AccountEditorScreen(
         }
         if (!isCard) Text("開始残高は、記録を付け始める時点の残高です。以降の収支で増減します。",
             Modifier.padding(horizontal = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+        if (kind == "credit") FinanceCard {
+            AccountEditorChoice("締め日", cardDayLabel(closingDay.toIntOrNull() ?: 31),
+                onClick = { choosing = "closingDay" })
+            AccountEditorChoice("支払日", cardDayLabel(paymentDay.toIntOrNull() ?: 27),
+                onClick = { choosing = "paymentDay" })
+            AccountEditorChoice("支払月", if (paymentOffset == "2") "翌々月" else "翌月",
+                onClick = { choosing = "paymentOffset" })
+            FinanceInput("利用限度額", limit, { limit = digits(it) }, Glyph.Yen, "", "円",
+                numeric = true, optional = true, iconResource = R.drawable.account_editor_currency_yen)
+            AccountEditorChoice("支払日前の警告",
+                if (warningDays.toIntOrNull()?.let { it > 0 } == true) "${warningDays}日前" else "オフ",
+                detail = "期日が近づくとホームに表示", onClick = { choosing = "warningDays" })
+        }
         if (fixedBank) Text("記録済みの決済は現在の引落口座に紐づいています。",
             Modifier.padding(horizontal = 4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-        if (kind == "credit") FinanceCard {
-            FinanceField("締め日", cardDayLabel(closingDay.toIntOrNull() ?: 31), Glyph.Calendar,
-                onClick = { choosing = "closingDay" })
-            FinanceField("支払日", cardDayLabel(paymentDay.toIntOrNull() ?: 27), Glyph.Calendar,
-                onClick = { choosing = "paymentDay" })
-            FinanceField("支払月", if (paymentOffset == "2") "翌々月" else "翌月", Glyph.Calendar,
-                onClick = { choosing = "paymentOffset" })
-            FinanceInput("利用限度額（任意）", limit, { limit = digits(it) }, Glyph.Yen, "0", "円", numeric = true)
-            FinanceField("支払日前の警告",
-                if (warningDays.toIntOrNull()?.let { it > 0 } == true) "${warningDays}日前" else "オフ",
-                Glyph.Calendar, "期日が近づくとホームに表示", { choosing = "warningDays" })
-        }
         if (kind == "foreign_bank") FinanceCard {
             FinanceField("通貨", currency, Glyph.Yen, onClick = { choosing = "currency" })
             if (currency != "JPY") FinanceInput("参考円換算レート（任意）", rate, { input ->
@@ -648,8 +673,9 @@ fun AccountEditorScreen(
     fun closePicker() { choosing = null }
     when (choosing) {
         "type" -> FinanceChoices("口座の種類", accountTypes.filter { it.first !in listOf("credit", "debit") },
-            kind, ::closePicker) { kind = it }
-        "ledger" -> FinanceChoices("家計グループ", ledgers.map { it.field("id") to it.field("name") }, ledgerId, ::closePicker) { ledgerId = it }
+            kind, ::closePicker, leading = { type -> AccountEditorTypeBadge(type) }) { kind = it }
+        "ledger" -> FinanceChoices("家計グループ", ledgers.map { it.field("id") to it.field("name") }, ledgerId, ::closePicker,
+            leading = { id -> LedgerIcon(ledgers.find { it.field("id") == id }, Modifier.size(20.dp)) }) { ledgerId = it }
         "bank" -> FinanceChoices("引落口座",
             banks.map { it.field("id") to it.field("name") } + if (kind == "credit") listOf("" to "指定なし") else emptyList(),
             linkedBank, ::closePicker) { linkedBank = it }
@@ -812,10 +838,64 @@ private fun FinanceField(label: String, value: String, glyph: Glyph, detail: Str
 }
 
 @Composable
+private fun AccountEditorChoice(
+    label: String, value: String, icon: (@Composable () -> Unit)? = null,
+    detail: String? = null, onClick: (() -> Unit)? = null,
+) {
+    val palette = MaterialTheme.colorScheme
+    BoxWithConstraints(Modifier.fillMaxWidth()
+        .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+        .heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+        contentAlignment = Alignment.CenterStart) {
+        val valueWidth = maxWidth * 0.5f
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            icon?.invoke()
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (detail != null) Text(detail, color = palette.onSurfaceVariant, fontSize = 13.sp)
+            }
+            Text(value, Modifier.widthIn(max = valueWidth), fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (onClick != null) Icon(painterResource(R.drawable.finance_account_chevron_right),
+                contentDescription = null, modifier = Modifier.size(14.dp), tint = palette.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun AccountEditorTypeBadge(type: String) {
+    val tint = MaterialTheme.colorScheme.primary
+    Box(Modifier.size(40.dp).background(tint.copy(alpha = 0.14f), CircleShape), contentAlignment = Alignment.Center) {
+        Icon(painterResource(accountTypeIcon(type)), contentDescription = null, modifier = Modifier.size(19.2.dp), tint = tint)
+    }
+}
+
+@Composable
+private fun AccountEditorLedgerBadge(ledger: JSONObject) {
+    val tint = ledgerColor(ledger.field("color")) ?: MaterialTheme.colorScheme.primary
+    Box(Modifier.size(40.dp).background(tint.copy(alpha = 0.14f), CircleShape), contentAlignment = Alignment.Center) {
+        LedgerIcon(ledger, Modifier.size(19.2.dp))
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+private val signedBalanceIme = PlatformTextInputInterceptor { request, next ->
+    next.startInputMethod { editorInfo ->
+        request.createInputConnection(editorInfo).also {
+            editorInfo.inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
+        }
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
 private fun FinanceInput(
     label: String, value: String, onChange: (String) -> Unit, glyph: Glyph,
     hint: String, unit: String? = null, numeric: Boolean = false, amountStyle: Boolean = false, oneLine: Boolean = true,
     keyboardType: KeyboardType = if (numeric) KeyboardType.Number else KeyboardType.Text,
+    optional: Boolean = false, iconResource: Int? = null, signedNumeric: Boolean = false,
 ) {
     val palette = MaterialTheme.colorScheme
     val textStyle = MaterialTheme.typography.bodyLarge.copy(
@@ -827,21 +907,28 @@ private fun FinanceInput(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        FinanceGlyph(glyph, palette.onSurfaceVariant, Modifier.size(18.dp))
+        if (iconResource == null) FinanceGlyph(glyph, palette.onSurfaceVariant, Modifier.size(18.dp))
+        else Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
+            Icon(painterResource(iconResource), contentDescription = null, modifier = Modifier.size(16.dp),
+                tint = palette.onSurfaceVariant)
+        }
         Column(Modifier.weight(1f)) {
-            Text(label, color = palette.onSurfaceVariant, fontSize = 12.sp)
-            BasicTextField(
-                value, onChange, modifier = Modifier.fillMaxWidth().heightIn(min = 25.dp)
-                    .semantics { contentDescription = label },
-                textStyle = textStyle, cursorBrush = SolidColor(palette.primary),
-                singleLine = oneLine, keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-                decorationBox = { field ->
-                    Box(Modifier.fillMaxWidth().padding(top = 1.dp)) {
-                        if (value.isEmpty()) Text(hint, style = textStyle, color = palette.onSurfaceVariant)
-                        field()
-                    }
-                },
-            )
+            Text(if (optional) "$label（任意）" else label, color = palette.onSurfaceVariant, fontSize = 12.sp)
+            val input: @Composable () -> Unit = {
+                BasicTextField(
+                    value, onChange, modifier = Modifier.fillMaxWidth().heightIn(min = if (iconResource == null) 25.dp else 29.dp)
+                        .semantics { contentDescription = label },
+                    textStyle = textStyle, cursorBrush = SolidColor(palette.primary),
+                    singleLine = oneLine, keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+                    decorationBox = { field ->
+                        Box(Modifier.fillMaxWidth().padding(top = 1.dp)) {
+                            if (value.isEmpty()) Text(hint, style = textStyle, color = palette.onSurfaceVariant)
+                            field()
+                        }
+                    },
+                )
+            }
+            if (signedNumeric) InterceptPlatformTextInput(signedBalanceIme, input) else input()
         }
         if (unit != null) Text(unit, color = palette.onSurfaceVariant, fontSize = 13.sp)
     }
