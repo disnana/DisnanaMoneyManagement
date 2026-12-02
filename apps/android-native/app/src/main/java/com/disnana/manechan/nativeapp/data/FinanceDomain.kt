@@ -165,7 +165,7 @@ object FinanceDomain {
 
     fun category(state: JSONObject, id: String): JSONObject =
         rows(state, "customCategories").firstOrNull { it.optString("id") == id }
-            ?: standardCategories().firstOrNull { it.optString("id") == id }
+            ?: categoryTable.firstOrNull { it[0] == id }?.let(::standardCategory)
             ?: JSONObject().put("id", id).put("name", "未分類").put("type", "expense").put("color", "#64748B")
 
     fun categories(state: JSONObject, type: String): List<JSONObject> {
@@ -345,11 +345,12 @@ object FinanceDomain {
         return state
     }
 
-    private fun standardCategories(): List<JSONObject> = categoryTable.map { row ->
+    private fun standardCategories(): List<JSONObject> = categoryTable.map(::standardCategory)
+
+    private fun standardCategory(row: List<String>): JSONObject =
         JSONObject().put("id", row[0]).put("name", row[1]).put("type", row[2]).put("color", row[3]).apply {
             if (row.size > 4) put("defaultAccountingSubject", row[4])
         }
-    }
 
     private val categoryTable = listOf(
         listOf("food", "食費", "expense", "#0F766E", "福利厚生費"),

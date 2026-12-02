@@ -52,6 +52,7 @@ private val dayCardCorner = 20.dp
 internal fun LazyListScope.transactionDayItems(
     days: Map<String, List<JSONObject>>,
     state: JSONObject,
+    accountNames: Map<String, String>,
     calendar: Boolean,
     onEdit: (String) -> Unit,
     onActions: ((JSONObject) -> Unit)?,
@@ -74,7 +75,7 @@ internal fun LazyListScope.transactionDayItems(
                     HorizontalDivider(Modifier.padding(start = 16.dp, end = if (calendar) 0.dp else 16.dp),
                         thickness = Dp.Hairline, color = divider)
                 }
-                FinanceTransactionRow(state, tx, showDate = false, showMemo = !calendar, onActions = onActions) {
+                FinanceTransactionRow(state, accountNames, tx, showDate = false, showMemo = !calendar, onActions = onActions) {
                     onEdit(tx.field("id"))
                 }
             }

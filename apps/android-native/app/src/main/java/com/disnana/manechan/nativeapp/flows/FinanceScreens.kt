@@ -139,6 +139,7 @@ internal fun HomeScreen(
     val statements = data.statements
     val total = shownAccounts.sumOf { balances[accountId(it)] ?: 0.0 }
     val recent = data.recent
+    val accountNames = remember(state) { accountNames(state) }
 
 
     FinanceList(
@@ -247,7 +248,7 @@ internal fun HomeScreen(
                 FinanceCard {
                     if (recent.isEmpty()) EmptyFinanceRow("この月の取引はまだありません")
                     recent.forEach { tx ->
-                        FinanceTransactionRow(state, tx, true, false, homeStyle = true, onActions = onRowActions) {
+                        FinanceTransactionRow(state, accountNames, tx, true, false, homeStyle = true, onActions = onRowActions) {
                             onEdit(tx.field("id"))
                         }
                     }
@@ -279,6 +280,7 @@ internal fun TransactionsScreen(
     val today = LocalDate.now()
     val selected = selectedCalendarDate(month, pickedDay, today)
     val day = selected.toString()
+    val accountNames = remember(state) { accountNames(state) }
     val days = remember(data, calendar, day, filter) {
         when {
             calendar -> data.days[day]?.let { mapOf(day to it) }.orEmpty()
@@ -323,7 +325,7 @@ internal fun TransactionsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        transactionDayItems(days, state, calendar, onEdit, onRowActions)
+        transactionDayItems(days, state, accountNames, calendar, onEdit, onRowActions)
     }
 }
 
@@ -401,6 +403,7 @@ fun AccountDetailScreen(
         FinanceList("口座", onBack) { item { EmptyFinanceRow("口座が見つかりません") } }
         return
     }
+    val accountNames = remember(accounts) { accounts.associate { it.field("id") to it.field("name") } }
     val today = LocalDate.now()
     val balance = remember(state, accountId, today) { currentBalances(state, today)[accountId] ?: 0.0 }
     val all = remember(state) { FinanceDomain.rows(state, "transactions") }
@@ -483,7 +486,7 @@ fun AccountDetailScreen(
                 }
                 rows.forEachIndexed { index, tx ->
                     if (index != 0) FinanceDivider()
-                    FinanceTransactionRow(state, tx, false, true, onActions = onRowActions) {
+                    FinanceTransactionRow(state, accountNames, tx, false, true, onActions = onRowActions) {
                         onEditTransaction(tx.field("id"))
                     }
                 }
@@ -637,17 +640,19 @@ private fun FinanceAccountRow(
         } else MaterialTheme.colorScheme.primary)
 }
 
+private fun accountNames(state: JSONObject): Map<String, String> =
+    FinanceDomain.rows(state, "accounts").associate { it.field("id") to it.field("name") }
+
 @Composable
 internal fun FinanceTransactionRow(
-    state: JSONObject, tx: JSONObject, showDate: Boolean, showMemo: Boolean,
+    state: JSONObject, accountNames: Map<String, String>, tx: JSONObject, showDate: Boolean, showMemo: Boolean,
     homeStyle: Boolean = false, onActions: ((JSONObject) -> Unit)? = null, onClick: () -> Unit,
 ) {
-    val accounts = remember(state) { FinanceDomain.rows(state, "accounts").associateBy { it.field("id") } }
-    val category = FinanceDomain.category(state, tx.field("categoryId"))
+    val category = remember(state, tx) { FinanceDomain.category(state, tx.field("categoryId")) }
     val type = tx.field("type")
-    val account = accounts[tx.field("accountId")]?.field("name") ?: "口座"
+    val account = accountNames[tx.field("accountId")] ?: "口座"
     val destination = tx.field("toAccountId")
-    val other = if (destination.isBlank()) "" else accounts[destination]?.field("name") ?: "口座"
+    val other = if (destination.isBlank()) "" else accountNames[destination] ?: "口座"
     val amount = tx.amount()
     val subtitle = when {
         type == "transfer" -> "$account → $other"
