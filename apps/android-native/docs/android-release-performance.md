@@ -179,3 +179,27 @@ Expo `f5aeeab` とNative `06d4d0f` を、同じAndroid 10エミュレーター�
 取引タブ初回の各試行で最も遅い正常記録フレームを選び、区間ごとの中央値を比較しました。Nativeは予定VSyncから入力処理開始までが73.8 ms、描画同期の待ちを含む同期要求から完了までが55.9 msでした。レイアウト・描画の開始時刻間隔は0.1 ms未満でした。この区間の時刻だけで、レンダースレッドやエミュレーター内の具体的な原因を特定することはできません。初回の描画p95は前のNative版と同程度で、Expoの結果も実行ごとに変動します。
 
 ライト・ダーク・文字倍率1.3のスクリーンショットまで完了しました。家計JSONの相互復元は比較とは別に開始しましたが、撮影で開いた「使い方」に戻ったためホームの確認で止まりました。相互復元の開始時は、両版を終了してからホームを開き直すように修正しました。[比較ログ](https://github.com/disnana/DisnanaMoneyManagement/actions/runs/46902054968/job/143534394013) · [測定CSVと区間別集計](https://github.com/disnana/DisnanaMoneyManagement/actions/runs/46902054968/artifacts/15618352532)
+
+## 家計JSONと取引更新の最適化後
+
+Expo `f5aeeab` と、家計JSONの逐次読み込み・単一取引の更新を含むNative `b504719` を、同じAndroid 10エミュレーターの合成取引1,000件で6組比較しました。
+
+| 指標の中央値 | Expo | Native |
+| --- | ---: | ---: |
+| ADBの起動直前から初回描画まで | 2,097 ms | 809 ms |
+| Androidが報告した初回描画 `Displayed` | 2,052.5 ms | 776 ms |
+| 初回描画後のPSS、両版の値が取れた5組 | 150.0 MiB | 89.2 MiB |
+| 同一プロセスで再表示したときのPSS、同じ5組 | 142.0 MiB | 60.1 MiB |
+| 画面表示後の短時間のCPU、新規プロセス | 24% | 0% |
+| 画面表示後の短時間のCPU、同一プロセス | 19% | 0% |
+
+| タブの描画時間p95 | 初回 Expo | 初回 Native | 再訪 Expo | 再訪 Native |
+| --- | ---: | ---: | ---: | ---: |
+| 取引 | 65 ms | 150 ms | 54.5 ms | 59 ms |
+| 分析 | 600 ms | 57 ms | 575 ms | 29 ms |
+| 口座 | 45 ms | 38 ms | 38 ms | 26.5 ms |
+| ホーム | 89 ms | 53 ms | 101 ms | 43 ms |
+
+取引タブの初回は引き続きNativeの改善対象です。各試行で最も遅いNativeフレームの中央値は178.2 msで、予定VSyncから入力処理開始までが109.7 ms、同期要求から完了までが66.3 msでした。入力処理からレイアウト開始までは0.27 ms、レイアウトから描画開始までは0.08 msです。CPUの0%は表示後の短い取得区間での報告値です。操作中のCPUとRSSは取得できていません。
+
+両版で合成家計の復元とホームの集計値を確認しました。相互復元はNativeの書き出しで試験が大文字の `SAVE` を検出できず停止しました。Androidのファイル選択画面のラベルに対応した `89a08a9` で再試験しています。[計測と撮影のログ](https://github.com/disnana/DisnanaMoneyManagement/actions/runs/46906931364/job/143551548665) · [測定CSVと区間別集計](https://github.com/disnana/DisnanaMoneyManagement/actions/runs/46906931364/artifacts/15622271707) · [再試験](https://github.com/disnana/DisnanaMoneyManagement/actions/runs/46912702826)
