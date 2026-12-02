@@ -148,8 +148,8 @@ def check_navigation(android, today):
     android.tap(calendar, "口座", bottom=True)
     accounts = expect("口座残高の合計")
     android.tap(accounts, "取引", bottom=True)
-    expect("すべて", lambda nodes: any(i % 3 == 0 for i, _ in visible_rows(nodes).values()))
-    print("PASS selected calendar date survives Back, direct tab selection resets filter and calendar", flush=True)
+    expect("すべて", lambda nodes: bool(visible_rows(nodes)) and all(i % 3 for i, _ in visible_rows(nodes).values()))
+    print("PASS selected calendar date survives Back, direct tab selection resets calendar and keeps filter", flush=True)
 
 
 def main():

@@ -266,13 +266,14 @@ internal fun TransactionsScreen(
     onEdit: (String) -> Unit,
     onReceipt: (() -> Unit)? = null,
     onSearch: (() -> Unit)? = null,
+    filter: String,
+    onFilterChange: (String) -> Unit,
     activeLedgerId: String? = null,
     onActiveLedgerChange: (String?) -> Unit = {},
     haptics: Boolean = true,
     onRowActions: ((JSONObject) -> Unit)? = null,
 ) {
     val ledger = activeLedgerId.orEmpty()
-    var filter by rememberSaveable { mutableStateOf("all") }
     var calendar by rememberSaveable { mutableStateOf(false) }
     var pickedDay by rememberSaveable { mutableStateOf("") }
     val today = LocalDate.now()
@@ -304,9 +305,7 @@ internal fun TransactionsScreen(
             }
         }
         if (!calendar) item {
-            FinanceSegment(listOf("all" to "すべて", "expense" to "支出", "income" to "収入", "transfer" to "振替"), filter) {
-                filter = it
-            }
+            FinanceSegment(listOf("all" to "すべて", "expense" to "支出", "income" to "収入", "transfer" to "振替"), filter, onFilterChange)
             Spacer(Modifier.height(10.dp))
         }
         item {

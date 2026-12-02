@@ -167,6 +167,7 @@ private fun NativeRoot(
     var tab by rememberSaveable { mutableStateOf(MainTab.Home) }
     var tabHistory by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var monthKey by rememberSaveable { mutableStateOf(YearMonth.now().toString()) }
+    var transactionFilter by rememberSaveable { mutableStateOf("all") }
     var activeId by rememberSaveable { mutableStateOf<String?>(null) }
     var transactionAction by remember { mutableStateOf<JSONObject?>(null) }
     var pageHistory by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
@@ -228,7 +229,6 @@ private fun NativeRoot(
         } else if (tabHistory.isNotEmpty()) {
             tab = MainTab.valueOf(tabHistory.last())
             tabHistory = ArrayList(tabHistory.dropLast(1))
-            updateMonth(YearMonth.now())
         }
     }
     BackHandler(page != Page.Tab || tabHistory.isNotEmpty()) { back() }
@@ -280,6 +280,7 @@ private fun NativeRoot(
                         repository, state,
                         onReplaced = { next, resetMonth ->
                             activeLedgerId = null
+                            transactionFilter = "all"
                             tabStates.removeState(MainTab.Transactions.name)
                             if (resetMonth) updateMonth(YearMonth.now())
                             update(next)
@@ -320,6 +321,7 @@ private fun NativeRoot(
                                 onRowActions = { transactionAction = it })
                             MainTab.Transactions -> TransactionsScreen(state, tabData, month, ::updateMonth,
                                 { navigate(Page.EditTransaction, it) }, { navigate(Page.Receipt) }, { navigate(Page.Search) },
+                                filter = transactionFilter, onFilterChange = { transactionFilter = it },
                                 activeLedgerId = activeLedgerId, onActiveLedgerChange = ::selectLedger, haptics = haptics,
                                 onRowActions = { transactionAction = it })
                             MainTab.Analytics -> AnalyticsScreen(state, tabData, monthKey, { monthKey = it }, activeLedgerId,
