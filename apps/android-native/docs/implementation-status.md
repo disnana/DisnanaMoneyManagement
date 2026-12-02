@@ -98,6 +98,8 @@ x86_64のソフトウェアエミュレーターにデバッグAPKをインス�
 
 ## 同一条件の比較用ビルド
 
+合成取引1,000件で、Expo基準版とNative版をKVMで動作する同一のAndroid 10エミュレーターで6組測定しました。起動・APKサイズ・タブの描画時間を別表にまとめています。[Android 10のリリース構成比較](android-release-performance.md)
+
 Expo版の未署名AABをGitHub Actionsから取得しました。ビルドのコミット `63b2ec9ea2ad4087e291e6e726917d2c01c94698` と比較基準 `f5aeeab7cd826ea83df28b011c8ef2b92d1c9834` の差分は `TODO.md` のみです。[ビルド記録](https://github.com/disnana/DisnanaMoneyManagement/actions/runs/46280753602)
 
 同じAndroid 10エミュレーター条件（x86_64、420dpi、en-US、API 29）で、両版のAABからローカル検証用のsplit APKを生成しました。端末向けの各APKを合計した値です。ネイティブ版は移植途中で、データ領域、Playの転送量、実行時性能は含みません。
