@@ -19,46 +19,59 @@ def check_income_tax_entry(android):
     register, save = "取引を登録", "取引を保存"
     withholding = "源泉徴収税額"
 
-    def expect(label, extra=lambda _: True):
-        return android.wait_for(label, lambda nodes: shown(nodes, label) and extra(nodes))
+    def wait_for(description, predicate, diagnostic_labels=()):
+        latest = []
+
+        def observe(nodes):
+            nonlocal latest
+            latest = nodes
+            return predicate(nodes)
+
+        try:
+            return android.wait_for(description, observe)
+        except AssertionError as error:
+            if not diagnostic_labels:
+                raise
+            details = [
+                {"class": node.get("class"), "bounds": rect(node),
+                 "text": node.get("text") if node.get("text") in diagnostic_labels else None,
+                 "desc": node.get("content-desc") if node.get("content-desc") in diagnostic_labels else None}
+                for node in latest if any(has(node, label) for label in diagnostic_labels)
+            ]
+            raise AssertionError(f"{error}\nSynthetic tax field nodes: {details[:12]}") from error
+
+    def expect(label, extra=lambda _: True, diagnostic_labels=()):
+        return wait_for(label, lambda nodes: shown(nodes, label) and extra(nodes), diagnostic_labels)
 
     def lookup(nodes, label, *, prefix=False):
         return next((node for node in nodes if rect(node) and has(node, label, prefix=prefix)), None)
 
-    def field(nodes, label, text=None):
-        # The Compose input has its own content description next to the visible field label.
-        # Android 10 can expose the value on that node or a text node inside its bounds.
-        for node in nodes:
-            bounds = rect(node)
-            if not bounds or node.get("content-desc") != label:
-                continue
-            if text is None or node.get("text") == text:
-                return node
-            left, top, right, bottom = bounds
-            if any(child.get("text") == text and (child_bounds := rect(child)) and
-                   left <= child_bounds[0] and top <= child_bounds[1] and
-                   right >= child_bounds[2] and bottom >= child_bounds[3] for child in nodes):
-                return node
-        return None
+    def field(nodes, label):
+        return next((node for node in nodes if rect(node) and node.get("content-desc") == label), None)
 
-    def reveal(screen, predicate, description):
+    def has_value(nodes, label, value):
+        # The fixture uses distinct values. Android 10 can report them in a separate node.
+        return field(nodes, label) is not None and shown(nodes, value)
+
+    def reveal(screen, predicate, description, diagnostic_labels=()):
         for _ in range(6):
             nodes = expect(screen)
             if predicate(nodes):
                 return nodes
             android.shell("input", "swipe", str(width // 2), str(height * 4 // 5),
                           str(width // 2), str(height * 2 // 5), "400")
-        return android.wait_for(description, lambda nodes: shown(nodes, screen) and predicate(nodes))
+        return wait_for(description, lambda nodes: shown(nodes, screen) and predicate(nodes), diagnostic_labels)
 
     def enter(screen, label, value, previous=None):
-        nodes = reveal(screen, lambda rows: field(rows, label, previous), label)
-        left, top, right, bottom = rect(field(nodes, label, previous))
+        nodes = reveal(screen, lambda rows: field(rows, label) and (previous is None or shown(rows, previous)),
+                       label, (label, previous) if previous else (label,))
+        left, top, right, bottom = rect(field(nodes, label))
         android.shell("input", "tap", str((left + right) // 2), str((top + bottom) // 2))
         if previous:
             android.shell("input", "keyevent", "KEYCODE_MOVE_END")
             android.shell("input", "keyevent", *("KEYCODE_DEL",) * len(previous))
         android.shell("input", "text", value)
-        expect(screen, lambda rows: bool(field(rows, label, value)))
+        expect(screen, lambda rows: has_value(rows, label, value), (label, value))
         if re.search(r"\bmInputShown=true\b", android.shell("dumpsys", "-t", "5", "input_method")):
             android.back()
             expect(screen)
@@ -97,8 +110,8 @@ def check_income_tax_entry(android):
     android.tap(expect(entry, lambda rows: shown(rows, register)), register)
 
     open_saved()
-    reveal(editor, lambda rows: lookup(rows, "所得区分 給与所得") and field(rows, withholding, "321"),
-           "Saved income tax details")
+    reveal(editor, lambda rows: lookup(rows, "所得区分 給与所得") and has_value(rows, withholding, "321"),
+           "Saved income tax details", ("所得区分 給与所得", withholding, "321"))
     select_tax(editor, "給与所得", "配当・利子所得")
     enter(editor, withholding, "875", previous="321")
     android.tap(expect(editor, lambda rows: shown(rows, save)), save)
@@ -108,8 +121,8 @@ def check_income_tax_entry(android):
     launch_installed_app(android)
     transactions()
     open_saved()
-    restored = reveal(editor, lambda rows: lookup(rows, "所得区分 配当・利子所得") and field(rows, withholding, "875"),
-                      "Edited income tax details persisted after cold restart")
+    restored = reveal(editor, lambda rows: lookup(rows, "所得区分 配当・利子所得") and has_value(rows, withholding, "875"),
+                      "Edited income tax details persisted after cold restart", ("所得区分 配当・利子所得", withholding, "875"))
     android.capture("income-tax-edited-and-restored")
     android.tap(restored, "戻る")
     expect("レシートを読み取る")
