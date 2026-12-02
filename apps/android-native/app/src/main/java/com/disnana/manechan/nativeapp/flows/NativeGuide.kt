@@ -53,7 +53,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -61,6 +64,11 @@ import com.disnana.manechan.nativeapp.R
 import org.json.JSONObject
 
 private const val startGuideDone = "startGuideDone"
+private val guideInstructionStyle = TextStyle(
+    letterSpacing = 0.sp,
+    platformStyle = PlatformTextStyle(includeFontPadding = true),
+    lineBreak = LineBreak.Paragraph,
+)
 
 internal fun shouldShowNativeGuide(preferences: SharedPreferences, loadedState: JSONObject?): Boolean =
     loadedState?.optJSONArray("transactions")?.length() == 0 && !preferences.getBoolean(startGuideDone, false)
@@ -167,15 +175,16 @@ internal fun NativeGuide(
                 }
                 topic != null && topicId != null -> {
                     key(topicId) {
-                        Column(
-                            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            Text(topic.title, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold,
-                                modifier = Modifier.semantics { heading() })
-                            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                                // Outer padding is 48 dp, so 312 dp inside matches a 360 dp device.
-                                val sideBySide = maxWidth >= 312.dp && fontScale < 1.3f && topic.steps.size == 2
+                        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                            // Outer padding is 48 dp, so 312 dp inside matches a 360 dp device.
+                            val sideBySide = maxWidth >= 312.dp && fontScale < 1.3f && topic.steps.size == 2
+                            Column(
+                                Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                                    .heightIn(min = maxHeight).padding(vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
+                            ) {
+                                Text(topic.title, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.semantics { heading() })
                                 if (sideBySide) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     topic.steps.forEachIndexed { position, step ->
                                         NativeGuideStep(step, position, topic.steps.size, dark,
@@ -187,9 +196,9 @@ internal fun NativeGuide(
                                             Modifier.fillMaxWidth(), onExpand = { previewIndex = position })
                                     }
                                 }
+                                Text("画像をタップすると拡大できます", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.align(Alignment.CenterHorizontally))
                             }
-                            Text("画像をタップすると拡大できます", color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.bodySmall, modifier = Modifier.align(Alignment.CenterHorizontally))
                         }
                     }
                     Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -264,7 +273,7 @@ private fun NativeGuideStep(
         Text(
             (if (count > 1) "${index + 1}. " else "") + step.instruction,
             Modifier.fillMaxWidth().then(if (alignInstructions) Modifier.heightIn(min = 48.dp) else Modifier),
-            fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold,
+            fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold, style = guideInstructionStyle,
         )
         val shape = RoundedCornerShape(12.dp)
         Box(

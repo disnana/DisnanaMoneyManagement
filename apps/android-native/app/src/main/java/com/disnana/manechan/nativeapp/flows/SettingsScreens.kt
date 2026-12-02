@@ -586,7 +586,7 @@ private fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 private fun SettingsSection(title: String) {
-    Text(title, Modifier.padding(start = 4.dp, top = 4.dp), fontSize = 17.sp, fontWeight = FontWeight.Bold,
+    Text(title, Modifier.padding(start = 4.dp), fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.onSurface)
 }
 
@@ -616,11 +616,12 @@ private fun SettingsRow(
             }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (description != null) Text(description, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                color = palette.onSurfaceVariant)
+            Text(title, fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 2,
+                overflow = TextOverflow.Ellipsis)
+            if (description != null) Text(description, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, color = palette.onSurfaceVariant)
         }
-        if (value != null) Text(value, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = palette.onSurface)
+        if (value != null) Text(value, fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold, color = palette.onSurface)
         if (onClick != null) {
             Icon(painterResource(R.drawable.guide_chevron_right), contentDescription = null,
                 modifier = Modifier.size(14.dp), tint = palette.onSurfaceVariant)
@@ -640,8 +641,8 @@ private fun SettingsToggle(
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            if (description != null) Text(description, fontSize = 13.sp, color = palette.onSurfaceVariant)
+            Text(title, fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold)
+            if (description != null) Text(description, fontSize = 13.sp, lineHeight = 17.sp, color = palette.onSurfaceVariant)
         }
         Box(
             Modifier.size(width = 48.dp, height = 28.dp)

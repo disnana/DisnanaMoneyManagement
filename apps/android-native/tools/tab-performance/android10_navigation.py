@@ -19,8 +19,9 @@ ROW = re.compile(r"(?:合成取引|コーヒー領収書) (\d+)")
 
 
 class Android:
-    def __init__(self, serial):
+    def __init__(self, serial, screenshots=None):
         self.base = ["adb", "-s", serial]
+        self.screenshots = screenshots
 
     def run(self, *args, data=None, timeout=30):
         result = subprocess.run(self.base + list(args), input=data, capture_output=True, check=True, timeout=timeout)
@@ -60,6 +61,13 @@ class Android:
 
     def back(self):
         self.shell("input", "keyevent", "KEYCODE_BACK")
+
+    def capture(self, name):
+        if self.screenshots is not None:
+            png = subprocess.check_output(self.base + ["exec-out", "screencap", "-p"], timeout=12)
+            if not png.startswith(b"\x89PNG\r\n\x1a\n"):
+                raise RuntimeError("ADB did not return a PNG screenshot")
+            (self.screenshots / f"{name}.png").write_bytes(png)
 
 
 def rect(node):
@@ -183,15 +191,22 @@ def check_guide(android):
 
     android.tap(expect("現在の総資産"), "設定")
     android.tap(expect("使い方"), "使い方")
-    android.tap(expect("設定へ戻る"), "振動をオフ")
+    guide = expect("設定へ戻る")
+    android.capture("guide")
+    android.tap(guide, "振動をオフ")
     instruction = "ホームの右上にある歯車を押す"
     second_instruction = "設定の「操作」で「操作時の振動」をオフにする"
-    for step in (instruction, second_instruction):
+    for index, step in enumerate((instruction, second_instruction)):
         label = f"画面を拡大：{step}"
-        android.tap(expect(label), label)
+        steps = expect(label)
+        if index == 0:
+            android.capture("guide-steps")
+        android.tap(steps, label)
         preview = expect("手順へ戻る")
         if not shown(preview, step):
             raise AssertionError(f"Wrong guide preview: {step}")
+        if index == 0:
+            android.capture("guide-preview")
         tap_back(preview, "手順へ戻る")
     android.tap(expect("一覧へ戻る"), "一覧へ戻る")
     tap_back(expect("設定へ戻る"), "設定へ戻る")
@@ -204,15 +219,17 @@ def check_appearance(android):
     def back_buttons(nodes):
         return [bounds for node in nodes if has(node, "戻る") and (bounds := rect(node))]
 
-    def open_appearance():
+    def open_appearance(theme):
         home = android.wait_for("Home", lambda nodes: shown(nodes, "現在の総資産"))
         android.tap(home, "設定")
         settings = android.wait_for("Settings with back button",
                                     lambda nodes: shown(nodes, "使い方") and bool(back_buttons(nodes)))
         before = back_buttons(settings)
+        android.capture(f"settings-{theme}")
         android.shell("input", "swipe", "360", "1240", "360", "510", "500")
         appearance = android.wait_for("Appearance", lambda nodes: all(shown(nodes, label) for label in ("自動", "ライト", "ダーク")))
         after = back_buttons(appearance)
+        android.capture(f"settings-{theme}-scrolled")
         if not set(before).intersection(after):
             details = [(node.get("text"), node.get("content-desc"), node.get("bounds"))
                        for node in appearance if rect(node) and rect(node)[1] < 180]
@@ -235,13 +252,13 @@ def check_appearance(android):
         if sum(raw[offset:offset + 3] == bytes.fromhex("0e1413") for offset in offsets) < 4:
             raise AssertionError("Expected the dark app background at the screen margins")
 
-    android.tap(open_appearance(), "ダーク")
+    android.tap(open_appearance("initial"), "ダーク")
     android.wait_for("Dark saved", lambda nodes: shown(nodes, "ダーク") and stored_appearance() == "dark")
     check_dark_margin()
     android.back()
     android.wait_for("Home after Android Back", lambda nodes: shown(nodes, "現在の総資産"))
     check_dark_margin()
-    appearance = open_appearance()
+    appearance = open_appearance("dark")
     if stored_appearance() != "dark":
         raise AssertionError("Dark selection was lost after Android Back")
     check_dark_margin()
@@ -300,11 +317,14 @@ def check_planning_modes(android, today):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True)
+    parser.add_argument("--screenshots", type=Path)
     parser.add_argument("apk", type=Path)
     args = parser.parse_args()
     if not re.fullmatch(r"emulator-\d+", args.serial):
         parser.error("Use a fresh local emulator serial")
-    android = Android(args.serial)
+    if args.screenshots is not None:
+        args.screenshots.mkdir(parents=True, exist_ok=False)
+    android = Android(args.serial, args.screenshots)
     if (android.shell("getprop", "ro.kernel.qemu"), android.shell("getprop", "ro.build.version.sdk"),
             android.shell("settings", "get", "global", "airplane_mode_on")) != ("1", "29", "1"):
         raise RuntimeError("Expected an offline Android 10 emulator")
