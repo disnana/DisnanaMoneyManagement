@@ -61,6 +61,8 @@ Expo基準の `creditCard.ts` とNativeの `CardCalculations.kt` に同じ144件
 
 ## ビルド確認
 
+Native実画面の案内画像を収録した `2503cfc6d9dac0cd4506656ff93978ac3dcbec53` から、デバッグAPK（19,941,865 B）、未署名リリースAPK（16,074,777 B）、未署名リリースAAB（15,381,662 B）を再生成しました。リリースLintが通過し、3ファイルそれぞれに新しいJPEG20枚が収録されていることをハッシュで照合しました。APKの整列、4 ABI、デバッグ署名、リリース成果物の未署名、AABの構造も検証済みです。
+
 アプリのコードが `c1e0d5b` のAndroid 10操作試験と同一の `d52c04d352c5b08fc4921b7828c255c526e9f384` から、Rust 1.100.1、JDK 21、Android SDK 36とNDK 28.2で次の成果物を生成しました。リリースLint、4 ABIのRustライブラリ、APKの16 KiB整列、デバッグ署名、リリースAPK／AABに署名が含まれないこと、AABのbundletool検証が通過しました。
 
 | 成果物 | サイズ | SHA-256 |
