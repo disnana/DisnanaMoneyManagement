@@ -1,6 +1,6 @@
 # マネーちゃん Nativeの構成
 
-基準はExpo main `f5aeeab7cd826ea83df28b011c8ef2b92d1c9834`。Android 10から動く実験版のアプリIDは `com.disnana.mane_chan.native` です。ComposeはOSの画面、入力、ファイル選択とアクセシビリティを担当します。
+基準はExpo main `f5aeeab7cd826ea83df28b011c8ef2b92d1c9834`。Android 10を検証対象に含む実験版のアプリIDは `com.disnana.mane_chan.native` です。ComposeはOSの画面、入力、ファイル選択とアクセシビリティを担当します。
 
 ## 画面とデータの流れ
 

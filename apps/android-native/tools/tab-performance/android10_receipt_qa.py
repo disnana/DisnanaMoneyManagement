@@ -144,6 +144,14 @@ def select_fixture(android):
         tap(android, nodes, location)
         nodes = wait_for(android, IMAGE_NAME, lambda rows: find_label(rows, IMAGE_NAME), packages=DOCUMENT_PICKERS)
     tap(android, nodes, IMAGE_NAME)
+    open_actions = ("Open", "開く")
+    nodes = wait_for(android, "the crop editor or the document picker’s open action", lambda rows:
+                     find_label(rows, "画像の範囲を調整") or any(find_label(rows, label) for label in open_actions),
+                     packages=(*DOCUMENT_PICKERS, PACKAGE))
+    if not find_label(nodes, "画像の範囲を調整"):
+        picker_nodes = [node for node in nodes if node.get("package") in DOCUMENT_PICKERS]
+        open_action = next(label for label in open_actions if find_label(picker_nodes, label))
+        tap(android, picker_nodes, open_action)
 
 
 def check_flow(android):
@@ -179,7 +187,7 @@ def check_flow(android):
     summary = expect(android, "解析状況", "端末に保存済み", MERCHANT, timeout=40.0)
     android.capture("receipt-qa-local-result")
     tap(android, summary, MERCHANT)
-    expect(android, "書類の読み取り結果", "合成の品目")
+    expect(android, "書類の読み取り結果", MERCHANT, "2026-11-24")
     android.back()
     summary = expect(android, "解析状況", "端末に保存済み", MERCHANT, "戻る")
     tap(android, summary, "戻る")
