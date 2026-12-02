@@ -37,6 +37,13 @@ jobs:
           rustup target add x86_64-linux-android
           ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" ./gradlew --no-daemon --max-workers=2 \
             -Pkotlin.compiler.execution.strategy=in-process -PmaneRustAbis=x86_64 :app:assembleDebug
+      - name: Build separate offline receipt QA APK
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'build-tools;36.0.0'
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" ./gradlew --no-daemon --max-workers=2 \
+            -Pkotlin.compiler.execution.strategy=in-process -PmaneRustAbis=x86_64 :app:assembleReceiptQa
       - name: Check Japanese navigation and back stack on API 29
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
@@ -90,11 +97,28 @@ jobs:
             adb -s emulator-5554 logcat -b crash -d -t 30 || true
             exit 1
           fi
+          mapfile -t receipt_apks < <(find app/build/outputs/apk/receiptQa -maxdepth 1 -type f -name '*.apk')
+          [[ "${#receipt_apks[@]}" == 1 ]]
+          if ! MANE_RUN_RECEIPT_QA=1 python3 tools/tab-performance/android10_receipt_qa.py --serial emulator-5554 \
+              --aapt "$ANDROID_HOME/build-tools/36.0.0/aapt" --screenshots "$RUNNER_TEMP/mane-api29-receipt-qa" \
+              "${receipt_apks[0]}"; then
+            adb -s emulator-5554 shell dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' || true
+            adb -s emulator-5554 logcat -b crash -d -t 30 || true
+            exit 1
+          fi
       - name: Save synthetic settings and guide screenshots
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: api29-native-settings-and-guide
           path: ${{ runner.temp }}/mane-api29-ui
+          if-no-files-found: ignore
+          retention-days: 3
+      - name: Save synthetic receipt QA screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: api29-native-receipt-qa
+          path: ${{ runner.temp }}/mane-api29-receipt-qa/*.png
           if-no-files-found: ignore
           retention-days: 3

@@ -1,0 +1,228 @@
+"""Exercise the receipt flow with a generated image on an offline API 29 emulator."""
+
+import argparse
+import os
+from pathlib import Path
+import re
+import shlex
+import struct
+import subprocess
+from tempfile import TemporaryDirectory
+import time
+import xml.etree.ElementTree as ET
+import zlib
+
+from android10_navigation import Android, has, rect
+
+
+PACKAGE = "com.disnana.mane_chan.native.receiptqa"
+DOCUMENT_PICKERS = {"com.android.documentsui", "com.google.android.documentsui"}
+IMAGE_NAME = "mane-synthetic-receipt-qa.png"
+IMAGE_PATH = f"/sdcard/Download/{IMAGE_NAME}"
+UI_DUMP = "/data/local/tmp/mane-receipt-qa.xml"
+MERCHANT = "端末内QAの合成書類 1"
+
+
+def check_apk(aapt, apk):
+    badging = subprocess.check_output([aapt, "dump", "badging", apk], text=True, timeout=20)
+    package = re.search(r"^package: name='([^']+)'", badging, re.MULTILINE)
+    if not package or package[1] != PACKAGE or "application-debuggable" not in badging.splitlines():
+        raise RuntimeError(f"Expected a debuggable {PACKAGE} APK")
+    if "'android.permission.INTERNET'" in badging:
+        raise RuntimeError("Receipt QA APK declares INTERNET permission")
+
+
+def check_offline(android):
+    expected = (("ro.kernel.qemu", "1"), ("ro.build.version.sdk", "29"))
+    if any(android.shell("getprop", key) != value for key, value in expected):
+        raise RuntimeError("Expected an Android 10 emulator")
+    airplane = android.shell("settings", "get", "global", "airplane_mode_on")
+    network = [android.shell("settings", "get", "global", key) for key in ("wifi_on", "mobile_data")]
+    if airplane != "1" or any(value not in ("0", "null") for value in network):
+        raise RuntimeError("Expected airplane mode with Wi-Fi and mobile data disabled")
+
+
+def make_fixture(path):
+    # Grayscale paper and printed-looking bars with no real receipt or account data.
+    width, height = 320, 480
+    pixels = bytearray([190]) * (width * height)
+
+    def fill(left, top, right, bottom, value):
+        for y in range(top, bottom):
+            pixels[y * width + left:y * width + right] = bytes([value]) * (right - left)
+
+    fill(28, 16, 292, 464, 255)
+    fill(78, 55, 242, 70, 60)
+    for n, y in enumerate(range(110, 394, 24)):
+        fill(56, y, 148 + (n % 3) * 24, y + 7, 90)
+        fill(222, y, 264, y + 7, 90)
+    fill(56, 412, 264, 415, 60)
+    fill(195, 430, 264, 440, 60)
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    rows = b"".join(b"\0" + pixels[y * width:(y + 1) * width] for y in range(height))
+    header = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+def wait_for(android, description, predicate, *, packages=(PACKAGE,), timeout=25.0):
+    deadline = time.monotonic() + timeout
+    visible_packages, labels, last_error = [], [], ""
+    removal = shlex.join(("rm", "-f", UI_DUMP))
+    dump = shlex.join(("uiautomator", "dump", UI_DUMP))
+    read = shlex.join(("cat", UI_DUMP))
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            raw = android.run("exec-out", f"{removal} && {dump} >/dev/null && {read}", timeout=min(10, remaining))
+            visible = [node.attrib for node in ET.fromstring(raw).iter("node")]
+            visible_packages = sorted({node.get("package", "") for node in visible})
+            nodes = [node for node in visible if node.get("package") in packages and rect(node)]
+            labels = [node.get("text") or node.get("content-desc") for node in nodes]
+            last_error = ""
+        except (ET.ParseError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            last_error = str(error)
+        else:
+            if predicate(nodes):
+                return nodes
+        time.sleep(min(0.35, max(0, deadline - time.monotonic())))
+    raise AssertionError(f"Expected {description}; packages={visible_packages}, "
+                         f"labels={[label for label in labels if label][:40]}, dump error={last_error}")
+
+
+def find_label(nodes, label):
+    def matches(node):
+        return has(node, label) or any(
+            value.startswith((f"{label}, ", f"{label}\n"))
+            for value in (node.get("text", ""), node.get("content-desc", ""))
+        )
+    return next((node for node in nodes if node.get("enabled") == "true" and matches(node)), None)
+
+
+def expect(android, *labels, timeout=25.0):
+    return wait_for(android, ", ".join(labels), lambda nodes: all(find_label(nodes, label) for label in labels), timeout=timeout)
+
+
+def center(node):
+    left, top, right, bottom = rect(node)
+    return (left + right) // 2, (top + bottom) // 2
+
+
+def tap(android, nodes, label):
+    node = find_label(nodes, label)
+    if node is None:
+        raise AssertionError(f"No enabled target for {label}")
+    android.shell("input", "tap", *map(str, center(node)))
+
+
+def launch(android, apk):
+    if f"package:{PACKAGE}" in android.shell("pm", "list", "packages", PACKAGE).splitlines():
+        raise RuntimeError("Receipt QA requires a fresh installation of its app ID")
+    android.run("install", str(apk), timeout=90)
+    intent = ("-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", PACKAGE)
+    activity = android.shell("cmd", "package", "resolve-activity", "--brief", *intent).splitlines()
+    if not activity or not activity[-1].startswith(f"{PACKAGE}/"):
+        raise RuntimeError("Receipt QA launcher did not resolve inside its app ID")
+    if "Status: ok" not in android.shell("am", "start", "-W", "-n", activity[-1]):
+        raise RuntimeError("Receipt QA launcher did not start")
+
+
+def select_fixture(android):
+    roots = ("Show roots", "Open navigation drawer", "ルートを表示", "ルートを表示する")
+    downloads = ("Downloads", "ダウンロード")
+    labels = (IMAGE_NAME, *roots, *downloads)
+    nodes = wait_for(android, "the Android document picker", lambda rows: any(find_label(rows, label) for label in labels),
+                     packages=DOCUMENT_PICKERS)
+    if not find_label(nodes, IMAGE_NAME):
+        root = next((label for label in roots if find_label(nodes, label)), None)
+        if root:
+            tap(android, nodes, root)
+        nodes = wait_for(android, "the Downloads root", lambda rows: any(find_label(rows, label) for label in downloads),
+                         packages=DOCUMENT_PICKERS)
+        location = next(label for label in downloads if find_label(nodes, label))
+        tap(android, nodes, location)
+        nodes = wait_for(android, IMAGE_NAME, lambda rows: find_label(rows, IMAGE_NAME), packages=DOCUMENT_PICKERS)
+    tap(android, nodes, IMAGE_NAME)
+
+
+def check_flow(android):
+    guide = expect(android, "スキップ")
+    tap(android, guide, "スキップ")
+    home = expect(android, "現在の総資産", "取引")
+    tap(android, home, "取引")
+    transactions = expect(android, "レシートを読み取る")
+    tap(android, transactions, "レシートを読み取る")
+    intake = expect(android, "AIレシート", "ファイルから選ぶ")
+    tap(android, intake, "ファイルから選ぶ")
+    select_fixture(android)
+
+    corner = "切り取り枠の左上"
+    crop = expect(android, "画像の範囲を調整", "画像全体を使う", "書類の画像", corner)
+    x, y = center(find_label(crop, corner))
+    left, top, right, bottom = rect(find_label(crop, "書類の画像"))
+    end_x, end_y = x + (right - left) // 12, y + (bottom - top) // 12
+    android.shell("input", "swipe", str(x), str(y), str(end_x), str(end_y), "500")
+    adjusted = expect(android, "画像の範囲を調整", "この範囲を使う")
+    android.capture("receipt-qa-crop-adjusted")
+    tap(android, adjusted, "この範囲を使う")
+
+    confirm = "送信内容を確認"
+    count = "書類 1件 · 画像 1枚"
+    draft = expect(android, "AIレシート", count, confirm)
+    tap(android, draft, confirm)
+    submit = "最大 1 CR で送信"
+    confirmation = expect(android, confirm, count, "送信時の最大CR", submit)
+    android.capture("receipt-qa-confirmation")
+    tap(android, confirmation, submit)
+
+    summary = expect(android, "解析状況", "端末に保存済み", MERCHANT, timeout=40.0)
+    android.capture("receipt-qa-local-result")
+    tap(android, summary, MERCHANT)
+    expect(android, "書類の読み取り結果", "合成の品目")
+    android.back()
+    summary = expect(android, "解析状況", "端末に保存済み", MERCHANT, "戻る")
+    tap(android, summary, "戻る")
+    expect(android, "端末に保存した結果", MERCHANT)
+    android.back()
+    expect(android, "AIレシート", "ファイルから選ぶ")
+    android.back()
+    expect(android, "レシートを読み取る")
+    print("PASS receipt QA: file picker, crop, 1 CR confirmation, saved result, and Android/header Back", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--serial", required=True)
+    parser.add_argument("--aapt", type=Path, required=True)
+    parser.add_argument("--screenshots", type=Path, required=True)
+    parser.add_argument("apk", type=Path)
+    args = parser.parse_args()
+    if os.environ.get("MANE_RUN_RECEIPT_QA") != "1" or not re.fullmatch(r"emulator-\d+", args.serial):
+        parser.error("Enable MANE_RUN_RECEIPT_QA=1 with a fresh local Android 10 emulator")
+    check_apk(args.aapt, args.apk)
+    android = Android(args.serial, args.screenshots)
+    check_offline(android)
+    launch(android, args.apk)
+    args.screenshots.mkdir(parents=True, exist_ok=False)
+    android.shell("mkdir", "-p", "/sdcard/Download")
+    if android.shell("sh", "-c", f"[ ! -e {shlex.quote(IMAGE_PATH)} ] && echo fresh") != "fresh":
+        raise RuntimeError("The synthetic fixture path is already occupied")
+    with TemporaryDirectory(prefix="mane-receipt-qa-") as directory:
+        fixture = Path(directory) / IMAGE_NAME
+        make_fixture(fixture)
+        try:
+            android.run("push", str(fixture), IMAGE_PATH, timeout=20)
+            check_flow(android)
+        except Exception:
+            try:
+                android.capture("receipt-qa-failure")
+            except (RuntimeError, subprocess.SubprocessError):
+                pass
+            raise
+        finally:
+            android.shell("rm", "-f", IMAGE_PATH, UI_DUMP)
+
+
+if __name__ == "__main__":
+    main()
