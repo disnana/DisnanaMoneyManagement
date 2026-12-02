@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { GestureDetector, GestureHandlerRootView, usePanGesture } from 'react-native-gesture-handler';
 import Animated, { cancelAnimation, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -9,6 +9,7 @@ import { useAppReducedMotion } from '@/lib/motionPref';
 import { usePalette } from '@/lib/theme';
 import { IconBadge } from '@/ui/kit';
 import { ReorderList } from '@/ui/ReorderList';
+import { PickerDraggableRow, PickerDropTarget, usePickerDrop } from '@/ui/PickerDropRow';
 
 export interface PickOption {
   id: string;
@@ -21,6 +22,8 @@ export interface PickOption {
   destructive?: boolean;
   reorderable?: false;
   children?: PickOption[];
+  draggable?: boolean;
+  alwaysExpanded?: boolean;
 }
 
 interface PickerPresentation {
@@ -29,6 +32,7 @@ interface PickerPresentation {
   searchLabel?: string;
   reorderTitle?: string;
   onReorder?: (ids: string[]) => Promise<boolean>;
+  onDrop?: (id: string, destination: string) => PickOption[] | null;
 }
 
 interface Request extends PickerPresentation {
@@ -136,6 +140,18 @@ export function PickerHost() {
     },
   });
 
+  const dropOption = (id: string, destination: string) => {
+    const request = pending.current;
+    if (!request?.onDrop || dismissal.current) return;
+    const options = request.onDrop(id, destination);
+    if (options) {
+      const updated = { ...request, options };
+      pending.current = updated;
+      setReq(updated);
+    }
+  };
+  const drop = usePickerDrop(dropOption);
+
   if (!req) return null;
   const normalized = query.trim().normalize('NFKC').toLowerCase();
   const matches = (option: PickOption) =>
@@ -145,7 +161,7 @@ export function PickerHost() {
     const groupMatches = matches(option);
     const children = groupMatches ? option.children : option.children.filter(matches);
     if (!groupMatches && !children.length) return [];
-    const open = !!normalized || expanded.has(option.id);
+    const open = option.alwaysExpanded || !!normalized || expanded.has(option.id);
     return [{ option, open }, ...(open ? children.map((child) => ({ option: child, nested: true })) : [])];
   });
 
@@ -184,6 +200,10 @@ export function PickerHost() {
       ) : null}
     </>
   );
+  const dropEnabled = !!req.onDrop && !normalized;
+  const dropActions = req.onDrop ? req.options.filter((option) => option.children).map((option) => ({
+    name: option.id, label: `${option.label}へ移動`,
+  })) : [];
   const content = (
     <>
       <GestureDetector gesture={sheetDrag} touchAction="none">
@@ -241,7 +261,10 @@ export function PickerHost() {
           style={{ minHeight: 44, paddingHorizontal: 14, marginHorizontal: 16, marginBottom: 8,
             borderRadius: 12, backgroundColor: p.fill, color: p.text, fontSize: 15 }} />
       ) : null}
-      <ScrollView style={{ flexGrow: 0 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+      <Animated.ScrollView ref={dropEnabled ? drop.scrollRef : undefined} onScroll={dropEnabled ? drop.onScroll : undefined}
+        onContentSizeChange={dropEnabled ? drop.onContentSizeChange : undefined} scrollEventThrottle={dropEnabled ? 16 : undefined}
+        removeClippedSubviews={dropEnabled ? false : undefined}
+        style={{ flexGrow: 0 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
         contentContainerStyle={{ paddingHorizontal: divided ? 16 : 12, paddingBottom: 10 }}>
         {draft ? (
           <ReorderList items={draft} getLabel={(option) => option.label}
@@ -256,13 +279,17 @@ export function PickerHost() {
               const updated = ids.flatMap((id) => byId.get(id) ?? []);
               return updated.length === current.length ? updated : current;
             })} />
-        ) : rows.length > 0 ? rows.map(({ option, nested, open }, index) => (
-          <View key={option.id}>
+        ) : rows.length > 0 ? rows.map(({ option, nested, open }, index) => {
+          const content = <>
+
             {divided && index > 0 ? <View style={{ height: StyleSheet.hairlineWidth, marginHorizontal: 10, backgroundColor: divider }} /> : null}
             <Pressable accessibilityRole="button"
-              accessibilityState={{ selected: option.selected, expanded: open }}
+              accessibilityState={{ selected: option.selected, expanded: option.alwaysExpanded ? undefined : open }}
+              accessibilityHint={option.draggable && dropEnabled ? '長押ししてフォルダへドラッグ' : undefined}
+              accessibilityActions={option.draggable ? dropActions : undefined}
+              onAccessibilityAction={option.draggable ? ({ nativeEvent }) => dropOption(option.id, nativeEvent.actionName) : undefined}
               aria-pressed={divided ? Boolean(option.selected) : undefined}
-              disabled={open !== undefined && !!normalized}
+              disabled={option.alwaysExpanded || open !== undefined && !!normalized}
               onPress={() => {
                 if (!option.children) close(option.id);
                 else if (!normalized) setExpanded((current) => {
@@ -283,16 +310,19 @@ export function PickerHost() {
                   backgroundColor: p.tint, opacity: 0.5 }} />
               ) : null}
               {optionContent(option)}
-              {open !== undefined ? (
+              {open !== undefined && !option.alwaysExpanded ? (
                 <SymbolView name={open ? { ios: 'chevron.down', android: 'expand_more' } :
                   { ios: 'chevron.right', android: 'chevron_right' }} size={16} tintColor={p.textSecondary} />
               ) : null}
             </Pressable>
-          </View>
-        )) : (
+          </>;
+          if (dropEnabled && option.children) return <PickerDropTarget key={option.id} id={option.id} drop={drop}>{content}</PickerDropTarget>;
+          if (dropEnabled && option.draggable) return <PickerDraggableRow key={option.id} id={option.id} drop={drop}>{content}</PickerDraggableRow>;
+          return <View key={option.id}>{content}</View>;
+        }) : (
           <Text style={{ padding: 16, color: p.textSecondary }}>一致する候補がありません</Text>
         )}
-      </ScrollView>
+      </Animated.ScrollView>
     </>
   );
 

@@ -17,6 +17,39 @@ const addIcon = { ios: 'plus', android: 'add' } as const;
 const folderIcon = { ios: 'folder', android: 'folder' } as const;
 const deleteIcon = { ios: 'trash', android: 'delete' } as const;
 
+const unfiled = 'unfiled';
+
+function templateChoices({ templates, folders }: ReturnType<typeof readTransactionTemplateLibrary>) {
+  const folderNames = new Map(folders.map(({ id, name }) => [id, name]));
+  return templates.map<PickOption>((item) => {
+    const details = item.fields.amount ? `${typeLabels[item.fields.type]} · ${formatJPY(Number(item.fields.amount))}` :
+      typeLabels[item.fields.type];
+    const location = item.folderId ? folderNames.get(item.folderId) : undefined;
+    return { id: item.id, label: item.name, subtitle: location ? `${location} · ${details}` : details, icon: templateIcon };
+  });
+}
+
+function templatePickerOptions(library: ReturnType<typeof readTransactionTemplateLibrary>): PickOption[] {
+  const { templates, folders } = library;
+  const choices = templateChoices(library);
+  const grouped = new Map<string, PickOption[]>();
+  for (const [index, { folderId }] of templates.entries()) {
+    const id = folderId ?? unfiled;
+    const group = grouped.get(id) ?? [];
+    group.push({ ...choices[index], draggable: !!folders.length });
+    grouped.set(id, group);
+  }
+  const loose = grouped.get(unfiled) ?? [];
+  return [
+    ...(folders.length ? [
+      { id: unfiled, label: 'フォルダなし', icon: templateIcon, children: loose, alwaysExpanded: true },
+      ...folders.map(({ id, name }) => ({ id, label: name, icon: folderIcon, children: grouped.get(id) ?? [] })),
+    ] : loose),
+    { id: 'save', label: '現在の入力をテンプレートに保存', icon: addIcon, reorderable: false },
+    { id: 'organize', label: 'テンプレートを整理', icon: folderIcon, reorderable: false },
+  ];
+}
+
 export function TransactionTemplates({ fields, name, onApply }: {
   fields: TransactionTemplateFields;
   name: string;
@@ -30,28 +63,26 @@ export function TransactionTemplates({ fields, name, onApply }: {
     if (picking.current) return;
     picking.current = true;
     try {
-      const { templates, folders } = readTransactionTemplateLibrary();
-      const folderNames = new Map(folders.map(({ id, name }) => [id, name]));
-      const options = templates.map<PickOption>((item) => {
-        const details = item.fields.amount ? `${typeLabels[item.fields.type]} · ${formatJPY(Number(item.fields.amount))}` :
-          typeLabels[item.fields.type];
-        const location = item.folderId ? folderNames.get(item.folderId) : undefined;
-        return {
-          id: item.id,
-          label: item.name,
-          subtitle: location ? `${location} · ${details}` : details,
-          icon: templateIcon,
-        };
-      });
-      const folderOptions = folders.map<PickOption>(({ id, name }) => ({ id, label: name, icon: folderIcon }));
-      const picked = await pickOne('取引テンプレート', [
-        ...options.filter((_, index) => templates[index].folderId === undefined),
-        ...folderOptions.map<PickOption>((folder) => ({
-          ...folder, children: options.filter((_, index) => templates[index].folderId === folder.id),
-        })),
-        { id: 'save', label: '現在の入力をテンプレートに保存', icon: addIcon, reorderable: false },
-        { id: 'organize', label: 'テンプレートを整理', icon: folderIcon, reorderable: false },
-      ]);
+      const library = readTransactionTemplateLibrary();
+      const picked = await pickOne('取引テンプレート', templatePickerOptions(library),
+        library.folders.length ? {
+          onDrop: (id, target) => {
+            try {
+              const item = readTransactionTemplateLibrary().templates.find((template) => template.id === id);
+              const destination = target === unfiled ? undefined : target;
+              if (!item || item.folderId === destination) return null;
+              moveTransactionTemplate(id, destination);
+              return templatePickerOptions(readTransactionTemplateLibrary());
+            } catch {
+              Alert.alert('テンプレートを移動できませんでした');
+              return null;
+            }
+          },
+        } : undefined);
+      if (!picked) return;
+      const current = readTransactionTemplateLibrary();
+      const { templates, folders } = current;
+      const options = templateChoices(current);
       if (picked === 'save') {
         const destination = options.length ? await pickOne('テンプレートの保存先', [
           { id: 'new', label: '新しいテンプレートとして保存', icon: addIcon, reorderable: false },
@@ -67,22 +98,14 @@ export function TransactionTemplates({ fields, name, onApply }: {
       }
       if (picked === 'organize') {
         const actions: PickOption[] = [{ id: 'create-folder', label: 'フォルダを作成', icon: addIcon }];
-        if (options.length && folders.length) actions.push({ id: 'move', label: 'テンプレートをフォルダに移動', icon: folderIcon });
         if (options.length) actions.push({ id: 'delete-template', label: 'テンプレートを削除', icon: deleteIcon });
         if (folders.length) actions.push({ id: 'delete-folder', label: 'フォルダを削除', icon: deleteIcon });
         const action = await pickOne('テンプレートを整理', actions);
         if (action === 'create-folder') setCreatingFolder(true);
-        if (action === 'move') {
-          const id = await pickOne('移動するテンプレート', options);
-          if (!id) return;
-          const destination = await pickOne('移動先のフォルダ', [
-            { id: 'unfiled', label: 'フォルダなし', icon: templateIcon }, ...folderOptions,
-          ]);
-          if (destination) moveTransactionTemplate(id, destination === 'unfiled' ? undefined : destination);
-        }
         if (action === 'delete-template' || action === 'delete-folder') {
           const folder = action === 'delete-folder';
           const choices = folder ? folders : templates;
+          const folderOptions = folders.map<PickOption>(({ id, name }) => ({ id, label: name, icon: folderIcon }));
           const id = await pickOne(folder ? '削除するフォルダ' : '削除するテンプレート', folder ? folderOptions : options);
           const item = choices.find((choice) => choice.id === id);
           if (item) setPendingDeletion({ ...item, folder });
