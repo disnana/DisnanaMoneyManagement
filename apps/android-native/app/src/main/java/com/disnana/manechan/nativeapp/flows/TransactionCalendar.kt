@@ -20,6 +20,8 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -163,8 +165,15 @@ private fun CalendarCell(
 
 @Composable
 private fun CalendarAmount(text: String, color: Color) {
-    Text(text, Modifier.fillMaxWidth(), color = color, maxLines = 1, overflow = TextOverflow.Ellipsis,
-        style = TextStyle(textAlign = TextAlign.Right, fontSize = 11.sp, lineHeight = 13.sp, fontFeatureSettings = "tnum"))
+    BasicText(
+        text,
+        Modifier.fillMaxWidth(),
+        style = TextStyle(color = color, textAlign = TextAlign.Right, fontSize = 11.sp, lineHeight = 13.sp,
+            fontFeatureSettings = "tnum"),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        autoSize = TextAutoSize.StepBased(7.7.sp, 11.sp, 0.3.sp),
+    )
 }
 
 private fun Modifier.calendarRules(color: Color, right: Boolean): Modifier = drawWithContent {

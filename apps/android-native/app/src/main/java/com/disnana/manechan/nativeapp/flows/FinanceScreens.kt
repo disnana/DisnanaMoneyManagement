@@ -26,6 +26,8 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -180,14 +182,18 @@ internal fun HomeScreen(
                             }
                         }
                     }
-                    Text(
+                    BasicText(
                         if (hidden) "¥・・・・・・" else yen(total),
                         modifier = Modifier.fillMaxWidth().semantics {
                             if (hidden) contentDescription = "総資産は非表示"
                         },
-                        color = if (hidden) palette.onSurface else amountColor(total),
-                        fontSize = 37.sp, lineHeight = 47.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis, style = TextStyle(fontFeatureSettings = "tnum"),
+                        style = TextStyle(
+                            color = if (hidden) palette.onSurface else amountColor(total),
+                            fontSize = 37.sp, lineHeight = 47.sp, fontWeight = FontWeight.ExtraBold, fontFeatureSettings = "tnum",
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        autoSize = TextAutoSize.StepBased(12.sp, 37.sp, 0.25.sp),
                     )
                 }
             }
