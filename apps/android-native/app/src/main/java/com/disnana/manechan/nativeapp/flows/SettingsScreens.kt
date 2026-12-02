@@ -48,7 +48,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.disnana.manechan.nativeapp.data.FinanceDomain
 import com.disnana.manechan.nativeapp.data.FinanceRepository
 import kotlinx.coroutines.Dispatchers
@@ -538,21 +540,9 @@ private fun LedgerColorDot(value: String) {
 
 @Composable
 internal fun SettingsTitle(title: String, onBack: () -> Unit, action: @Composable RowScope.() -> Unit = {}) {
-    val shape = RoundedCornerShape(10.dp)
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier.size(48.dp).clickable(role = Role.Button, onClick = onBack)
-                .semantics { contentDescription = "戻る" },
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(
-                Modifier.size(34.dp).border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("←", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleMedium)
-            }
-        }
-        Text(title, Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.headlineSmall)
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+        ManeBackButton(onBack)
+        Text(title, Modifier.weight(1f).padding(start = 8.dp), fontSize = 20.sp, fontWeight = FontWeight.Medium)
         action()
     }
 }

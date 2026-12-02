@@ -4,6 +4,7 @@ import android.content.SharedPreferences
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,15 +19,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -50,7 +54,10 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.disnana.manechan.nativeapp.R
 import org.json.JSONObject
 
 private const val startGuideDone = "startGuideDone"
@@ -64,42 +71,38 @@ internal fun finishNativeGuide(preferences: SharedPreferences) {
     }
 }
 
-/** Keys are `<topic>/<step>`, such as `vibration/1`. Each light/dark pair uses the native screen. */
-internal data class NativeGuideImage(@DrawableRes val light: Int, @DrawableRes val dark: Int)
+private data class GuideStep(val instruction: String, @DrawableRes val light: Int, @DrawableRes val dark: Int)
 
-private data class GuideStep(val instruction: String, val location: String, val destination: String)
-
-private data class GuideTopic(val title: String, val listTitle: String, val steps: List<GuideStep>)
+private data class GuideTopic(val title: String, val listTitle: String, @DrawableRes val icon: Int, val steps: List<GuideStep>)
 
 private val topics = mapOf(
-    "record" to GuideTopic("支出や収入を記録する", "取引を記録", listOf(
-        GuideStep("どのタブからでも、画面下の中央にある＋を押します。", "画面下のタブ", "ホーム　取引　＋　分析　口座"),
+    "record" to GuideTopic("支出や収入を記録する", "取引を記録", R.drawable.guide_add, listOf(
+        GuideStep("どのタブからでも、画面下の中央にある＋を押します。", R.drawable.guide_record, R.drawable.guide_record_dark),
     )),
-    "vibration" to GuideTopic("操作時の振動を止める", "振動をオフ", listOf(
-        GuideStep("ホームの右上にある歯車を押す", "ホーム", "右上の設定 ⚙"),
-        GuideStep("設定の「操作」で「操作時の振動」をオフにする", "設定 → 操作", "操作時の振動 → オフ"),
+    "vibration" to GuideTopic("操作時の振動を止める", "振動をオフ", R.drawable.guide_vibration, listOf(
+        GuideStep("ホームの右上にある歯車を押す", R.drawable.guide_settings_open, R.drawable.guide_settings_open_dark),
+        GuideStep("設定の「操作」で「操作時の振動」をオフにする", R.drawable.guide_settings_vibration_off, R.drawable.guide_settings_vibration_off_dark),
     )),
-    "analysis" to GuideTopic("支出の内訳を見る", "支出の内訳", listOf(
-        GuideStep("画面下の「分析」を押すと、カテゴリ別の支出を確認できます。", "分析", "支出内訳 → カテゴリ別"),
+    "analysis" to GuideTopic("支出の内訳を見る", "支出の内訳", R.drawable.guide_pie_chart, listOf(
+        GuideStep("画面下の「分析」を押すと、カテゴリ別の支出を確認できます。", R.drawable.guide_analysis, R.drawable.guide_analysis_dark),
     )),
-    "card" to GuideTopic("カードの未払い・ポイントを確認", "カード未払い・ポイント", listOf(
-        GuideStep("未払いは「口座」でカードを選んで確認できます。ポイント払いは支出入力の「うちポイント充当」に記録します。",
-            "口座 → カード", "支出を記録 → うちポイント充当"),
+    "card" to GuideTopic("カードの未払い・ポイントを確認", "カード未払い・ポイント", R.drawable.guide_credit_card, listOf(
+        GuideStep("未払いは「口座」でカードを選んで確認できます。ポイント払いは支出入力の「うちポイント充当」に記録します。", R.drawable.guide_card, R.drawable.guide_card_dark),
     )),
-    "savings" to GuideTopic("貯金目標を立てる", "貯金目標", listOf(
-        GuideStep("ホーム右上の「予算・計画」を開き、「貯金目標」を選びます。", "予算・計画", "貯金目標"),
+    "savings" to GuideTopic("貯金目標を立てる", "貯金目標", R.drawable.guide_flag, listOf(
+        GuideStep("ホーム右上の「予算・計画」を開き、「貯金目標」を選びます。", R.drawable.guide_savings, R.drawable.guide_savings_dark),
     )),
-    "search" to GuideTopic("過去の取引を探す", "取引を検索", listOf(
-        GuideStep("画面下の「取引」を開き、右上の虫眼鏡を押します。", "取引", "右上の検索"),
+    "search" to GuideTopic("過去の取引を探す", "取引を検索", R.drawable.guide_search, listOf(
+        GuideStep("画面下の「取引」を開き、右上の虫眼鏡を押します。", R.drawable.guide_transaction_search, R.drawable.guide_transaction_search_dark),
     )),
-    "planning" to GuideTopic("予算や買い物を計画する", "予算・買い物試算", listOf(
-        GuideStep("ホーム右上の「予算・計画」を開き、「予算」か「購入予定」を選びます。", "予算・計画", "予算・貯金目標・購入予定"),
+    "planning" to GuideTopic("予算や買い物を計画する", "予算・買い物試算", R.drawable.guide_calendar_month, listOf(
+        GuideStep("ホーム右上の「予算・計画」を開き、「予算」か「購入予定」を選びます。", R.drawable.guide_planning, R.drawable.guide_planning_dark),
     )),
-    "categories" to GuideTopic("カテゴリ・家計グループを変える", "カテゴリ・家計グループ", listOf(
-        GuideStep("ホーム右上の歯車を押し、設定の「事業・精算」を探します。", "設定 → 事業・精算", "カテゴリ・家計グループ"),
+    "categories" to GuideTopic("カテゴリ・家計グループを変える", "カテゴリ・家計グループ", R.drawable.guide_label, listOf(
+        GuideStep("ホーム右上の歯車を押し、設定の「事業・精算」を探します。", R.drawable.guide_categories_ledgers, R.drawable.guide_categories_ledgers_dark),
     )),
-    "backups" to GuideTopic("バックアップ・CSVを取り込む", "バックアップ・CSV取り込み", listOf(
-        GuideStep("ホーム右上の歯車を押し、設定から「データ管理」を開きます。", "設定", "データ管理 → ファイルを選択"),
+    "backups" to GuideTopic("バックアップ・CSVを取り込む", "バックアップ・CSV取り込み", R.drawable.guide_file_download, listOf(
+        GuideStep("ホーム右上の歯車を押し、設定から「データ管理」を開きます。", R.drawable.guide_data_management, R.drawable.guide_data_management_dark),
     )),
 )
 
@@ -114,7 +117,6 @@ private val topicGroups = listOf(
 internal fun NativeGuide(
     review: Boolean,
     onClose: () -> Unit,
-    images: Map<String, NativeGuideImage> = emptyMap(),
     modifier: Modifier = Modifier,
 ) {
     var index by rememberSaveable(review) { mutableStateOf(0) }
@@ -140,8 +142,9 @@ internal fun NativeGuide(
             Modifier.widthIn(max = 480.dp).fillMaxSize().padding(horizontal = if (review && topic == null) 16.dp else 24.dp),
         ) {
             when {
-                preview != null -> SettingsTitle("画面の拡大", ::back)
-                review && topic == null -> SettingsTitle("使い方", ::back)
+                preview != null || (review && topic == null) -> Box(Modifier.padding(top = 6.dp)) {
+                    ManeBackButton(::back, label = if (preview != null) "手順へ戻る" else "設定へ戻る")
+                }
                 !review -> Row(
                     Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -157,9 +160,9 @@ internal fun NativeGuide(
                         Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Text(preview.instruction, style = MaterialTheme.typography.titleLarge,
+                        Text(preview.instruction, fontSize = 18.sp, fontWeight = FontWeight.Bold,
                             modifier = Modifier.semantics { heading() })
-                        NativeGuideVisual(preview, images["$topicId/$previewIndex"], dark, Modifier.fillMaxWidth())
+                        NativeGuideVisual(preview, dark, Modifier.fillMaxWidth(), corner = 14.dp)
                     }
                 }
                 topic != null && topicId != null -> {
@@ -168,19 +171,19 @@ internal fun NativeGuide(
                             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            Text(topic.title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
+                            Text(topic.title, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold,
                                 modifier = Modifier.semantics { heading() })
                             BoxWithConstraints(Modifier.fillMaxWidth()) {
                                 // Outer padding is 48 dp, so 312 dp inside matches a 360 dp device.
                                 val sideBySide = maxWidth >= 312.dp && fontScale < 1.3f && topic.steps.size == 2
                                 if (sideBySide) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     topic.steps.forEachIndexed { position, step ->
-                                        NativeGuideStep(step, position, topic.steps.size, images["$topicId/$position"], dark,
+                                        NativeGuideStep(step, position, topic.steps.size, dark,
                                             Modifier.weight(1f), onExpand = { previewIndex = position }, alignInstructions = true)
                                     }
                                 } else Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     topic.steps.forEachIndexed { position, step ->
-                                        NativeGuideStep(step, position, topic.steps.size, images["$topicId/$position"], dark,
+                                        NativeGuideStep(step, position, topic.steps.size, dark,
                                             Modifier.fillMaxWidth(), onExpand = { previewIndex = position })
                                     }
                                 }
@@ -206,23 +209,36 @@ internal fun NativeGuide(
                     Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
+                    Text("使い方", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.semantics { heading() })
                     topicGroups.forEach { (title, ids) ->
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.semantics { heading() })
+                            Text(title, Modifier.padding(horizontal = 4.dp).semantics { heading() },
+                                fontSize = 17.sp, fontWeight = FontWeight.Bold)
                             Card(
                                 shape = RoundedCornerShape(20.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                             ) {
-                                ids.forEach { id ->
+                                ids.forEachIndexed { index, id ->
+                                    if (index > 0 && dark) HorizontalDivider(Modifier.padding(start = 16.dp),
+                                        thickness = Dp.Hairline, color = MaterialTheme.colorScheme.outlineVariant)
+                                    val item = topics.getValue(id)
                                     Row(
-                                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                        Modifier.fillMaxWidth().heightIn(min = 52.dp)
                                             .clickable(role = Role.Button) { reviewedTopic = id }
-                                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Text(topics.getValue(id).listTitle, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                                        Text("›", Modifier.clearAndSetSemantics {}, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        val colors = MaterialTheme.colorScheme
+                                        Box(Modifier.size(32.dp).background(colors.primary.copy(alpha = 36f / 255f), CircleShape),
+                                            contentAlignment = Alignment.Center) {
+                                            Icon(painterResource(item.icon), contentDescription = null,
+                                                modifier = Modifier.size(15.36.dp), tint = colors.primary)
+                                        }
+                                        Text(item.listTitle, Modifier.weight(1f), fontSize = 16.sp,
+                                            fontWeight = FontWeight.SemiBold, maxLines = 2)
+                                        Icon(painterResource(R.drawable.guide_chevron_right), contentDescription = null,
+                                            modifier = Modifier.size(14.dp), tint = colors.onSurfaceVariant)
                                     }
                                 }
                             }
@@ -239,7 +255,6 @@ private fun NativeGuideStep(
     step: GuideStep,
     index: Int,
     count: Int,
-    image: NativeGuideImage?,
     dark: Boolean,
     modifier: Modifier,
     onExpand: () -> Unit,
@@ -249,7 +264,7 @@ private fun NativeGuideStep(
         Text(
             (if (count > 1) "${index + 1}. " else "") + step.instruction,
             Modifier.fillMaxWidth().then(if (alignInstructions) Modifier.heightIn(min = 48.dp) else Modifier),
-            style = MaterialTheme.typography.bodyLarge,
+            fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold,
         )
         val shape = RoundedCornerShape(12.dp)
         Box(
@@ -257,28 +272,15 @@ private fun NativeGuideStep(
                 .clickable(role = Role.Button, onClick = onExpand)
                 .semantics { contentDescription = "画面を拡大：${step.instruction}" },
         ) {
-            NativeGuideVisual(step, image, dark, Modifier.fillMaxWidth().clearAndSetSemantics {})
+            NativeGuideVisual(step, dark, Modifier.fillMaxWidth().clearAndSetSemantics {})
         }
     }
 }
 
 @Composable
-private fun NativeGuideVisual(step: GuideStep, image: NativeGuideImage?, dark: Boolean, modifier: Modifier) {
-    if (image != null) {
-        Image(
-            painterResource(if (dark) image.dark else image.light), contentDescription = null,
-            modifier = modifier.aspectRatio(390f / 844f).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Fit,
-        )
-    } else {
-        OutlinedCard(
-            modifier = modifier.heightIn(min = 100.dp), shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-        ) {
-            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                Text("操作の位置", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
-                Text(step.location, style = MaterialTheme.typography.titleSmall)
-                Text(step.destination, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium)
-            }
-        }
-    }
+private fun NativeGuideVisual(step: GuideStep, dark: Boolean, modifier: Modifier, corner: Dp = 12.dp) {
+    Image(
+        painterResource(if (dark) step.dark else step.light), contentDescription = null,
+        modifier = modifier.aspectRatio(390f / 844f).clip(RoundedCornerShape(corner)), contentScale = ContentScale.Fit,
+    )
 }

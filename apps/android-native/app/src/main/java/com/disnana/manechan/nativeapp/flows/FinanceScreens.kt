@@ -952,7 +952,7 @@ internal fun FinanceToolbar(title: String, onBack: (() -> Unit)? = null, actions
         Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (onBack != null) FinanceIconAction("戻る", Glyph.Back, onBack, outlined = false)
+        if (onBack != null) ManeBackButton(onBack, outlined = false)
         Text(title, Modifier.weight(1f).padding(start = if (onBack == null) 4.dp else 6.dp).semantics { heading() },
             maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 20.sp, fontWeight = FontWeight.Medium)
         actions()
@@ -1070,7 +1070,7 @@ private fun Color.over(background: Color): Color = Color(
     blue * alpha + background.blue * (1 - alpha),
 )
 
-internal enum class Glyph { Back, Left, Right, Down, Check, Delete, Settings, Search, Calendar, List, Receipt,
+internal enum class Glyph { Left, Right, Down, Check, Delete, Settings, Search, Calendar, List, Receipt,
     Wallet, Bank, Card, Visibility, VisibilityOff, Food, Money, Transfer, Group, Plan, Text, Yen, Attachment }
 
 @Composable
@@ -1110,10 +1110,7 @@ internal fun FinanceGlyph(glyph: Glyph, tint: Color, modifier: Modifier = Modifi
         fun rect(x: Int, y: Int, w: Int, h: Int, radius: Float = 2f) =
             drawRoundRect(tint, point(x.toFloat(), y.toFloat()), Size(w * unit, h * unit), CornerRadius(radius * unit), style = Stroke(1.7f * unit))
         when (glyph) {
-            Glyph.Left, Glyph.Back -> {
-                line(14, 5, 7, 12); line(7, 12, 14, 19)
-                if (glyph == Glyph.Back) line(7, 12, 21, 12)
-            }
+            Glyph.Left -> { line(14, 5, 7, 12); line(7, 12, 14, 19) }
             Glyph.Right -> { line(9, 5, 16, 12); line(16, 12, 9, 19) }
             Glyph.Down -> { line(5, 9, 12, 16); line(12, 16, 19, 9) }
             Glyph.Check -> { line(4, 12, 9, 17); line(9, 17, 20, 6) }

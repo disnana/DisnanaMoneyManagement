@@ -1,8 +1,9 @@
-Material Symbols for Android tabs (subset of 400Regular)
+Material Symbols for Android tabs, help topics, and back arrow (400Regular)
 
 Copyright 2026 Google LLC. All Rights Reserved.
 
-Modified for this app to retain five glyphs and remove the unused layout features.
+Modified for this app to retain five tab glyphs and remove the unused layout features.
+The help topic and arrow_back glyphs are converted separately to Android vector resources.
 
 
                                  Apache License
