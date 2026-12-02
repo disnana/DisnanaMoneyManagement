@@ -34,6 +34,7 @@ class Android:
         dump_error = ""
         for _ in range(8):
             try:
+                self.shell("rm", "-f", "/data/local/tmp/mane-nav.xml")
                 self.shell("uiautomator", "dump", "/data/local/tmp/mane-nav.xml")
                 raw = self.run("exec-out", "cat", "/data/local/tmp/mane-nav.xml", timeout=12)
                 visible = [node.attrib for node in ET.fromstring(raw).iter("node")]
@@ -146,7 +147,12 @@ def check_navigation(android, today):
     android.tap(calendar, target, prefix=True)
 
     def selected_day(nodes):
-        return any(has(node, target, True) and node.get("selected") == "true" and rect(node) for node in nodes)
+        # API 29 can expose Compose selection as checked. The selected date also appears
+        # as the heading above its transactions, separate from the grid cell description.
+        return any(rect(node) and (
+            node.get("text", "").startswith(target) or
+            has(node, target, True) and (node.get("selected") == "true" or node.get("checked") == "true")
+        ) for node in nodes)
 
     calendar = android.wait_for("selected calendar date", selected_day)
     android.tap(calendar, "収支を記録")

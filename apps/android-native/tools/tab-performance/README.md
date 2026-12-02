@@ -40,6 +40,8 @@ cargo run --locked --release --no-default-features --example large_ledger -- 100
 
 専用ブランチの `Native Android 10 navigation` は、KVMつきのAPI 29エミュレーターと合成取引100件でNative版の画面操作を確認する。4タブの遷移、直接選択による当月への切り替え、取引絞り込み・スクロール位置・選択日の復帰を確認する。Expoの基準コードに合わせ、直接選択時も取引種別の絞り込みを保持する。ローカルで同じ検証を行う場合は、720×1600、320 dpiの新規オフラインAPI 29エミュレーターで `python3 tools/tab-performance/android10_navigation.py --serial emulator-5554 app/build/outputs/apk/debug/app-debug.apk` を実行する。アプリのインストールと合成SQLiteデータの投入は検証スクリプトが行う。
 
+デバッグビルド `d09d734` で4タブの遷移と、直接選択による当月への切り替えを確認した。取引を支出に絞ってスクロールし、分析へ移ってからAndroidの戻る操作を使うと、支出の絞り込みと表示中の行の位置（誤差3 px以内）が復元された。カレンダーの選択日の確認は、画面上の見出しも使う検証に更新した。[Android 10の実行ログ](https://github.com/disnana/DisnanaMoneyManagement/actions/runs/46867031349/attempts/2)
+
 ## Androidでフレーム時間を比較する
 
 合成データはこのコマンドで作る。`--sqlite` を省くと両版が読み込めるJSONバックアップになる。端末の現在月と日付を指定し、同じ出力を両版の検証用データとして使う。
