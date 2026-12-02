@@ -52,6 +52,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
 import com.disnana.manechan.nativeapp.data.FinanceDomain
 import com.disnana.manechan.nativeapp.data.FinanceRepository
 import kotlinx.coroutines.CancellationException
@@ -63,6 +65,7 @@ import org.json.JSONObject
 import java.text.NumberFormat
 import java.time.YearMonth
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.text.Normalizer
 import java.util.Locale
 import java.util.UUID
@@ -431,6 +434,7 @@ internal fun AnalyticsCard(content: @Composable ColumnScope.() -> Unit) {
 
 private enum class PlanningMode(val label: String) { Budget("予算"), Savings("貯金"), Purchase("買い物試算") }
 private val planningModes = PlanningMode.entries.map { it.name to it.label }
+private val savingsDateLabel = DateTimeFormatter.ofPattern("uuuu年M月d日")
 
 @Composable
 fun PlanningScreen(
@@ -459,7 +463,7 @@ fun PlanningScreen(
     val monthKey = remember(month) { runCatching { YearMonth.parse(month) }.getOrElse { YearMonth.now() } }
     val planningHeader: @Composable (Boolean, () -> Unit) -> Unit = { enabled, add ->
         SettingsTitle("予算・計画", { if (enabled) onBack() }) {
-            TextButton(onClick = add, enabled = enabled) { Text("追加") }
+            if (mode != PlanningMode.Savings) TextButton(onClick = add, enabled = enabled) { Text("追加") }
         }
         if (onLedgerChange != null) AnalyticsLedgerFilter(state, ledgerId, { if (enabled) onLedgerChange(it) })
         FinanceSegment(planningModes, modeKey, enabled = enabled) { modeKey = it }
@@ -471,7 +475,7 @@ fun PlanningScreen(
     val allBudgets = FinanceDomain.rows(state, "budgets")
     val allGoals = FinanceDomain.rows(state, "savingsGoals")
     val budgets = allBudgets.filter { FinanceDomain.string(it, "ledgerId") == ledgerId }
-    val goals = allGoals.filter { FinanceDomain.string(it, "ledgerId") == ledgerId }
+    val goals = allGoals.filter { ledgerId == null || FinanceDomain.string(it, "ledgerId") == ledgerId }
     val spending = remember(state, ledgerId, monthKey) {
         analyticsEntries(state, ledgerId)
             .filter { it.kind == "expense" && it.month == monthKey.toString() }
@@ -563,28 +567,36 @@ fun PlanningScreen(
                 }
             }
         } else {
-            if (goals.isEmpty()) item { AnalyticsEmpty("貯金目標がまだありません") }
-            items(goals, key = { it.optString("id") }) { row ->
-                val target = row.optDouble("targetAmount", 0.0)
-                val current = row.optDouble("currentAmount", 0.0)
+            item {
+                val saved = goals.sumOf { it.amount("currentAmount") }
+                val achieved = goals.count { it.amount("currentAmount") >= it.amount("targetAmount") }
                 AnalyticsCard {
-                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(row.optString("title"), style = MaterialTheme.typography.titleMedium)
-                        Text("${analyticsMoney(current)} / ${analyticsMoney(target)}")
-                        PlanningProgress(current, target)
-                        FinanceDomain.string(row, "targetDate")?.let {
-                            Text("目標日 $it", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        if (row.optDouble("monthlyContribution", 0.0) > 0) {
-                            Text("毎月の積立予定 ${analyticsMoney(row.optDouble("monthlyContribution"))}",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = { openGoal(row) }) { Text("編集") }
-                            TextButton(onClick = { openGoal(row, contribution = true) }) { Text("積立を記録") }
-                        }
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("貯めた金額", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text(analyticsMoney(saved), fontSize = 30.sp, fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.secondary)
+                        Text("達成 $achieved / ${goals.size} 件", fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
+            }
+            item {
+                if (goals.isEmpty()) FinanceSection("貯金目標")
+                else FinanceSection("貯金目標", "目標を追加") { openGoal() }
+            }
+            if (goals.isEmpty()) item {
+                AnalyticsCard {
+                    Column(
+                        Modifier.fillMaxWidth().clickable(role = Role.Button) { openGoal() }.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text("貯金目標を追加", fontWeight = FontWeight.SemiBold)
+                        Text("目標額を決めて、積立を記録", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                    }
+                }
+            }
+            items(goals, key = { it.optString("id") }) { row ->
+                SavingsGoalCard(row, onEdit = { openGoal(row) }, onDeposit = { openGoal(row, contribution = true) })
             }
         }
     }
@@ -707,9 +719,65 @@ fun PlanningScreen(
 }
 
 @Composable
-private fun PlanningProgress(amount: Double, target: Double) {
+private fun SavingsGoalCard(row: JSONObject, onEdit: () -> Unit, onDeposit: () -> Unit) {
+    val target = row.amount("targetAmount")
+    val current = row.amount("currentAmount")
+    val contribution = row.amount("monthlyContribution")
+    val deadline = FinanceDomain.string(row, "targetDate")
+    val today = LocalDate.now()
+    val plan = remember(target, current, contribution, deadline, today) {
+        planSavings(target, current, contribution, deadline, today)
+    }
+    val displayedDeadline = remember(deadline) {
+        deadline?.let { runCatching { LocalDate.parse(it).format(savingsDateLabel) }.getOrDefault(it) }
+    }
+    val palette = MaterialTheme.colorScheme
+    val warning = if (plan.overdue) palette.error else palette.onSurface
+    AnalyticsCard {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FinanceBadge(Glyph.Plan)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(row.field("title"), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    displayedDeadline?.let { Text("目標日 $it", color = palette.onSurfaceVariant, fontSize = 12.sp) }
+                }
+                TextButton(onClick = onEdit) { Text("編集") }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom) {
+                Text(analyticsMoney(current), color = palette.secondary, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold)
+                Text("目標 ${analyticsMoney(target)}", color = palette.onSurfaceVariant, fontSize = 13.sp)
+            }
+            PlanningProgress(current, target, if (plan.overdue) palette.error else palette.primary)
+            val remaining = if (plan.remaining > 0) "残り ${analyticsMoney(plan.remaining)}" else "目標達成"
+            Text(remaining + if (plan.overdue) " · 目標日を経過" else "", color = warning, fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold)
+            if (plan.remaining > 0) {
+                plan.monthlyRequired?.let { required ->
+                    val shortfall = plan.monthlyShortfall ?: 0.0
+                    val shortage = if (shortfall > 0 && contribution > 0) {
+                        " · 積立予定より月 ${analyticsMoney(shortfall)} 不足"
+                    } else ""
+                    Text("目標日まで月 ${analyticsMoney(required)}$shortage",
+                        color = if (shortfall > 0) palette.error else palette.onSurfaceVariant, fontSize = 13.sp)
+                }
+                plan.monthsToGoal?.let {
+                    Text("毎月 ${analyticsMoney(contribution)} の予定 · あと $it か月",
+                        color = palette.onSurfaceVariant, fontSize = 13.sp)
+                }
+            }
+            TextButton(onClick = onDeposit, modifier = Modifier.fillMaxWidth()) { Text("積立を記録") }
+        }
+    }
+}
+
+@Composable
+private fun PlanningProgress(
+    amount: Double,
+    target: Double,
+    color: Color = if (amount > target) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+) {
     val share = if (target > 0) (amount / target).coerceIn(0.0, 1.0).toFloat() else 0f
-    val color = if (amount > target) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
     Box(
         Modifier.fillMaxWidth().height(6.dp)
             .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(100)),

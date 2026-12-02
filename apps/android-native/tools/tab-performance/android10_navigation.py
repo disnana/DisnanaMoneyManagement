@@ -276,7 +276,7 @@ def check_planning_modes(android, today):
                               ("予算", "貯金", "買い物試算", month)))
     android.tap(budget, "貯金")
     savings = android.wait_for("Savings without month selector", lambda nodes:
-                               shown(nodes, "貯金目標がまだありません") and not shown(nodes, month))
+                               shown(nodes, "貯金目標を追加") and not shown(nodes, month))
     android.tap(savings, "買い物試算")
     android.wait_for("Purchase planning with month selector", lambda nodes:
                      shown(nodes, "購入候補を追加") and shown(nodes, month))
