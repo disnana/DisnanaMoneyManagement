@@ -8,10 +8,11 @@ import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
-import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.File
+import java.io.FilterInputStream
 import java.io.InputStream
+import java.io.InputStreamReader
 import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
@@ -908,20 +909,38 @@ class FinanceRepository(context: Context) : Closeable {
             require(it == null || it.length <= 16 * 1024) { FinanceDomain.invalidData }
         }
 
-        private fun decodeUtf8(bytes: ByteArray): String = Charsets.UTF_8.newDecoder()
+        private fun utf8Decoder() = Charsets.UTF_8.newDecoder()
             .onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
-            .decode(ByteBuffer.wrap(bytes)).toString()
+
+        private fun decodeUtf8(bytes: ByteArray): String = utf8Decoder().decode(ByteBuffer.wrap(bytes)).toString()
 
         private fun readBounded(source: InputStream): String {
-            val data = ByteArrayOutputStream()
-            val bytes = ByteArray(64 * 1024)
-            while (true) {
-                val read = source.read(bytes)
-                if (read < 0) break
-                require(read <= maxBackupBytes - data.size()) { backupTooLarge }
-                if (read > 0) data.write(bytes, 0, read)
+            val bounded = object : FilterInputStream(source) {
+                private var remaining = maxBackupBytes
+
+                override fun read(): Int = super.read().also { value ->
+                    if (value >= 0) {
+                        require(remaining > 0) { backupTooLarge }
+                        remaining--
+                    }
+                }
+
+                override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+                    val count = super.read(bytes, offset, minOf(length, remaining + 1))
+                    require(count <= remaining) { backupTooLarge }
+                    if (count > 0) remaining -= count
+                    return count
+                }
             }
-            return decodeUtf8(data.toByteArray()).removePrefix("\uFEFF")
+            val reader = InputStreamReader(bounded, utf8Decoder())
+            val text = StringBuilder()
+            val buffer = CharArray(8 * 1024)
+            while (true) {
+                val count = reader.read(buffer)
+                if (count < 0) break
+                text.append(buffer, 0, count)
+            }
+            return text.toString().removePrefix("\uFEFF")
         }
     }
 }
