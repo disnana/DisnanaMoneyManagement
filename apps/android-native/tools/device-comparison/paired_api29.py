@@ -1,6 +1,7 @@
 """Provision and measure two release builds on the workflow's disposable API 29 guest."""
 
 import argparse
+import csv
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -202,6 +203,14 @@ def main():
     for name in ("manifest.json", "samples.csv", "tabs.csv"):
         print(name, flush=True)
         print((evidence / name).read_text(), flush=True)
+    with (evidence / "samples.csv").open(newline="") as file:
+        missing_cpu = {}
+        for row in csv.DictReader(file):
+            if row["status"] == "ok" and not row["idle_cpu_percent"]:
+                missing_cpu.setdefault(row["variant"], row["capture"])
+    for variant, capture in missing_cpu.items():
+        raw = (evidence / f"{capture}-idle-cpu.txt").read_text()
+        print(f"CPU diagnostic for {variant}: {raw[:1600] or '(empty top output)'}", flush=True)
     screenshots = args.output / "screenshots"
     capture_screens(android, EXPO, expo_points, screenshots / "expo")
     capture_screens(android, NATIVE, native_points, screenshots / "native")

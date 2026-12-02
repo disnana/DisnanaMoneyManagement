@@ -50,7 +50,8 @@ def idle_cpu_percent(top, pids):
     lines = top.splitlines()
     headers = []
     for index, line in enumerate(lines):
-        columns = [column.strip("[]").upper() for column in line.split()]
+        # API 29 toybox replaces the spaces around the sorted column with brackets.
+        columns = re.split(r"[\s\[\]]+", line.strip().upper())
         if columns[:1] != ["PID"]:
             continue
         cpu = next((offset for offset, column in enumerate(columns) if column in ("%CPU", "CPU%")), None)
