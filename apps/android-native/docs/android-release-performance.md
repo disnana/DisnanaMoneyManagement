@@ -99,3 +99,26 @@ CPUは画面表示後に短時間だけ採取した値です。0.0%はその採�
 各区間のフレーム時間p95の中央値です。Nativeは全セル6試行、Expoは取引・分析の初回が6試行で他は5試行です。実行間の変動が大きく、この試験と前回の数値を比較して変更単体の効果は判断できません。同じ実行の取引タブ初回ではNativeの6試行全てが250〜350 msでした。取引の初回描画は次の計測の主要項目です。購入・バックアップ・画像処理の同条件計測と最終ビルドの測定も残っています。
 
 [再計測ログ](https://github.com/disnana/DisnanaMoneyManagement/actions/runs/46880079027)
+
+## 取引の月別表示データを再利用した版
+
+Native `276f773` では、同じ1,000件の合成取引を読み込み、Expo `f5aeeab` とNativeを同じAPI 29環境で6組ずつ計測しました。Nativeは日別の金額・件数とカテゴリの表示データを事前に用意し、取引一覧とカレンダーで共有します。金額の桁区切り処理も再利用します。
+
+| 指標の中央値 | Expo | Native |
+| --- | ---: | ---: |
+| 新規プロセスの実画面が初めて描画されるまで | 970 ms | 573 ms |
+| 新規プロセスのPSS | 203.0 MiB | 93.5 MiB |
+| 同じプロセスで再表示したときのPSS | 145.2 MiB | 63.3 MiB |
+| 画面表示後の短時間のCPU、新規プロセス | 19% | 0% |
+| 画面表示後の短時間のCPU、同一プロセス | 15% | 0% |
+
+| タブの描画時間p95 | 初回 Expo | 初回 Native | 再訪 Expo | 再訪 Native |
+| --- | ---: | ---: | ---: | ---: |
+| 取引 | 150 ms | 150 ms | 200 ms | 46 ms |
+| 分析 | 450 ms | 48 ms | 300 ms | 27 ms |
+| 口座 | 23 ms | 35 ms | 22.5 ms | 23.5 ms |
+| ホーム | 45 ms | 43 ms | 47 ms | 38 ms |
+
+この実行のNative取引タブの初回p95は150〜200 ms、前回の実行では250〜350 msでした。今回の測定ではExpoも変動しており、改善幅を表示データの変更単体には帰属できません。Nativeの取引タブの初回は各試行2フレームです。同じプロセスでの再表示時刻はNativeで5試行の中央値174 ms、Expoでは時刻を取得できませんでした。操作中のCPUとRSSも未測定です。
+
+[CIログ](https://github.com/disnana/DisnanaMoneyManagement/actions/runs/46888634706) · [計測のCSV](https://github.com/disnana/DisnanaMoneyManagement/actions/runs/46888634706/artifacts/15610275600) · [同条件の画面画像](https://github.com/disnana/DisnanaMoneyManagement/actions/runs/46888634706/artifacts/15609736205)

@@ -126,7 +126,7 @@ internal fun AccountSummaryList(
         }
     } else FinanceCard(border = true) {
         if (accounts.isEmpty()) {
-            Text(empty, Modifier.fillMaxWidth().padding(14.dp), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text(empty, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 14.dp), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
         }
         accounts.forEachIndexed { index, account ->
             if (index > 0) FinanceDivider()

@@ -215,7 +215,7 @@ internal fun HomeScreen(
         }
         item {
             Column {
-                HomeSectionTitle("口座別残高", "口座を見る", onAccounts)
+                HomeSectionTitle("口座別残高", "口座を見る", onAction = onAccounts)
                 FinanceCard(border = true, homeStyle = true) {
                     val visible = if (revealAll) ordinaryAccounts else ordinaryAccounts.take(4)
                     if (visible.isEmpty()) EmptyFinanceRow("この家計グループに表示する口座がありません")
@@ -255,7 +255,7 @@ internal fun HomeScreen(
         }
         item {
             Column {
-                HomeSectionTitle("最近の取引", "すべて見る", onTransactions)
+                HomeSectionTitle("最近の取引", "すべて見る", onAction = onTransactions)
                 FinanceCard {
                     if (recent.isEmpty()) EmptyFinanceRow("この月の取引はまだありません")
                     recent.forEach { tx ->
@@ -460,7 +460,7 @@ internal fun AccountsScreen(
         if (!sorting) item {
             FinanceCard(fill = MaterialTheme.colorScheme.primaryContainer, border = true) {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                    Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("口座残高の合計", Modifier.weight(1f).semantics { heading() },
@@ -469,12 +469,12 @@ internal fun AccountsScreen(
                 }
             }
         }
-        item { HomeSectionTitle("口座", if (sorting) null else "口座を追加") { onEdit(null) } }
+        item { HomeSectionTitle("口座", if (sorting) null else "口座を追加", compact = true) { onEdit(null) } }
         item {
             AccountSummaryList(cashAccounts, names, balances, empty = "この家計グループに口座がありません",
                 sorting = sorting, enabled = !saving, onEdit = onEdit, allIds = allIds, onOrderChanged = { saveOrder(it) })
         }
-        item { HomeSectionTitle("カード", if (sorting || onAddCard == null) null else "カードを追加", onAddCard) }
+        item { HomeSectionTitle("カード", if (sorting || onAddCard == null) null else "カードを追加", compact = true, onAction = onAddCard) }
         item {
             AccountSummaryList(cards, names, balances, empty = "この家計グループにカードがありません",
                 sorting = sorting, enabled = !saving, onEdit = onEdit, allIds = allIds, onOrderChanged = { saveOrder(it) },
@@ -1453,7 +1453,9 @@ private fun HomeHeaderAction(label: String, settings: Boolean, onClick: () -> Un
 }
 
 @Composable
-private fun HomeSectionTitle(title: String, action: String? = null, onAction: (() -> Unit)? = null) {
+private fun HomeSectionTitle(
+    title: String, action: String? = null, compact: Boolean = false, onAction: (() -> Unit)? = null,
+) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
@@ -1464,7 +1466,7 @@ private fun HomeSectionTitle(title: String, action: String? = null, onAction: ((
         )
         if (action != null && onAction != null) {
             Box(
-                Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).clickable(role = Role.Button, onClick = onAction),
+                Modifier.heightIn(min = if (compact) 30.dp else 48.dp).widthIn(min = 48.dp).clickable(role = Role.Button, onClick = onAction),
                 contentAlignment = Alignment.CenterEnd,
             ) {
                 Text(action, color = MaterialTheme.colorScheme.primary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
