@@ -8,6 +8,7 @@ import com.disnana.manechan.nativeapp.data.FinanceConflictException
 import com.disnana.manechan.nativeapp.data.FinanceDomain
 import com.disnana.manechan.nativeapp.data.FinanceRepository
 import com.disnana.manechan.nativeapp.data.MonemyImport
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
@@ -84,7 +85,12 @@ class ProbeActivity : Activity() {
                 2026-12-05,支出,日用品,,1,再確認,
             """.trimIndent())
             val staleLedger = repository.previewMonemy(more, accountId)
-            val updated = repository.saveMetadata(JSONObject().put("testMarker", "changed"), imported)
+            val updated = repository.saveMetadata(
+                JSONObject().put("testMarker", "changed").put("transactions", JSONArray()), imported,
+            )
+            check(updated.getString("testMarker") == "changed")
+            check(updated.getJSONArray("transactions").toString() == imported.getJSONArray("transactions").toString())
+            check(repository.load().getJSONArray("transactions").toString() == imported.getJSONArray("transactions").toString())
             check(runCatching { repository.applyMonemy(staleLedger) }.exceptionOrNull() is FinanceConflictException)
             val staleGeneration = repository.previewMonemy(more, accountId)
             repository.restoreState(updated)
