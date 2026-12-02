@@ -30,6 +30,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -52,17 +53,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.PlatformTextInputInterceptor
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.disnana.manechan.nativeapp.R
@@ -82,6 +89,7 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.UUID
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 private val editorDateLabel = DateTimeFormatter.ofPattern("yyyy年M月d日（E）", Locale.JAPAN)
@@ -93,6 +101,10 @@ private val incomeTaxDescriptions = mapOf(
     "dividend" to "株式の配当や預貯金の利子をまとめて記録",
     "temporary" to "懸賞の賞金など、対価の性質を持たない一時的な所得",
     "non_taxable" to "非課税と確認した収入や贈与の記録用",
+)
+private val accountingSubjects = listOf(
+    "消耗品費", "通信費", "旅費交通費", "地代家賃", "水道光熱費", "接待交際費", "会議費",
+    "新聞図書費", "外注費", "広告宣伝費", "支払手数料", "損害保険料", "租税公課", "雑費",
 )
 private fun digits(value: String) = Normalizer.normalize(value, Normalizer.Form.NFKC)
     .filter { it in '0'..'9' }.take(16)
@@ -254,6 +266,10 @@ fun TransactionEditorScreen(
     var incomeTaxCategory by rememberSaveable(transactionId) { mutableStateOf(existing?.field("incomeTaxCategory").orEmpty()) }
     var withholding by rememberSaveable(transactionId) { mutableStateOf(existing?.previousAmount("withholdingTax").orEmpty()) }
     val selectedIncomeTaxCategory = incomeTaxCategory.ifEmpty { if (usage == "business") "business" else "" }
+    val initialBusinessRatio = existing?.previousAmount("businessRatio").orEmpty().ifEmpty { "100" }
+    var ratio by rememberSaveable(transactionId) { mutableStateOf(initialBusinessRatio) }
+    var subject by rememberSaveable(transactionId) { mutableStateOf(existing?.field("accountingSubject").orEmpty()) }
+    var counterparty by rememberSaveable(transactionId) { mutableStateOf(existing?.field("counterparty").orEmpty()) }
     var advance by rememberSaveable(transactionId) { mutableStateOf(existing?.optJSONObject("advance") != null) }
     var advanceFor by rememberSaveable(transactionId) { mutableStateOf(existing?.optJSONObject("advance")?.field("for").orEmpty()) }
     var choosing by remember { mutableStateOf<String?>(null) }
@@ -278,7 +294,11 @@ fun TransactionEditorScreen(
         else -> ""
     }
     val categories = FinanceDomain.categories(state, kind)
-    val categoryName = category.takeIf { it.isNotBlank() }?.let { FinanceDomain.category(state, it).field("name") }
+    val categoryDetails = category.takeIf { it.isNotBlank() }?.let { FinanceDomain.category(state, it) }
+    val categoryName = categoryDetails?.field("name")
+    val businessExpense = kind == "expense" && usage == "business" && !advance
+    val accountingSubject = subject.ifBlank { categoryDetails?.field("defaultAccountingSubject").orEmpty() }
+    val businessRatio = ratio.toDoubleOrNull()?.takeIf(Double::isFinite)?.coerceIn(0.0, 100.0)?.roundToInt() ?: 0
     val enteredPoints = enteredAmount(points, existing, "pointUsed")
     val paidPoints = enteredPoints?.toDouble() ?: 0.0
     val showPoints = kind == "expense" || kind == "transfer" && to?.field("type") == "credit"
@@ -325,6 +345,9 @@ fun TransactionEditorScreen(
         record.putAmountOrRemove("pointUsed", if (showPoints) enteredPoints else null)
         record.putOrRemove("incomeTaxCategory", if (kind == "income") selectedIncomeTaxCategory else "")
         record.putAmountOrRemove("withholdingTax", if (kind == "income") tax else null)
+        record.put("businessRatio", if (businessExpense) businessRatio else JSONObject.NULL)
+        record.putOrRemove("accountingSubject", if (businessExpense) accountingSubject else "")
+        record.putOrRemove("counterparty", counterparty.trim())
         record.putOrRemove("scope", if (kind == "expense" && advance) "personal" else usage)
         if (kind == "expense" && advance) {
             val data = record.optJSONObject("advance") ?: JSONObject()
@@ -434,6 +457,17 @@ fun TransactionEditorScreen(
                 FinanceInput("源泉徴収税額", withholding, { withholding = digits(it) }, Glyph.Text,
                     "明細に記載の税額", unit = "円", numeric = true, optional = true, iconResource = R.drawable.settings_description)
             }
+            if (usage == "business" && !businessExpense) TransactionCounterpartyField(counterparty) { counterparty = it }
+        }
+        if (businessExpense) {
+            BusinessExpenseBreakdown(accountingSubject, ratio, businessRatio,
+                enteredAmount(amount, existing, "amount")?.toDouble(), onSubject = {
+                    focus.clearFocus()
+                    choosing = "accountingSubject"
+                }, onRatio = { value ->
+                    ratio = digits(value).toLongOrNull()?.coerceAtMost(100L)?.toString().orEmpty()
+                },
+            ) { TransactionCounterpartyField(counterparty) { counterparty = it } }
         }
         if (kind == "expense") FinanceCard {
             FinanceSwitch("立て替え（あとで回収）", advance) { advance = it }
@@ -449,6 +483,8 @@ fun TransactionEditorScreen(
                         transferFee != existing.previousAmount("transferFee") || title != existing.field("title") ||
                         memo != existing.field("memo") || usage != existing.field("scope").ifBlank { "personal" } ||
                         incomeTaxCategory != existing.field("incomeTaxCategory") || withholding != existing.previousAmount("withholdingTax") ||
+                        ratio != initialBusinessRatio || subject != existing.field("accountingSubject") ||
+                        counterparty != existing.field("counterparty") ||
                         advance != (existing.optJSONObject("advance") != null) ||
                         advanceFor != existing.optJSONObject("advance")?.field("for").orEmpty()
                     if (changed) error = "変更を保存してから、添付画像を開いてください。"
@@ -471,6 +507,7 @@ fun TransactionEditorScreen(
     when (choosing) {
         "date" -> FinanceDateDialog(date, ::closePicker) { dateText = it.toString() }
         "incomeTax" -> IncomeTaxCategoryPicker(selectedIncomeTaxCategory, ::closePicker) { incomeTaxCategory = it }
+        "accountingSubject" -> FinanceChoices("勘定科目", accountingSubjects.map { it to it }, accountingSubject, ::closePicker) { subject = it }
         "category" -> FinanceChoices("カテゴリ", categories.map { it.field("id") to it.field("name") }, category, ::closePicker) { category = it }
         "from" -> FinanceChoices("口座を選ぶ", chooseAccount(if (kind == "transfer") transferAccounts.filter { it.field("id") != toAccount } else accountRows),
             accountId, ::closePicker) { accountId = it }
@@ -503,6 +540,65 @@ fun TransactionEditorScreen(
         error = null
         if (refreshedConflict) onBack()
     }
+}
+
+@Composable
+private fun BusinessExpenseBreakdown(
+    subject: String, ratio: String, percentage: Int, gross: Double?,
+    onSubject: () -> Unit, onRatio: (String) -> Unit, counterparty: @Composable () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val validGross = gross?.takeIf { it in 1.0..maxExactYen.toDouble() && it % 1.0 == 0.0 }
+    var ratioFocused by remember { mutableStateOf(false) }
+    FinanceCard(border = true) {
+        Text("経費の内訳", Modifier.padding(horizontal = 14.dp, vertical = 10.dp).semantics { heading() },
+            fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        FinanceField("勘定科目", subject.ifBlank { "選択する" }, null, onClick = onSubject)
+        HorizontalDivider(color = colors.outline, thickness = Dp.Hairline)
+        Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text("事業で使った割合", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text("0〜100%", color = colors.onSurfaceVariant, fontSize = 12.sp)
+            }
+            val shape = RoundedCornerShape(8.dp)
+            Row(Modifier.background(colors.surfaceVariant, shape)
+                .border(1.dp, if (ratioFocused) colors.primary else colors.outline, shape)
+                .padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(painterResource(R.drawable.guide_pie_chart), contentDescription = null,
+                    tint = colors.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                BasicTextField(ratio, onRatio,
+                    Modifier.widthIn(min = 50.dp, max = 54.dp).heightIn(min = 46.dp)
+                        .onFocusChanged { ratioFocused = it.isFocused }.semantics { contentDescription = "事業で使った割合" },
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface, fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold, textAlign = TextAlign.Right, fontFeatureSettings = "tnum"),
+                    singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    cursorBrush = SolidColor(colors.primary),
+                    decorationBox = { field -> Box(contentAlignment = Alignment.Center) { field() } },
+                )
+                Text("%", color = colors.onSurfaceVariant, fontSize = 14.sp)
+            }
+        }
+        HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = colors.outline, thickness = Dp.Hairline)
+        Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text("経費算入額", color = colors.onSurfaceVariant, fontSize = 13.sp)
+                if (validGross != null) Text("${yen(validGross)} × $percentage%", color = colors.onSurfaceVariant, fontSize = 12.sp)
+            }
+            Text(validGross?.let { yen((it * (percentage / 100.0)).roundToLong().toDouble()) } ?: "—",
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite }, fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"))
+        }
+        HorizontalDivider(color = colors.outline, thickness = Dp.Hairline)
+        counterparty()
+    }
+}
+
+@Composable
+private fun TransactionCounterpartyField(value: String, onChange: (String) -> Unit) {
+    FinanceInput("取引先", value, onChange, Glyph.Text, "会社名など", optional = true)
 }
 
 @Composable
@@ -896,7 +992,7 @@ private fun FinanceEditorPage(
 }
 
 @Composable
-private fun FinanceField(label: String, value: String, glyph: Glyph, detail: String? = null, onClick: (() -> Unit)? = null) {
+private fun FinanceField(label: String, value: String, glyph: Glyph?, detail: String? = null, onClick: (() -> Unit)? = null) {
     val palette = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
@@ -904,7 +1000,7 @@ private fun FinanceField(label: String, value: String, glyph: Glyph, detail: Str
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp),
     ) {
         Text(label, Modifier.weight(0.62f), color = palette.onSurfaceVariant, fontSize = 13.sp)
-        FinanceBadge(glyph)
+        if (glyph != null) FinanceBadge(glyph)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(value, color = palette.onSurface, fontWeight = FontWeight.SemiBold)
             if (detail != null) Text(detail, color = palette.onSurfaceVariant, fontSize = 12.sp)
