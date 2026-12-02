@@ -100,6 +100,7 @@ internal class ReceiptCropMedia private constructor(
         frame: ReceiptCropFrame, pixelLimit: Long, byteLimit: Int, ensureActive: () -> Unit,
     ): ReceiptImageInput {
         val cropped = decodeCrop(frame, ensureActive)
+        var scaled = cropped
         try {
             val croppedSize = ReceiptCropSize(cropped.width, cropped.height)
             val originalOutput = receiptCropOutputSize(croppedSize, maximumPixels = pixelLimit)
@@ -110,21 +111,24 @@ internal class ReceiptCropMedia private constructor(
                 ensureActive()
                 val edge = maxOf(1, (longest * profile.scale).toInt())
                 val size = receiptCropOutputSize(originalOutput, maximumEdge = edge, maximumPixels = pixelLimit)
-                val scaled = Bitmap.createScaledBitmap(cropped, size.width, size.height, true)
-                try {
-                    val output = BoundedReceiptBytes(byteLimit)
-                    val encoded = scaled.compress(format, profile.quality, output)
-                    ensureActive()
-                    if (!encoded || output.exceeded) continue
-                    val bytes = output.toByteArray()
-                    if (!imageType.matches(bytes)) throw invalidReceiptInput()
-                    ensureActive()
-                    return ReceiptImageInput(UUID.randomUUID().toString(), imageType, bytes, scaled.width, scaled.height)
-                } finally {
-                    if (scaled !== cropped) scaled.recycle()
+                // JPEG tries a lower quality at the same size before reducing resolution.
+                if (scaled.width != size.width || scaled.height != size.height) {
+                    val previous = scaled
+                    scaled = cropped
+                    if (previous !== cropped) previous.recycle()
+                    scaled = Bitmap.createScaledBitmap(cropped, size.width, size.height, true)
                 }
+                val output = BoundedReceiptBytes(byteLimit)
+                val encoded = scaled.compress(format, profile.quality, output)
+                ensureActive()
+                if (!encoded || output.exceeded) continue
+                val bytes = output.toByteArray()
+                if (!imageType.matches(bytes)) throw invalidReceiptInput()
+                ensureActive()
+                return ReceiptImageInput(UUID.randomUUID().toString(), imageType, bytes, scaled.width, scaled.height)
             }
         } finally {
+            if (scaled !== cropped) scaled.recycle()
             cropped.recycle()
         }
         throw invalidReceiptInput()

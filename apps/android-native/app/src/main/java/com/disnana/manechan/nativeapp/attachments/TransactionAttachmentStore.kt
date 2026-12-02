@@ -69,8 +69,8 @@ internal class TransactionAttachmentStore(context: Context, generation: String? 
             ensureDirectory(images)
             val encoded = File.createTempFile(".writing-", ".tmp", images)
             try {
-                val format = compressAttachment(source, encoded, AttachmentCompressionSettings.load(application))
-                val bodyName = encoded.inputStream().buffered().use(::digest) + "." + format.extension
+                val result = compressAttachment(source, encoded, AttachmentCompressionSettings.load(application))
+                val bodyName = digestHex(result.digest) + "." + result.format.extension
                 val body = File(images, bodyName)
                 val existingLink = existing.firstOrNull { bodyFor(it) == body }
                 if (!body.isFile || body.length() !in 1L..AttachmentMaxBytes) {

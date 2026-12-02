@@ -8,7 +8,10 @@ import android.graphics.Matrix
 import android.media.ExifInterface
 import java.io.File
 import java.io.IOException
+import java.io.OutputStream
 import java.io.RandomAccessFile
+import java.security.DigestOutputStream
+import java.security.MessageDigest
 import kotlin.math.roundToInt
 
 internal const val AttachmentLimit = 4
@@ -172,7 +175,15 @@ internal object BoundedAttachmentBitmap {
 private data class EncodingProfile(val edge: Int, val quality: Int)
 private val balanced = listOf(EncodingProfile(3072, 92), EncodingProfile(2304, 85), EncodingProfile(1440, 80))
 
-internal fun compressAttachment(source: File, destination: File, settings: AttachmentCompressionSettings): AttachmentImageFormat {
+internal class EncodedAttachment(val format: AttachmentImageFormat, val digest: ByteArray)
+
+internal fun encodeAttachmentCandidate(destination: File, encode: (OutputStream) -> Boolean): ByteArray? {
+    val digest = MessageDigest.getInstance("SHA-256")
+    val encoded = DigestOutputStream(destination.outputStream(), digest).buffered().use(encode)
+    return if (encoded && destination.length() in 1L..AttachmentMaxBytes) digest.digest() else null
+}
+
+internal fun compressAttachment(source: File, destination: File, settings: AttachmentCompressionSettings): EncodedAttachment {
     val lossless = settings.mode == CompressionMode.Lossless
     val input = BoundedAttachmentBitmap.format(source, lossless)
     val output = when (settings.mode) {
@@ -199,10 +210,10 @@ internal fun compressAttachment(source: File, destination: File, settings: Attac
                 (original.height * scale).roundToInt().coerceAtLeast(1), true,
             )
             try {
-                val encoded = destination.outputStream().buffered().use {
+                val digest = encodeAttachmentCandidate(destination) {
                     bitmap.compress(output.compressFormat, profile.quality, it)
                 }
-                if (encoded && destination.length() in 1L..AttachmentMaxBytes) return output
+                if (digest != null) return EncodedAttachment(output, digest)
             } finally {
                 if (bitmap !== original) bitmap.recycle()
             }
