@@ -100,7 +100,7 @@ def seeded_app(android, apk, today):
     with TemporaryDirectory(prefix="mane-nav-") as directory:
         database = Path(directory) / "finance.db"
         subprocess.run([sys.executable, str(Path(__file__).with_name("fixture.py")), str(database),
-                        "--sqlite", "--month", today.strftime("%Y-%m"), "--rows", "100", "--through-day", "1"], check=True)
+                        "--sqlite", "--month", today.strftime("%Y-%m"), "--rows", "100", "--through-day", "1", "--second-account"], check=True)
         android.shell("run-as", PACKAGE, "mkdir", "-p", "files/SQLite")
         android.run("exec-in", f"run-as {PACKAGE} sh -c 'cat > files/SQLite/dmm-finance.db'", data=database.read_bytes())
     launch_installed_app(android)
@@ -150,6 +150,7 @@ def check_navigation(android, today):
     android.tap(analytics, "口座", bottom=True)
     accounts = expect("口座残高の合計")
     android.capture("accounts")
+    accounts = check_account_order(android)
     android.tap(accounts, "ホーム", bottom=True)
     home = expect("現在の総資産")
     print("PASS four tabs and direct selection resets the month", flush=True)
@@ -199,6 +200,48 @@ def check_navigation(android, today):
     android.tap(accounts, "取引", bottom=True)
     expect("すべて", lambda nodes: bool(visible_rows(nodes)) and all(i % 3 for i, _ in visible_rows(nodes).values()))
     print("PASS selected calendar date survives Back, direct tab selection resets calendar and keeps filter", flush=True)
+
+
+def check_account_order(android):
+    bank, cash = "合成銀行", "合成財布"
+
+    def account_y(nodes, title):
+        return next(((bounds[1] + bounds[3]) // 2 for node in nodes
+                     if has(node, title) and (bounds := rect(node))), None)
+
+    def order(nodes, first, second):
+        top, bottom = account_y(nodes, first), account_y(nodes, second)
+        return top is not None and bottom is not None and top < bottom
+
+    def listed(first, second):
+        return android.wait_for(f"Accounts in order {first}, {second}", lambda nodes:
+                                shown(nodes, "口座残高の合計") and order(nodes, first, second))
+
+    def drag(nodes):
+        assert order(nodes, bank, cash)
+        android.shell("input", "draganddrop", "640", str(account_y(nodes, bank)),
+                      "640", str(account_y(nodes, cash)), "550")
+        return android.wait_for("Reordered accounts", lambda rows:
+                                shown(rows, "完了") and order(rows, cash, bank))
+
+    def start(nodes):
+        android.tap(nodes, "並べ替え")
+        return android.wait_for("Account order editor", lambda rows:
+                                shown(rows, "キャンセル") and shown(rows, "完了") and order(rows, bank, cash))
+
+    sorting = start(listed(bank, cash))
+    android.capture("accounts-reorder")
+    android.tap(drag(sorting), "キャンセル")
+    restored = listed(bank, cash)
+    android.tap(drag(start(restored)), "完了")
+    listed(cash, bank)
+    android.shell("am", "force-stop", PACKAGE)
+    launch_installed_app(android)
+    home = android.wait_for("Home after account reordering", lambda nodes: shown(nodes, "現在の総資産"))
+    android.tap(home, "口座", bottom=True)
+    persisted = listed(cash, bank)
+    print("PASS account drag order is restored by Cancel and persisted by Done across a cold relaunch", flush=True)
+    return persisted
 
 
 def check_guide(android):

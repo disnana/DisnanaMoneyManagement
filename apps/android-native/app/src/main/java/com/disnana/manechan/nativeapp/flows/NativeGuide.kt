@@ -206,10 +206,13 @@ internal fun NativeGuide(
                         Button(
                             onClick = { if (review) back() else if (last) onClose() else index += 1 },
                             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                        ) { Text(if (review) "一覧へ戻る" else if (last) "はじめる" else "次へ") }
+                        ) {
+                            Text(if (review) "一覧へ戻る" else if (last) "はじめる" else "次へ",
+                                fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        }
                         if (!review) {
                             if (index > 0) TextButton(onClick = { index -= 1 }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                                Text("前へ")
+                                Text("前へ", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                             } else Spacer(Modifier.height(48.dp))
                         }
                     }

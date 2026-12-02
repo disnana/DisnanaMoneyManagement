@@ -11,6 +11,8 @@
 
 設定の行間と手順の縦位置を調整した `a3adfd8` は、同設定のAPI 29で撮影し直しました。両版の手順タイトルと画像の縦位置は近づき、設定の行間も大きく揃いました。設定のスクロール後の戻る操作とダーク設定の保持を含む7項目が通過しました。[修正後の原寸画像](https://github.com/disnana/DisnanaMoneyManagement/actions/runs/46883323530/artifacts/15604027618)
 
+`600e5b5` では、取引の読み取り・一覧アイコンと分析の固定ヘッダー、4モードの横並び、家計グループとグラフの配置を基準版に合わせました。API 29で分析の内訳と推移の切替、4タブ、フィルターとスクロール位置の保持が通過しました。取引モードのボタンの角と分析の上部余白には画面差が残っています。画像は操作試験用の100件で撮影しており、1,000件のペア計測画面とは金額と明細が異なります。[端末試験](https://github.com/disnana/DisnanaMoneyManagement/actions/runs/46884994860) · [原寸画像](https://github.com/disnana/DisnanaMoneyManagement/actions/runs/46884994860/artifacts/15606755246)
+
 ## 画面と日常操作
 
 | ID | 比較対象 | 合格条件 | Expoの根拠 |

@@ -334,7 +334,11 @@ private fun NativeRoot(
                                 haptics = haptics)
                             MainTab.Accounts -> AccountsScreen(state, tabData, month,
                                 { navigate(if (it == null) Page.EditAccount else Page.AccountDetails, it) },
-                                { navigate(Page.Settings) }, onAddCard = { navigate(Page.AddCard) },
+                                { navigate(Page.Settings) },
+                                onReorder = { ids, expected ->
+                                    val updated = withContext(Dispatchers.IO) { repository.reorderAccounts(ids, expected) }
+                                    update(updated)
+                                }, onAddCard = { navigate(Page.AddCard) },
                                 activeLedgerId = activeLedgerId, onActiveLedgerChange = ::selectLedger)
                         }
                     }

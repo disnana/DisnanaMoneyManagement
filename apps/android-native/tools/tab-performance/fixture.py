@@ -43,6 +43,7 @@ def main():
     parser.add_argument("--rows", type=int, default=1000)
     parser.add_argument("--through-day", type=int, default=28, help="Latest day to include (1–28); cap at the test device's current day")
     parser.add_argument("--sqlite", action="store_true", help="Write the shared SQLite schema instead of a JSON backup")
+    parser.add_argument("--second-account", action="store_true", help="Add an account for navigation tests")
     args = parser.parse_args()
     try:
         month = datetime.strptime(args.month, "%Y-%m").strftime("%Y-%m")
@@ -69,6 +70,10 @@ def main():
             "transactions": transactions, "budgets": [], "recurringItems": [], "savingsGoals": [],
         },
     }
+    if args.second_account:
+        document["state"]["accounts"].append({
+            "id": "bench-cash", "name": "合成財布", "type": "cash", "ledgerId": "personal", "initialBalance": 0,
+        })
     if args.sqlite:
         write_database(args.output, document["state"])
         data = args.output.read_bytes()

@@ -1,5 +1,6 @@
 package com.disnana.manechan.nativeapp.flows
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -47,6 +48,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -80,6 +82,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.disnana.manechan.nativeapp.R
 import com.disnana.manechan.nativeapp.data.FinanceDomain
+import com.disnana.manechan.nativeapp.data.moveAccountInSection
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -87,6 +90,8 @@ import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 internal val FinanceCardShape = RoundedCornerShape(20.dp)
@@ -339,46 +344,109 @@ internal fun AccountsScreen(
     month: YearMonth,
     onEdit: (String?) -> Unit,
     onSettings: () -> Unit,
+    onReorder: suspend (List<String>, List<String>) -> Unit,
     onAddCard: (() -> Unit)? = null,
     activeLedgerId: String? = null,
     onActiveLedgerChange: (String?) -> Unit = {},
 ) {
     val ledger = activeLedgerId.orEmpty()
+    val allIds = remember(state) { FinanceDomain.rows(state, "accounts").map(::accountId) }
     val accounts = data.accounts
-    val today = LocalDate.now()
     val balances = data.balances
     val cashAccounts = accounts.filterNot(::paymentCard)
     val cards = accounts.filter(::paymentCard)
-    val statements = data.statements
     val total = cashAccounts.sumOf { balances[accountId(it)] ?: 0.0 }
-    FinanceList("口座", actions = { FinanceIconAction("設定", Glyph.Settings, onSettings) }) {
-        item { LedgerControl(state, ledger) { onActiveLedgerChange(it.takeIf(String::isNotBlank)) } }
+    var originalOrder by rememberSaveable { mutableStateOf<ArrayList<String>?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    var error by rememberSaveable { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val sorting = originalOrder != null
+
+    fun saveOrder(order: List<String>, close: Boolean = false) {
+        if (saving) return
+        error = false
+        if (order == allIds) {
+            if (close) originalOrder = null
+            return
+        }
+        saving = true
+        scope.launch {
+            try {
+                onReorder(order, allIds)
+                if (close) originalOrder = null
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                error = true
+            } finally {
+                saving = false
+            }
+        }
+    }
+
+    val cancel: () -> Unit = { originalOrder?.let { saveOrder(it, close = true) } }
+    BackHandler(enabled = sorting, onBack = cancel)
+    FinanceList("口座", actions = { HomeHeaderAction("設定", settings = true, onClick = onSettings) }) {
         item {
-            FinanceCard(fill = MaterialTheme.colorScheme.surfaceVariant, border = true) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("口座残高の合計", fontWeight = FontWeight.Bold)
-                    Text(yen(total), color = amountColor(total), fontWeight = FontWeight.ExtraBold, fontSize = 22.sp)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically) {
+                if (sorting) {
+                    Text("並べ替え", Modifier.weight(1f).padding(start = 4.dp),
+                        fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    TextButton(onClick = cancel, enabled = !saving) { Text("キャンセル") }
+                    TextButton(onClick = {
+                        error = false
+                        originalOrder = null
+                    }, enabled = !saving) { Text("完了") }
+                } else {
+                    LedgerControl(state, ledger) { onActiveLedgerChange(it.takeIf(String::isNotBlank)) }
+                    if (cashAccounts.size > 1 || cards.size > 1) {
+                        TextButton(onClick = { originalOrder = ArrayList(allIds) }) { Text("並べ替え") }
+                    }
                 }
             }
         }
-        item { FinanceSection("口座", "口座を追加") { onEdit(null) } }
-        item { FinanceAccountList(cashAccounts, balances, "この家計グループに口座がありません", onEdit) }
-        item { FinanceSection("カード", if (onAddCard == null) null else "カードを追加", onAddCard) }
+        if (error) item {
+            Text("並べ替えを保存できませんでした。もう一度お試しください。", color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }
+        if (!sorting) item {
+            FinanceCard(fill = MaterialTheme.colorScheme.primaryContainer, border = true) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("口座残高の合計", Modifier.weight(1f).semantics { heading() },
+                        fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text(yen(total), color = amountColor(total), fontWeight = FontWeight.ExtraBold, fontSize = 23.sp)
+                }
+            }
+        }
+        item { HomeSectionTitle("口座", if (sorting) null else "口座を追加") { onEdit(null) } }
         item {
-            FinanceCard(border = true) {
+            if (sorting) {
+                AccountOrderList(cashAccounts, !saving, onMove = { from, to ->
+                    saveOrder(moveAccountInSection(allIds, cashAccounts.map(::accountId), from, to))
+                })
+            } else FinanceAccountList(cashAccounts, balances, "この家計グループに口座がありません", homeStyle = true, onEdit = onEdit)
+        }
+        item { HomeSectionTitle("カード", if (sorting || onAddCard == null) null else "カードを追加", onAddCard) }
+        item {
+            if (sorting) {
+                AccountOrderList(cards, !saving, onMove = { from, to ->
+                    saveOrder(moveAccountInSection(allIds, cards.map(::accountId), from, to))
+                })
+            } else FinanceCard(border = true) {
                 if (cards.isEmpty()) EmptyFinanceRow("この家計グループにカードがありません")
                 cards.forEachIndexed { index, account ->
                     if (index > 0) FinanceDivider()
-                    val balance = balances[accountId(account)] ?: 0.0
+                    val id = accountId(account)
+                    val balance = balances[id] ?: 0.0
                     if (account.field("type") == "credit") {
-                        val statement = statements.getValue(accountId(account))
-                        FinanceAccountRow(account, -statement.remaining, "${monthLabel(month)}分の残額") {
-                            onEdit(accountId(account))
-                        }
-                    } else FinanceAccountRow(account, balance) { onEdit(accountId(account)) }
+                        val statement = data.statements.getValue(id)
+                        FinanceAccountRow(account, statement.remaining, "${monthLabel(month)}分の残額",
+                            homeStyle = true, valueColor = MaterialTheme.colorScheme.error) { onEdit(id) }
+                    } else FinanceAccountRow(account, balance, homeStyle = true) { onEdit(id) }
                 }
             }
         }
@@ -617,24 +685,25 @@ private fun FinanceAccountList(
     accounts: List<JSONObject>,
     balances: Map<String, Double>,
     empty: String,
+    homeStyle: Boolean = false,
     onEdit: (String) -> Unit,
 ) = FinanceCard(border = true) {
     if (accounts.isEmpty()) EmptyFinanceRow(empty)
     accounts.forEachIndexed { index, account ->
         if (index > 0) FinanceDivider()
-        FinanceAccountRow(account, balances[accountId(account)] ?: 0.0) { onEdit(accountId(account)) }
+        FinanceAccountRow(account, balances[accountId(account)] ?: 0.0, homeStyle = homeStyle) { onEdit(accountId(account)) }
     }
 }
 
 @Composable
 private fun FinanceAccountRow(
     account: JSONObject, balance: Double, valueLabel: String? = null, warning: String? = null,
-    homeStyle: Boolean = false, onClick: () -> Unit,
+    homeStyle: Boolean = false, valueColor: Color? = null, onClick: () -> Unit,
 ) {
     val type = account.field("type")
     val detail = listOf(accountTypeName(type), account.field("institution"), valueLabel.orEmpty())
         .filter { it.isNotBlank() }.joinToString(" · ") + warning?.let { "\n$it" }.orEmpty()
-    FinanceValueRow(account.field("name"), detail, yen(balance), amountColor(balance),
+    FinanceValueRow(account.field("name"), detail, yen(balance), valueColor ?: amountColor(balance),
         if (paymentCard(account)) Glyph.Card else if (type == "bank" || type == "foreign_bank") Glyph.Bank else Glyph.Wallet,
         onClick, homeStyle = homeStyle, badgeTone = if (homeStyle) when (type) {
             "credit" -> Color(0xFF8167BF)
