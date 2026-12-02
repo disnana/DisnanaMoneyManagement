@@ -121,14 +121,23 @@ jobs:
             apksigner verify "$RUNNER_TEMP/$variant.apk"
             adb -s emulator-5554 install "$RUNNER_TEMP/$variant.apk"
           done
+          measurement="$RUNNER_TEMP/measurement"
+          pair_status=0
           python3 apps/android-native/tools/device-comparison/paired_api29.py \
-            --serial emulator-5554 --native-sha "$GITHUB_SHA" --output "$RUNNER_TEMP/measurement"
-          echo 'samples_ready=true' >> "$GITHUB_OUTPUT"
+            --serial emulator-5554 --native-sha "$GITHUB_SHA" --output "$measurement" || pair_status=$?
+          if [[ -s "$measurement/evidence/manifest.json" && -s "$measurement/evidence/samples.csv" &&
+                -s "$measurement/evidence/tabs.csv" ]]; then
+            echo 'samples_ready=true' >> "$GITHUB_OUTPUT"
+          fi
+          if [[ -s "$measurement/screenshots/builds.json" ]]; then
+            echo 'screens_ready=true' >> "$GITHUB_OUTPUT"
+          fi
+          if (( pair_status != 0 )); then exit "$pair_status"; fi
           python3 apps/android-native/tools/device-comparison/backup_roundtrip.py \
-            --serial emulator-5554 --paired-fixture "$RUNNER_TEMP/measurement/fixture.json" \
-            --output "$RUNNER_TEMP/measurement/backup-roundtrip"
+            --serial emulator-5554 --paired-fixture "$measurement/fixture.json" \
+            --output "$measurement/backup-roundtrip"
       - name: Save screenshots for parity review
-        if: ${{ !cancelled() && steps.measure.outputs.samples_ready == 'true' }}
+        if: ${{ !cancelled() && steps.measure.outputs.screens_ready == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: api29-synthetic-screenshots

@@ -111,6 +111,16 @@ def capture_screen(android, output):
     output.write_bytes(png)
 
 
+def open_settings(android, package):
+    android.shell("input", "tap", *wait_for_label(android, package, "設定"))
+    wait_for_label(android, package, "Googleアカウント")
+
+
+def open_guide(android, package):
+    android.shell("input", "tap", *wait_for_label(android, package, "使い方", scroll=True))
+    wait_for_label(android, package, "取引を記録")
+
+
 def capture_screens(android, launcher, points, folder, include_guide=True):
     package = launcher.split("/")[0]
     folder.mkdir(parents=True)
@@ -118,13 +128,11 @@ def capture_screens(android, launcher, points, folder, include_guide=True):
     android.start(launcher)
     wait_for_label(android, package, "現在の総資産")
     verify_tab_routes(android, package, points.split(":"), folder)
-    android.shell("input", "tap", *wait_for_label(android, package, "設定"))
-    wait_for_label(android, package, "Googleアカウント")
+    open_settings(android, package)
     capture_screen(android, folder / "settings.png")
     if not include_guide:
         return
-    android.shell("input", "tap", *wait_for_label(android, package, "使い方", scroll=True))
-    wait_for_label(android, package, "取引を記録")
+    open_guide(android, package)
     capture_screen(android, folder / "guide.png")
     android.shell("input", "tap", *wait_for_label(android, package, "振動をオフ", scroll=True))
     preview_label = "画面を拡大：ホームの右上にある歯車を押す"
@@ -133,6 +141,32 @@ def capture_screens(android, launcher, points, folder, include_guide=True):
     android.shell("input", "tap", *preview)
     wait_for_label(android, package, "手順へ戻る")
     capture_screen(android, folder / "guide-preview.png")
+
+
+def capture_large_text(android, folder):
+    previous = android.shell("settings", "get", "system", "font_scale").strip()
+    if previous != "null" and not re.fullmatch(r"\d+(?:\.\d+)?", previous):
+        raise RuntimeError(f"Unexpected Android font scale: {previous!r}")
+    try:
+        android.shell("settings", "put", "system", "font_scale", "1.3")
+        if android.shell("settings", "get", "system", "font_scale").strip() != "1.3":
+            raise RuntimeError("Could not apply the same large-text setting to both apps")
+        for launcher, variant in ((EXPO, "expo"), (NATIVE, "native")):
+            package = launcher.split("/", 1)[0]
+            target = folder / variant
+            target.mkdir(parents=True)
+            android.shell("am", "force-stop", package)
+            android.start(launcher)
+            wait_for_label(android, package, "現在の総資産")
+            open_settings(android, package)
+            capture_screen(android, target / "settings.png")
+            open_guide(android, package)
+            capture_screen(android, target / "guide.png")
+    finally:
+        if previous == "null":
+            android.shell("settings", "delete", "system", "font_scale")
+        else:
+            android.shell("settings", "put", "system", "font_scale", previous)
 
 
 def launch_and_check(android, launcher, totals):
@@ -230,7 +264,12 @@ def main():
         capture_screens(android, NATIVE, native_points, screenshots / "dark" / "native", include_guide=False)
     finally:
         set_night_mode(android, "no")
-    (screenshots / "builds.json").write_text(json.dumps({"expo": BASELINE, "native": args.native_sha}, indent=2) + "\n")
+    (screenshots / "builds.json").write_text(
+        json.dumps({"expo": BASELINE, "native": args.native_sha}, indent=2) + "\n"
+    )
+    large_text = screenshots / "large-text"
+    capture_large_text(android, large_text)
+    (large_text / "font-scale.json").write_text(json.dumps({"font_scale": 1.3}) + "\n")
 
 
 if __name__ == "__main__":
