@@ -7,9 +7,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -22,6 +24,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.disnana.manechan.nativeapp.lock.DocumentDestination
 import com.disnana.manechan.nativeapp.lock.DocumentOperation
 import com.disnana.manechan.nativeapp.lock.DocumentPurpose
@@ -153,26 +157,13 @@ internal fun TransactionAttachmentsScreen(
     }
 
     attachments.firstOrNull { it.name == expandedName }?.let { attachment ->
-        AlertDialog(
-            onDismissRequest = { expandedName = null },
-            title = { Text("添付画像") },
-            text = {
-                AttachmentBitmap(
-                    attachment, 1600, "取引の添付画像",
-                    Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 500.dp).aspectRatio(0.75f),
-                )
-            },
-            confirmButton = { TextButton(onClick = { expandedName = null }) { Text("閉じる") } },
-            dismissButton = {
-                TextButton(onClick = {
-                    expandedName = null
-                    exportName = attachment.name
-                    documentOwner = ownerToken
-                    val fileName = "mane-attachment.${attachment.file.extension}"
-                    if (attachment.file.extension == "png") exportPng.launch(fileName) else exportJpeg.launch(fileName)
-                }) { Text("画像を保存") }
-            },
-        )
+        AttachmentPreview(attachment, onClose = { expandedName = null }) {
+            expandedName = null
+            exportName = attachment.name
+            documentOwner = ownerToken
+            val fileName = "mane-attachment.${attachment.file.extension}"
+            if (attachment.file.extension == "png") exportPng.launch(fileName) else exportJpeg.launch(fileName)
+        }
     }
     confirmRemoval?.let { name ->
         AlertDialog(
@@ -187,6 +178,34 @@ internal fun TransactionAttachmentsScreen(
             },
             dismissButton = { TextButton(onClick = { confirmRemoval = null }) { Text("キャンセル") } },
         )
+    }
+}
+
+@Composable
+private fun AttachmentPreview(attachment: TransactionAttachment, onClose: () -> Unit, onSave: () -> Unit) {
+    Dialog(
+        onDismissRequest = onClose,
+        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false),
+    ) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(
+                            onClick = onClose,
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("閉じる")
+                        }
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = onSave) { Text("画像を保存") }
+                    }
+                }
+                AttachmentBitmap(attachment, 1600, "添付画像", Modifier.weight(1f).fillMaxWidth())
+            }
+        }
     }
 }
 
