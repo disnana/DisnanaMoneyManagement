@@ -53,3 +53,15 @@ python3 compare.py --serial TEST_SERIAL \
 ## Android 10の画面比較
 
 専用ブランチの比較ジョブでは、計測後に同じエミュレーターで両版の4タブ、設定、「使い方」の一覧・振動の手順・拡大画像を撮る。実行結果の `api29-synthetic-screenshots` に、アプリ別の画像と撮影に使ったコミットを3日間保存する。実行は合成データを入れたオフライン端末で行う。PNGは720×1600の原寸で、戻るボタンの大きさや余白、タブラベル、ガイド画像の配置を同じ条件で目視比較できる。
+
+## Android 10で家計JSONを相互復元する
+
+`paired_api29.py` の計測と撮影が済んだ使い捨てエミュレーターで実行する。検証は両アプリの合成家計を2件の取引に置き換える。
+
+```sh
+python3 backup_roundtrip.py --serial emulator-5554 \
+  --paired-fixture /path/to/measurement/fixture.json \
+  --output /path/to/measurement/backup-roundtrip
+```
+
+各アプリの「設定」→「データ管理」→「バックアップを書き出す」を使う。NativeはAndroidのファイル選択でDownloadsに保存する。Expoの共有画面では共有先を選ばず、使い捨てエミュレーターのADB rootで生成されたファイルをコピーし、同じバイトをDownloadsに置く。両版の「バックアップから復元」で相手の原本を選び、再起動後の残高・取引、SQLiteに保存された内容を確認する。証跡にはファイルのSHA-256とサイズを残す。添付画像、認証、Androidの自動バックアップはこの家計JSONの対象外。

@@ -18,7 +18,7 @@ concurrency:
 jobs:
   paired:
     runs-on: ubuntu-24.04
-    timeout-minutes: 38
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -61,6 +61,7 @@ jobs:
           cd android
           ./gradlew --no-daemon --no-configuration-cache :app:assembleRelease -PreactNativeArchitectures=x86_64
       - name: Install locally signed builds and measure paired samples
+        id: measure
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/build-tools/36.0.0:$PATH"
           export ANDROID_AVD_HOME="$RUNNER_TEMP/mane-avd" ANDROID_USER_HOME="$RUNNER_TEMP/mane-android"
@@ -122,7 +123,12 @@ jobs:
           done
           python3 apps/android-native/tools/device-comparison/paired_api29.py \
             --serial emulator-5554 --native-sha "$GITHUB_SHA" --output "$RUNNER_TEMP/measurement"
+          echo 'samples_ready=true' >> "$GITHUB_OUTPUT"
+          python3 apps/android-native/tools/device-comparison/backup_roundtrip.py \
+            --serial emulator-5554 --paired-fixture "$RUNNER_TEMP/measurement/fixture.json" \
+            --output "$RUNNER_TEMP/measurement/backup-roundtrip"
       - name: Save screenshots for parity review
+        if: ${{ !cancelled() && steps.measure.outputs.samples_ready == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: api29-synthetic-screenshots
@@ -131,6 +137,7 @@ jobs:
           retention-days: 3
 
       - name: Save synthetic performance measurements
+        if: ${{ !cancelled() && steps.measure.outputs.samples_ready == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: api29-synthetic-performance
@@ -138,5 +145,14 @@ jobs:
             ${{ runner.temp }}/measurement/evidence/manifest.json
             ${{ runner.temp }}/measurement/evidence/samples.csv
             ${{ runner.temp }}/measurement/evidence/tabs.csv
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Save synthetic backup round-trip evidence
+        if: ${{ success() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: api29-synthetic-backup-roundtrip
+          path: ${{ runner.temp }}/measurement/backup-roundtrip/backup-roundtrip.json
           if-no-files-found: error
           retention-days: 3
