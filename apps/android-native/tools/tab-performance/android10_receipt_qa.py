@@ -15,6 +15,7 @@ import xml.etree.ElementTree as ET
 import zlib
 
 from android10_navigation import Android, has, rect
+from android10_receipt_account_qa import check_wallet_diagnostics
 
 
 PACKAGE = "com.disnana.mane_chan.native.receiptqa"
@@ -309,6 +310,7 @@ def receipt_archived(android, pending, archived):
 def check_flow(android):
     guide = expect(android, "スキップ")
     tap(android, guide, "スキップ")
+    check_wallet_diagnostics(android, wait_for=wait_for, find_label=find_label, tap=tap)
     home = expect(android, "現在の総資産", "取引")
     tap(android, home, "取引")
     transactions = expect(android, "レシートを読み取る")
