@@ -208,8 +208,9 @@ def check_appearance(android):
         android.shell("input", "swipe", "360", "1240", "360", "510", "500")
         return android.wait_for("Appearance", lambda nodes: all(shown(nodes, label) for label in ("自動", "ライト", "ダーク")))
 
-    def selected(nodes, label):
-        return any(has(node, label) and (node.get("selected") == "true" or node.get("checked") == "true") for node in nodes)
+    def stored_appearance():
+        xml = android.shell("run-as", PACKAGE, "cat", "shared_prefs/mane-native-preferences.xml")
+        return ET.fromstring(xml).findtext("./string[@name='appearance']")
 
     def check_dark_margin():
         raw = subprocess.check_output(android.base + ["exec-out", "screencap"], timeout=12)
@@ -224,16 +225,17 @@ def check_appearance(android):
             raise AssertionError("Expected the dark app background at the screen margins")
 
     android.tap(open_appearance(), "ダーク")
-    android.wait_for("Dark selected", lambda nodes: selected(nodes, "ダーク"))
+    android.wait_for("Dark saved", lambda nodes: shown(nodes, "ダーク") and stored_appearance() == "dark")
     check_dark_margin()
     android.back()
     android.wait_for("Home after Android Back", lambda nodes: shown(nodes, "現在の総資産"))
     check_dark_margin()
     appearance = open_appearance()
-    if not selected(appearance, "ダーク"):
+    if stored_appearance() != "dark":
         raise AssertionError("Dark selection was lost after Android Back")
+    check_dark_margin()
     android.tap(appearance, "自動")
-    android.wait_for("Automatic selected", lambda nodes: selected(nodes, "自動"))
+    android.wait_for("Automatic saved", lambda nodes: shown(nodes, "自動") and stored_appearance() == "system")
     android.back()
     print("PASS Settings appearance selection recovered after Android Back", flush=True)
 
