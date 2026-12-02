@@ -195,6 +195,8 @@ def post_expense(android):
 
 
 def verify_expense_in_ledger(android):
+    from datetime import date
+
     # Restart before reading the ledger to verify the stored expense, not UI state from the receipt.
     android.shell("am", "force-stop", PACKAGE)
     start_activity(android)
@@ -206,12 +208,45 @@ def verify_expense_in_ledger(android):
     filters = expect(android, search, "内容・メモ・カテゴリ・口座", "支出")
     tap(android, filters, "支出")
 
+    transaction_date = date.fromisoformat(TRANSACTION_DATE)
+    weekday = "月火水木金土日"[transaction_date.weekday()]
+    day = f"{transaction_date.month}月{transaction_date.day}日"
+    matching_headings = {f"{day}({weekday})", f"{day}{weekday}曜日"}
+    heading_pattern = re.compile(r"[0-9]{1,2}月[0-9]{1,2}日(?:\([月火水木金土日]\)|[月火水木金土日]曜日)")
+    currency_pattern = re.compile(r"[+-]?¥[0-9,]+(?:\.[0-9]+)?")
+    characters = str.maketrans({"￥": "¥", "−": "-", "（": "(", "）": ")"})
+
+    def labels(node):
+        return {re.sub(r"\s+", "", token.translate(characters)) for prop in ("text", "content-desc")
+                for token in re.split(r",\s+|\n+", node.get(prop, "")) if token}
+
+    def contains(outer, inner):
+        return outer[0] <= inner[0] and outer[1] <= inner[1] and inner[2] <= outer[2] and inner[3] <= outer[3]
+
     def posted(nodes):
-        texts = [token for node in nodes for prop in ("text", "content-desc")
-                 for token in re.split(r"[,\n]\s*", node.get(prop, ""))]
-        return find_label(nodes, MERCHANT) and TRANSACTION_DATE in texts and any(
-            text in (f"￥{AMOUNT}", f"¥{AMOUNT}") for text in texts
-        )
+        expense = find_label(nodes, "支出")
+        merchant = find_label(nodes, MERCHANT)
+        if not expense or not merchant or not any(expense.get(key) == "true" for key in ("selected", "checked")):
+            return False
+
+        merchant_bounds = rect(merchant)
+        containers = [bounds for node in nodes if node.get("clickable") == "true"
+                      and (bounds := rect(node)) and contains(bounds, merchant_bounds)]
+        row = min(containers, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]), default=merchant_bounds)
+        texts = {text for node in nodes if (bounds := rect(node)) and contains(row, bounds) for text in labels(node)}
+        amounts = {text for text in texts if currency_pattern.fullmatch(text)}
+        if "収入" in texts:
+            return False
+        if amounts == {f"¥{AMOUNT}"}:
+            # The old search renders the date and the unsigned amount inside the expense row.
+            return TRANSACTION_DATE in texts
+        if amounts != {f"-¥{AMOUNT}"}:
+            return False
+
+        # Grouped search uses the nearest preceding date heading for the signed expense row.
+        headings = [(bounds[3], text) for node in nodes if (bounds := rect(node)) and bounds[3] <= row[1]
+                    for text in labels(node) if heading_pattern.fullmatch(text)]
+        return bool(headings and max(headings)[1] in matching_headings)
 
     wait_for(android, "the stored synthetic expense for 120 yen", posted)
     android.capture("receipt-qa-expense-in-ledger")
