@@ -55,6 +55,8 @@ Monemy CSV、サンプル、初回ガイドを含む `20793cef23e3e72f8f858b3c94
 
 ## Android 10の起動と保存
 
+Expo `f5aeeab` の「使い方」からライト・ダーク計20枚を移植しました。デバッグAPK内のJPEGが原本とバイト単位で一致することを確認しました。Android 10では「振動をオフ」の2枚をそれぞれ拡大し、戻るボタンで手順・使い方・設定を経てホームへ戻れました。320 dpiの試験環境で戻るボタンのタッチ領域は96×96 px（48×48 dp）です。同じ実行で4タブの状態保持も通過しました。[Android 10の試験ログ](https://github.com/disnana/DisnanaMoneyManagement/actions/runs/46870140176)
+
 `65e1ba9` をWi-Fi無効・携帯回線未登録のAndroid 10に転送してインストールしました。合成取引10,000件で起動し、ActivityManager上で `ManeContentActivity` が再開されたことを確認しました。ゲスト側の「System UI isn't responding」が表示を覆ったため、画面・戻る操作・描画性能は判定を保留しました。
 
 540×1200・240 dpi、SwiftShader、仮想3 CPU、メモリ3 GiBに変えたAndroid 10でも、アプリを入れる前に同じSystem UIのダイアログを画面とUI階層で確認しました。SDKのアクセラレーション確認はCPU仮想化拡張を利用できないと報告しており、いずれも描画性能の比較値には含めていません。
