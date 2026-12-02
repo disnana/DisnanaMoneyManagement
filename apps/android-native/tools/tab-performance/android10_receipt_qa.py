@@ -178,6 +178,25 @@ def reveal(android, screen, label, *, towards_top=False):
 def post_expense(android):
     detail = "書類の読み取り結果"
     expect(android, detail, MERCHANT, TRANSACTION_DATE)
+    item = "合成の品目"
+    edit = f"{item}を修正"
+    review = reveal(android, detail, edit)
+    if find_label(review, "商品名") or find_label(review, "商品金額（円）"):
+        raise AssertionError("The item should open its fields only after selecting Edit")
+    tap(android, review, edit)
+    editing = reveal(android, detail, "商品金額（円）")
+    if not find_label(editing, "商品名"):
+        raise AssertionError("Expected the item name next to the amount editor")
+    android.capture("receipt-qa-expense-edit")
+    close = f"{item}を閉じる"
+    tap(android, reveal(android, detail, close, towards_top=True), close)
+    exclude = f"{item}を除外"
+    tap(android, reveal(android, detail, exclude), exclude)
+    restore = f"{item}を戻す"
+    excluded = reveal(android, detail, restore)
+    if not find_label(excluded, "登録から除外"):
+        raise AssertionError("Expected the item to be marked as excluded")
+    tap(android, excluded, restore)
     preview = f"登録予定 {AMOUNT} 円"
     confirm = "登録内容を確認"
     review = reveal(android, detail, confirm)

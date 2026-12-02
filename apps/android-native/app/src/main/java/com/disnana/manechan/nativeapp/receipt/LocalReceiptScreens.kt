@@ -182,7 +182,7 @@ internal fun LocalReceiptJobScreen(
                 }
                 selection.resolve(saved) == null -> Text("この書類は端末に見つかりませんでした。")
                 else -> {
-                    Text("支出を登録する前に、元の書類と見比べてください。")
+                    ReceiptCopy("支出を登録する前に、元の書類と見比べてください。")
                     ReceiptJobReview(saved, accountId, finance, busy, selectedDocument = selection) { busy = it }
                 }
             }
@@ -237,12 +237,7 @@ private fun LocalReceiptDocumentList(job: ReceiptJob, enabled: Boolean, onOpen: 
                 job.resultExpired -> ReceiptCopy("受信期限切れ")
                 documents.isEmpty() -> ReceiptCopy(historyStatus(group.state))
                 else -> for ((index, document) in documents.withIndex()) {
-                    val status = when (document.status) {
-                        ReceiptDocumentStatus.Success -> "読み取り完了"
-                        ReceiptDocumentStatus.Partial -> "一部を読み取り"
-                        ReceiptDocumentStatus.OutOfScope -> "対象外"
-                        ReceiptDocumentStatus.Unreadable -> "読み取り不可"
-                    }
+                    val status = receiptDocumentStatus(document.status)
                     val title = document.merchant?.takeIf(String::isNotBlank) ?: documentTypeName(document.documentType)
                     val amount = document.totalMinor?.let { receiptAmount(document.currency, it) }
                     LocalReceiptDocumentRow(title, listOfNotNull(status, document.date, amount).joinToString(" · "), enabled) {
@@ -273,7 +268,7 @@ private fun LocalReceiptDocumentRow(title: String, detail: String, enabled: Bool
     }
 }
 
-private fun documentTypeName(type: String): String = when (type) {
+internal fun documentTypeName(type: String): String = when (type) {
     "itemized_receipt" -> "レシート"
     "payment_receipt" -> "領収書"
     "invoice" -> "請求書"
@@ -282,6 +277,13 @@ private fun documentTypeName(type: String): String = when (type) {
     "other" -> "対象外の書類"
     "unknown" -> "種類不明"
     else -> "読み取り結果"
+}
+
+internal fun receiptDocumentStatus(status: ReceiptDocumentStatus) = when (status) {
+    ReceiptDocumentStatus.Success -> "読み取り完了"
+    ReceiptDocumentStatus.Partial -> "一部を読み取り"
+    ReceiptDocumentStatus.OutOfScope -> "対象外"
+    ReceiptDocumentStatus.Unreadable -> "読み取り不可"
 }
 
 @Composable

@@ -1,12 +1,28 @@
 package com.disnana.manechan.nativeapp.receipt
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -14,16 +30,35 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.disnana.manechan.nativeapp.data.FinanceDomain
 import com.disnana.manechan.nativeapp.data.FinanceRepository
+import com.disnana.manechan.nativeapp.flows.FinanceSegment
 import java.time.LocalDate
 import org.json.JSONObject
 
@@ -54,37 +89,175 @@ internal fun ReceiptExpenseReview(
         ReceiptExpensePosting(requireNotNull(confirmed), finance, busy, onPost) { confirmed = null }
         return
     }
-    Text("支出を登録する前に、元のレシートと見比べてください。")
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for ((mode, label) in listOf(ReceiptImportMode.Merchant to "店舗でまとめる", ReceiptImportMode.Items to "品目ごと")) {
-            if (mode == edits.mode) Button(onClick = {}, enabled = false) { Text(label) }
-            else OutlinedButton(onClick = { onEdits(edits.copy(mode = mode)) }, enabled = !busy) { Text(label) }
-        }
+    val colors = MaterialTheme.colorScheme
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    var editing by rememberSaveable { mutableIntStateOf(-1) }
+    fun closeEditor() {
+        focus.clearFocus()
+        keyboard?.hide()
+        editing = -1
     }
-    for ((index, item) in edits.items.withIndex()) {
-        fun update(value: ReceiptItemEdit) {
-            onEdits(edits.copy(items = edits.items.toMutableList().also { it[index] = value }))
+
+    Column(Modifier.fillMaxWidth().padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (edits.items.isNotEmpty()) {
+            FinanceSegment(receiptImportModes, edits.mode.name, enabled = !busy) {
+                onEdits(edits.copy(mode = ReceiptImportMode.valueOf(it)))
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                edits.items.forEachIndexed { index, item ->
+                    val isOpen = editing == index && item.included
+                    val title = item.name.trim().ifEmpty { "商品 ${index + 1}" }
+                    fun update(value: ReceiptItemEdit) {
+                        onEdits(edits.copy(items = edits.items.toMutableList().also { it[index] = value }))
+                    }
+                    Column(
+                        Modifier.fillMaxWidth().background(colors.surface, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f).padding(start = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(title, color = if (item.included) colors.onSurface else colors.onSurfaceVariant,
+                                    fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                val amount = receiptPostingYen(item.amount)
+                                Text(
+                                    when {
+                                        !item.included -> "登録から除外"
+                                        amount == null -> "金額未入力"
+                                        else -> receiptAmount("JPY", amount)
+                                    },
+                                    color = colors.onSurfaceVariant, fontSize = 13.sp,
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                )
+                            }
+                            if (item.included) ReceiptItemAction(
+                                title, if (isOpen) "完了" else "修正",
+                                if (isOpen) ReceiptReviewSymbol.Done else ReceiptReviewSymbol.Edit,
+                                if (isOpen) "閉じる" else "修正", !busy,
+                            ) {
+                                if (isOpen) closeEditor()
+                                else {
+                                    closeEditor()
+                                    editing = index
+                                }
+                            }
+                            ReceiptItemAction(title, if (item.included) "除外" else "戻す",
+                                if (item.included) ReceiptReviewSymbol.Exclude else ReceiptReviewSymbol.Restore,
+                                if (item.included) "除外" else "戻す", !busy,
+                            ) {
+                                if (isOpen) closeEditor()
+                                update(item.copy(included = !item.included))
+                            }
+                        }
+                        if (isOpen) Column(Modifier.padding(4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ReceiptItemField("商品名", "商品名", ReceiptReviewSymbol.Name, item.name,
+                                { update(item.copy(name = it.take(256))) }, !busy, multiline = true)
+                            ReceiptItemField("商品金額（円）", "金額（円）", ReceiptReviewSymbol.Yen, item.amount,
+                                { update(item.copy(amount = normalizeReceiptItemAmount(it))) }, !busy, multiline = false)
+                        }
+                    }
+                }
+            }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(checked = item.included, onCheckedChange = { update(item.copy(included = it)) }, enabled = !busy)
-            Text("品目 ${index + 1} を含める")
+        if (draft != null) {
+            val count = if (edits.mode == ReceiptImportMode.Items) draft.entries.size else 1
+            Row(
+                Modifier.fillMaxWidth().clearAndSetSemantics {
+                    contentDescription = "登録予定 ${draft.total} 円, ${count}件"
+                },
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("登録する金額", Modifier.weight(1f), color = colors.onSurfaceVariant, fontSize = 13.sp)
+                Text("${receiptAmount("JPY", draft.total)} · ${count}件", fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold, style = TextStyle(fontFeatureSettings = "tnum"))
+            }
+            val printed = document.totalMinor
+            if (printed != null && draft.total != printed) ReceiptImportHint(
+                "選んだ商品の合計です。レシート記載の合計 ${receiptAmount("JPY", printed)} と差があるので、税・値引きもご確認ください。",
+            )
+        } else if (edits.items.isNotEmpty()) {
+            ReceiptImportHint(if (edits.items.any { it.included }) "登録する商品の金額を確認してください。" else "取り込む商品を選んでください。")
         }
-        if (item.included) {
-            OutlinedTextField(item.name, { update(item.copy(name = it.take(256))) }, Modifier.fillMaxWidth(),
-                label = { Text("品目名") }, enabled = !busy, singleLine = true)
-            OutlinedTextField(item.amount, { update(item.copy(amount = normalizeReceiptItemAmount(it))) }, Modifier.fillMaxWidth(),
-                label = { Text("金額（円）") }, enabled = !busy, singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-        }
+        Button(
+            onClick = {
+                closeEditor()
+                confirmed = draft
+            },
+            enabled = draft != null && !busy,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            shape = CircleShape,
+            colors = ButtonDefaults.buttonColors(disabledContainerColor = colors.primary.copy(alpha = 0.45f)),
+        ) { Text("登録内容を確認", fontSize = 14.sp, fontWeight = FontWeight.Bold) }
     }
-    if (draft == null) Text("含める品目と金額を確認してください。")
-    else {
-        Text("登録予定 ${draft.total} 円")
-        if (document.totalMinor != null && draft.total != document.totalMinor) {
-            Text("印字された合計 ${document.totalMinor} 円と異なります。値引きや税額を確認してください。")
-        }
+}
+
+private val receiptImportModes = listOf(ReceiptImportMode.Merchant.name to "店舗でまとめる", ReceiptImportMode.Items.name to "商品ごと")
+
+@Composable
+private fun ReceiptItemAction(
+    title: String, label: String, symbol: ReceiptReviewSymbol, operation: String, enabled: Boolean, onClick: () -> Unit,
+) {
+    val tint = MaterialTheme.colorScheme.primary
+    Column(
+        Modifier.widthIn(min = 48.dp).heightIn(min = 48.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = "${title}を$operation" },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+    ) {
+        ReceiptReviewIcon(symbol, tint, Modifier.size(16.dp))
+        Text(label, Modifier.clearAndSetSemantics {}, color = tint, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
     }
-    Button(enabled = draft != null && !busy, onClick = { confirmed = draft }) { Text("登録内容を確認") }
+}
+
+@Composable
+@OptIn(ExperimentalFoundationApi::class)
+private fun ReceiptItemField(
+    label: String, placeholder: String, symbol: ReceiptReviewSymbol, value: String, onValue: (String) -> Unit,
+    enabled: Boolean, multiline: Boolean,
+) {
+    val colors = MaterialTheme.colorScheme
+    val focus = LocalFocusManager.current
+    val reveal = remember { BringIntoViewRequester() }
+    var focused by remember { mutableStateOf(false) }
+    val keyboardInset = WindowInsets.ime.getBottom(LocalDensity.current)
+    LaunchedEffect(focused, keyboardInset) {
+        if (focused) reveal.bringIntoView()
+    }
+    BasicTextField(
+        value, onValue, Modifier.fillMaxWidth().bringIntoViewRequester(reveal)
+            .onFocusChanged { focused = it.isFocused }.semantics { contentDescription = label },
+        enabled = enabled,
+        textStyle = TextStyle(color = colors.onSurface, fontSize = 16.sp, lineHeight = 22.sp),
+        cursorBrush = SolidColor(colors.primary),
+        keyboardOptions = KeyboardOptions(
+            keyboardType = if (multiline) KeyboardType.Text else KeyboardType.Number, imeAction = ImeAction.Done,
+        ),
+        keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
+        singleLine = !multiline,
+        decorationBox = { input ->
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = if (multiline) 60.dp else 46.dp)
+                    .background(colors.surfaceVariant, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ReceiptReviewIcon(symbol, colors.onSurfaceVariant,
+                    if (multiline) Modifier.align(Alignment.Top).padding(top = 12.dp).size(18.dp) else Modifier.size(18.dp))
+                Box(
+                    Modifier.weight(1f).then(if (multiline) Modifier.align(Alignment.Top).padding(vertical = 10.dp) else Modifier),
+                ) {
+                    if (value.isEmpty()) Text(placeholder, Modifier.clearAndSetSemantics {}, fontSize = 16.sp,
+                        lineHeight = 22.sp, color = colors.onSurfaceVariant)
+                    input()
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun ReceiptImportHint(message: String) {
+    Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, lineHeight = 20.sp)
 }
 
 @Composable

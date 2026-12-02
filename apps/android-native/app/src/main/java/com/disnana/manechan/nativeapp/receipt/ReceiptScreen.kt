@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -42,6 +43,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
@@ -738,14 +740,20 @@ internal fun ReceiptJobReview(
         for ((documentIndex, document) in documents.withIndex()) {
             if (selectedDocument != null && selectedDocument.index != documentIndex) continue
             val key = group.id to documentIndex
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(document.merchant ?: "店名を読み取れませんでした。")
-                    document.date?.let { Text(it) }
-                    Text("合計 ${receiptAmount(document.currency, document.totalMinor)}")
-                    if (document.status == ReceiptDocumentStatus.Partial) Text("読み取れなかった項目があります。")
-                    if (document.status == ReceiptDocumentStatus.Unreadable) Text("この画像は読み取れませんでした。")
-                    if (document.status == ReceiptDocumentStatus.OutOfScope) Text("対象のレシートではありませんでした。")
+            Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("${documentTypeName(document.documentType)} · ${receiptDocumentStatus(document.status)}",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, lineHeight = 16.sp)
+                    val pages = document.sourceImageIds.mapNotNull { receiptPageId.matchEntire(it)?.groupValues?.get(1) }
+                    if (pages.isNotEmpty()) ReceiptCopy("対象ページ ${pages.joinToString("・")}")
+                    when (document.quality) {
+                        ReceiptQuality.Blur -> ReceiptCopy("ぼけのため読み取れませんでした。")
+                        ReceiptQuality.Glare -> ReceiptCopy("反射のため読み取れませんでした。")
+                        null -> Unit
+                    }
+                    document.merchant?.let { ReceiptHeading(it) }
+                    document.date?.let { ReceiptCopy(it) }
+                    document.totalMinor?.let { ReceiptCopy("合計 ${receiptAmount(document.currency, it)}") }
                     val canPost = finance != null && accountId != null && job.state.terminal && job.settled && !job.resultExpired &&
                         canImportReceipt(document) && (document.items.isNotEmpty() || document.totalMinor?.let { it > 0 } == true)
                     if (selectedDocument == null && (canPost || document.items.isNotEmpty() || document.payments.isNotEmpty())) {
@@ -754,6 +762,17 @@ internal fun ReceiptJobReview(
                         }
                     }
                     if (selectedDocument != null || expanded == key) {
+                        if (!canPost) {
+                            for (item in document.items) ReceiptCopy(
+                                "${item.name ?: "品目不明"} · ${receiptAmount(document.currency, item.amountMinor)}",
+                            )
+                        }
+                        for (payment in document.payments) {
+                            val lastFour = payment.lastFour?.takeIf(receiptCardLastFour::matches)
+                            val method = payment.label ?: payment.brand ?: payment.method ?: "支払い方法不明"
+                            val masked = lastFour?.let { "（下4桁 $it）" }.orEmpty()
+                            ReceiptCopy("$method$masked · ${receiptAmount(document.currency, payment.amountMinor)}")
+                        }
                         if (canPost && finance != null && accountId != null) {
                             if (key in posted) Text("登録済みです。") else androidx.compose.runtime.key(key, document) {
                                 ReceiptExpenseReview(
@@ -794,14 +813,6 @@ internal fun ReceiptJobReview(
                                     }
                                 }
                             }
-                        } else {
-                            for (item in document.items) Text("${item.name.orEmpty()}　${receiptAmount(document.currency, item.amountMinor)}")
-                        }
-                        for (payment in document.payments) {
-                            val lastFour = payment.lastFour?.takeIf(receiptCardLastFour::matches)
-                            Text(listOfNotNull(payment.label ?: payment.brand ?: payment.method ?: "支払い方法不明",
-                                lastFour?.let { "（下4桁 $it）" },
-                                payment.amountMinor?.let { receiptAmount(document.currency, it) }).joinToString("　"))
                         }
                     }
                 }
@@ -810,6 +821,8 @@ internal fun ReceiptJobReview(
     }
     if (selectedDocument == null && job.state.terminal) Text("この画面で結果を確認できます。取引は自動で登録されません。")
 }
+
+private val receiptPageId = Regex("g\\d+-p(\\d+)")
 
 internal fun receiptAmount(currency: String?, amount: Long?): String = when {
     amount == null || currency.isNullOrEmpty() -> "不明"
