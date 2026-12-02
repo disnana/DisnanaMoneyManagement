@@ -1,0 +1,49 @@
+name: Publish v11 iOS preview to Expo Go
+
+on:
+  push:
+    branches: [preview/ios-v11-expo-go]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: expo-ios-v11-preview
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'disnana/DisnanaMoneyManagement' && github.ref == 'refs/heads/preview/ios-v11-expo-go'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: bun install --frozen-lockfile
+      - name: Publish the iOS update and verify its metadata
+        env:
+          EXPO_PROJECT_ID: ${{ vars.EXPO_PROJECT_ID }}
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          EXPO_NO_TELEMETRY: '1'
+          EAS_BUILD_NO_EXPO_GO_WARNING: 'true'
+        run: |
+          set -euo pipefail
+          : "${EXPO_TOKEN:?EXPO_TOKEN is required}"
+          [[ "$EXPO_PROJECT_ID" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]]
+          bunx eas-cli@27.10.0 update \
+            --channel ios-v11-preview --platform ios --environment production \
+            --message "v11 iOS Expo Go preview ${GITHUB_SHA:0:7}" --json --non-interactive > "$RUNNER_TEMP/ios-v11-update.json"
+          runtime=$(jq -er 'select(type == "array" and length == 1) | .[0] | select(.platform == "ios") | .runtimeVersion | select(test("^exposdk:[0-9]+[.]0[.]0$"))' "$RUNNER_TEMP/ios-v11-update.json")
+          qr="https://qr.expo.dev/eas-update?projectId=${EXPO_PROJECT_ID}&runtimeVersion=${runtime}&channel=ios-v11-preview"
+          printf 'Expo Go preview: %s\n' "$qr"
+          printf '### v11 iOS Expo Go preview\n\n[Open in Expo Go](%s)\n' "$qr" >> "$GITHUB_STEP_SUMMARY"
