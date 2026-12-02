@@ -268,6 +268,23 @@ def check_settings_toggle(android):
     print("PASS Settings switch toggles and persists when tapped on the label side", flush=True)
 
 
+def check_planning_modes(android, today):
+    home = android.wait_for("Home", lambda nodes: shown(nodes, "現在の総資産"))
+    android.tap(home, "予算・計画")
+    month = f"{today.year}年{today.month}月"
+    budget = android.wait_for("Planning budget", lambda nodes: all(shown(nodes, label) for label in
+                              ("予算", "貯金", "買い物試算", month)))
+    android.tap(budget, "貯金")
+    savings = android.wait_for("Savings without month selector", lambda nodes:
+                               shown(nodes, "貯金目標がまだありません") and not shown(nodes, month))
+    android.tap(savings, "買い物試算")
+    android.wait_for("Purchase planning with month selector", lambda nodes:
+                     shown(nodes, "購入候補を追加") and shown(nodes, month))
+    android.back()
+    android.wait_for("Home after planning", lambda nodes: shown(nodes, "現在の総資産"))
+    print("PASS planning uses the Expo mode labels and shows month only for budget and purchase", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True)
@@ -284,6 +301,7 @@ def main():
     check_guide(android)
     check_appearance(android)
     check_settings_toggle(android)
+    check_planning_modes(android, today)
     check_navigation(android, today)
 
 

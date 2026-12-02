@@ -90,13 +90,13 @@ private val topics = mapOf(
         GuideStep("未払いは「口座」でカードを選んで確認できます。ポイント払いは支出入力の「うちポイント充当」に記録します。", R.drawable.guide_card, R.drawable.guide_card_dark),
     )),
     "savings" to GuideTopic("貯金目標を立てる", "貯金目標", R.drawable.guide_flag, listOf(
-        GuideStep("ホーム右上の「予算・計画」を開き、「貯金目標」を選びます。", R.drawable.guide_savings, R.drawable.guide_savings_dark),
+        GuideStep("ホーム右上の「予算・計画」を開き、「貯金」を選びます。", R.drawable.guide_savings, R.drawable.guide_savings_dark),
     )),
     "search" to GuideTopic("過去の取引を探す", "取引を検索", R.drawable.guide_search, listOf(
         GuideStep("画面下の「取引」を開き、右上の虫眼鏡を押します。", R.drawable.guide_transaction_search, R.drawable.guide_transaction_search_dark),
     )),
     "planning" to GuideTopic("予算や買い物を計画する", "予算・買い物試算", R.drawable.guide_calendar_month, listOf(
-        GuideStep("ホーム右上の「予算・計画」を開き、「予算」か「購入予定」を選びます。", R.drawable.guide_planning, R.drawable.guide_planning_dark),
+        GuideStep("ホーム右上の「予算・計画」を開き、「予算」か「買い物試算」を選びます。", R.drawable.guide_planning, R.drawable.guide_planning_dark),
     )),
     "categories" to GuideTopic("カテゴリ・家計グループを変える", "カテゴリ・家計グループ", R.drawable.guide_label, listOf(
         GuideStep("ホーム右上の歯車を押し、設定の「事業・精算」を探します。", R.drawable.guide_categories_ledgers, R.drawable.guide_categories_ledgers_dark),

@@ -1,6 +1,6 @@
 # ネイティブ版の初回ガイド
 
-基準は Expo `f5aeeab7cd826ea83df28b011c8ef2b92d1c9834` の `apps/mobile/src/app/(tabs)/home/index.tsx` と `apps/mobile/src/ui/GettingStarted.tsx`。紹介は記録、振動、分析、カード、貯金の5ページ。設定の「使い方」は9トピックと3グループを開ける。ネイティブ版の現行ラベルに合わせ、予算・計画のタブ名は「貯金目標」「購入予定」とした。
+基準は Expo `f5aeeab7cd826ea83df28b011c8ef2b92d1c9834` の `apps/mobile/src/app/(tabs)/home/index.tsx` と `apps/mobile/src/ui/GettingStarted.tsx`。紹介は記録、振動、分析、カード、貯金の5ページ。設定の「使い方」は9トピックと3グループを開ける。「予算・計画」の切替ラベルとガイドの説明には基準版と同じ「予算」「貯金」「買い物試算」を使う。
 
 ## 表示と保存
 

@@ -429,7 +429,8 @@ internal fun AnalyticsCard(content: @Composable ColumnScope.() -> Unit) {
     )
 }
 
-private enum class PlanningMode(val label: String) { Budget("予算"), Savings("貯金目標"), Purchase("購入予定") }
+private enum class PlanningMode(val label: String) { Budget("予算"), Savings("貯金"), Purchase("買い物試算") }
+private val planningModes = PlanningMode.entries.map { it.name to it.label }
 
 @Composable
 fun PlanningScreen(
@@ -461,12 +462,7 @@ fun PlanningScreen(
             TextButton(onClick = add, enabled = enabled) { Text("追加") }
         }
         if (onLedgerChange != null) AnalyticsLedgerFilter(state, ledgerId, { if (enabled) onLedgerChange(it) })
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            PlanningMode.entries.forEach { option ->
-                FilterChip(selected = mode == option, enabled = enabled, onClick = { modeKey = option.name },
-                    label = { Text(option.label) })
-            }
-        }
+        FinanceSegment(planningModes, modeKey, enabled = enabled) { modeKey = it }
     }
     if (mode == PlanningMode.Purchase) {
         PurchaseScreen(state, repository, monthKey, onMonthChange, ledgerId, onChanged, planningHeader)
@@ -528,13 +524,13 @@ fun PlanningScreen(
             planningHeader(!saving) { if (mode == PlanningMode.Budget) openBudget() else openGoal() }
         }
         if (mode == PlanningMode.Budget) {
+            item { AnalyticsMonthRow(monthKey, onMonthChange) }
             item {
                 val limit = budgets.sumOf { it.optDouble("monthlyLimit", 0.0) }
                 val spent = budgets.sumOf { spending[it.optString("categoryId")] ?: 0.0 }
                 val balance = limit - spent
                 AnalyticsCard {
                     Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        AnalyticsMonthRow(monthKey, onMonthChange)
                         if (budgets.isNotEmpty()) {
                             Text(if (balance < 0) "月間予算の超過" else "月間予算の残り")
                             Text(analyticsMoney(abs(balance)), style = MaterialTheme.typography.headlineMedium,

@@ -1001,7 +1001,8 @@ internal fun FinanceDivider() {
 
 @Composable
 internal fun FinanceSegment(
-    options: List<Pair<String, String>>, selected: String, prominent: Boolean = false, onSelect: (String) -> Unit,
+    options: List<Pair<String, String>>, selected: String, prominent: Boolean = false,
+    enabled: Boolean = true, onSelect: (String) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val dark = colors.background.luminance() < 0.5f
@@ -1017,7 +1018,7 @@ internal fun FinanceSegment(
                 ))
                 Surface(
                     modifier = Modifier.weight(1f).heightIn(min = 36.dp)
-                        .selectable(selected = active, role = Role.RadioButton, onClick = { onSelect(value) })
+                        .selectable(selected = active, enabled = enabled, role = Role.RadioButton, onClick = { onSelect(value) })
                         .semantics { contentDescription = label },
                     shape = CircleShape,
                     shadowElevation = if (active && !dark) 2.dp else 0.dp,
