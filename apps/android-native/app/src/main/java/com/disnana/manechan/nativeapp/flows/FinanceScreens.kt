@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -40,7 +42,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -70,11 +71,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
@@ -790,6 +793,7 @@ private fun CreditStatementCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CreditUsageCard(statement: CardStatement) {
     val palette = MaterialTheme.colorScheme
@@ -797,25 +801,36 @@ private fun CreditUsageCard(statement: CardStatement) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("カードの利用状況", Modifier.semantics { heading() }, fontWeight = FontWeight.Bold, fontSize = 15.sp)
             if (statement.limit > 0) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("現在の利用可能額", color = palette.onSurfaceVariant, fontSize = 13.sp)
-                    AccountDetailAmount(yen((statement.limit - statement.unpaid).coerceAtLeast(0.0)), amountColor(0.0))
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text("現在の利用可能額", Modifier.padding(end = 5.dp), color = palette.onSurfaceVariant, fontSize = 13.sp)
+                        AccountDetailAmount(yen((statement.limit - statement.unpaid).coerceAtLeast(0.0)), amountColor(0.0))
+                    }
+                    val progress = roundLikeJs(statement.unpaid / statement.limit * 100).toInt().coerceIn(0, 100).toFloat()
+                    Box(Modifier.fillMaxWidth().height(6.dp).background(palette.surfaceVariant, CircleShape)
+                        .semantics {
+                            contentDescription = "利用枠の使用率"
+                            progressBarRangeInfo = ProgressBarRangeInfo(progress, 0f..100f)
+                        }) {
+                        if (progress > 0f) {
+                            Box(Modifier.fillMaxWidth(progress / 100f).height(6.dp).background(palette.primary, CircleShape))
+                        }
+                    }
+                    Text("利用枠 ${yen(statement.limit)}", color = palette.onSurfaceVariant, fontSize = 12.sp)
                 }
-                LinearProgressIndicator(
-                    progress = { (statement.unpaid / statement.limit).toFloat().coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "利用枠の使用率" },
-                )
-                Text("利用枠 ${yen(statement.limit)}", color = palette.onSurfaceVariant, fontSize = 12.sp)
-                HorizontalDivider(thickness = Dp.Hairline, color = palette.outline)
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text("現在の未払い残高", color = palette.onSurfaceVariant, fontSize = 12.sp)
-                    AccountDetailAmount(yen(statement.unpaid), amountColor(-statement.unpaid), fontSize = 17)
-                }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text("${statement.month.monthValue}月のカード利用額", color = palette.onSurfaceVariant, fontSize = 12.sp)
-                    AccountDetailAmount(yen(statement.usage), palette.onSurface, fontSize = 17)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (statement.limit > 0) HorizontalDivider(thickness = Dp.Hairline, color = palette.outline)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("現在の未払い残高", color = palette.onSurfaceVariant, fontSize = 12.sp)
+                        AccountDetailAmount(yen(statement.unpaid), amountColor(-statement.unpaid), fontSize = 17)
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("${statement.month.monthValue}月のカード利用額", color = palette.onSurfaceVariant, fontSize = 12.sp)
+                        AccountDetailAmount(yen(statement.usage), palette.onSurface, fontSize = 17)
+                    }
                 }
             }
         }
