@@ -1,6 +1,8 @@
 package com.disnana.manechan.nativeapp.receipt
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,9 +31,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -82,9 +89,9 @@ internal fun ReceiptScreen(client: ReceiptClient?, accountId: String?, finance: 
 }
 
 @Composable
-internal fun ReceiptPage(title: String, content: @Composable () -> Unit) {
+internal fun ReceiptPage(title: String, scrollState: ScrollState = rememberScrollState(), content: @Composable () -> Unit) {
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        modifier = Modifier.fillMaxSize().verticalScroll(scrollState).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text(title, style = MaterialTheme.typography.headlineMedium)
@@ -96,6 +103,7 @@ private data class ReceiptCropSelection(val groupId: String, val media: ReceiptC
 private data class ReceiptImageSource(val groupId: String, val image: ManeImageSelection, val kind: ManeImageSource)
 private data class ReceiptImageTarget(val groupId: String?, val request: ImagePickerRequest)
 private data class ReceiptImageMenu(val groupId: String?)
+private data class ReceiptDraftSelection(val image: ReceiptImageInput, val label: String)
 private val receiptCropBitmapWork = Mutex()
 
 @Composable
@@ -140,6 +148,7 @@ private fun ConnectedReceipt(
     var progress by remember(workflow) { mutableStateOf<ReceiptProgress?>(null) }
     var closing by remember(workflow, pending?.id) { mutableStateOf<ReceiptProgress?>(null) }
     var draft by remember(workflow) { mutableStateOf(ReceiptDraft()) }
+    val draftScroll = rememberScrollState()
     var mode by remember(workflow) { mutableStateOf(ReceiptMode.Standard) }
     var busy by remember(workflow) { mutableStateOf(false) }
     var message by remember(workflow) { mutableStateOf<String?>(null) }
@@ -148,6 +157,7 @@ private fun ConnectedReceipt(
     var imageTarget by remember(workflow) { mutableStateOf<ReceiptImageTarget?>(null) }
     var imageMenu by remember(workflow) { mutableStateOf<ReceiptImageMenu?>(null) }
     var imageQueue by remember(workflow) { mutableStateOf(emptyList<ReceiptImageSource>()) }
+    var draftPreview by remember(workflow) { mutableStateOf<ReceiptDraftSelection?>(null) }
     var crop by remember(workflow) { mutableStateOf<ReceiptCropSelection?>(null) }
     var cropError by remember(workflow) { mutableStateOf<String?>(null) }
     val ownsCrop = remember(workflow) { AtomicBoolean(true) }
@@ -323,6 +333,12 @@ private fun ConnectedReceipt(
         if (!picker.launch(request)) imageTarget = null
     }
 
+    draftPreview?.let { selection ->
+        BackHandler { draftPreview = null }
+        ReceiptDraftPreview(selection.image, selection.label) { draftPreview = null }
+        return
+    }
+
     crop?.let { selection ->
         val preview = remember(selection) { selection.media.preview.asImageBitmap() }
         key(selection) {
@@ -401,7 +417,7 @@ private fun ConnectedReceipt(
     }
 
     BackHandler(enabled = busy || draft.imageCount > 0) { goBack() }
-    ReceiptPage("AIレシート") {
+    ReceiptPage("AIレシート", draftScroll) {
         OutlinedButton(onClick = ::goBack, enabled = !busy) { Text("戻る") }
         message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (busy) CircularProgressIndicator()
@@ -501,17 +517,38 @@ private fun ConnectedReceipt(
         for ((groupIndex, group) in draft.groups.withIndex()) {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("レシート ${groupIndex + 1}", style = MaterialTheme.typography.titleMedium)
+                    Text("書類 ${groupIndex + 1} · ${group.images.size}枚", style = MaterialTheme.typography.titleMedium)
                     for ((pageIndex, page) in group.images.withIndex()) {
-                        Text("ページ ${pageIndex + 1}　${page.width} × ${page.height}")
-                        Row {
-                            if (pageIndex > 0) {
-                                TextButton(onClick = { draft = draft.movePageUp(group.id, pageIndex) }, enabled = editable) {
-                                    Text("上へ")
+                        key(page.id) {
+                            val pageLabel = "書類 ${groupIndex + 1}のページ ${pageIndex + 1}"
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    Modifier.weight(1f)
+                                        .clickable(enabled = !busy, role = Role.Button) {
+                                            draftPreview = ReceiptDraftSelection(page, pageLabel)
+                                        }
+                                        .semantics { contentDescription = "${pageLabel}を拡大" },
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    ReceiptDraftThumbnail(page)
+                                    Column(Modifier.weight(1f)) {
+                                        Text("ページ ${pageIndex + 1}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            "${page.width} × ${page.height}",
+                                            style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
-                            }
-                            TextButton(onClick = { draft = draft.removePage(group.id, page.id) }, enabled = editable) {
-                                Text("削除")
+                                if (pageIndex > 0) {
+                                    TextButton(onClick = { draft = draft.movePageUp(group.id, pageIndex) }, enabled = editable) {
+                                        Text("上へ")
+                                    }
+                                }
+                                TextButton(onClick = { draft = draft.removePage(group.id, page.id) }, enabled = editable) {
+                                    Text("外す")
+                                }
                             }
                         }
                     }
