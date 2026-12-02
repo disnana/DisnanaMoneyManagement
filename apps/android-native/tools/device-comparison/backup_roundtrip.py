@@ -189,7 +189,7 @@ def restore(android, launcher, filename, expected):
     tap(android, wait_for(android, (package,), (RESTORE,), prefix=True))
     tap(android, download_picker(android, filename))
     # OpenDocument usually returns immediately for one file. Allow a DocumentsUI confirmation as well.
-    transition = wait_for(android, (*DOCUMENT_PICKERS, package), (CONFIRM, "Open", "開く"))
+    transition = wait_for(android, (*DOCUMENT_PICKERS, package), (CONFIRM, "OPEN", "Open", "開く"))
     if transition[0] != CONFIRM:
         tap(android, transition)
         wait_for(android, (package,), (CONFIRM,))
@@ -241,7 +241,7 @@ def export_native(android, destination, expected):
     before = available_exports(android, DOWNLOAD)
     tap(android, wait_for(android, (NATIVE_PACKAGE,), (EXPORT,), prefix=True))
     download_picker(android)
-    tap(android, wait_for(android, DOCUMENT_PICKERS, ("Save", "保存")))
+    tap(android, wait_for(android, DOCUMENT_PICKERS, ("SAVE", "Save", "保存")))
     remote, evidence = pull_new_export(android, DOWNLOAD, before, destination, expected)
     return Path(remote).name, evidence
 
@@ -294,17 +294,22 @@ def check_backup_roundtrip(android, paired_fixture, output):
             android.shell("test", "!", "-e", remote)
             android.run("push", str(pathname), remote)
             restore(android, launcher, pathname.name, seed)
+            print(f"Verified {direction} seed restore and home totals", flush=True)
 
         native_name, native_evidence = export_native(android, directory / "native-export.json", native_seed)
+        print("Verified Native JSON export through DocumentsUI", flush=True)
         expo_path = directory / "mane-expo-to-native-qa.json"
         expo_evidence = export_expo(android, expo_path, expo_seed)
+        print("Verified Expo JSON export through the share action", flush=True)
         remote = f"{DOWNLOAD}/{expo_path.name}"
         android.shell("test", "!", "-e", remote)
         android.run("push", str(expo_path), remote)
         if android.shell("sha256sum", remote).split()[0] != expo_evidence["sha256"]:
             raise AssertionError("Expo share file changed during the transfer into Downloads")
         restore(android, NATIVE, expo_path.name, expo_seed)
+        print("Verified Expo → Native restore and home totals", flush=True)
         restore(android, EXPO, native_name, native_seed)
+        print("Verified Native → Expo restore and home totals", flush=True)
 
         for launcher in (EXPO, NATIVE):
             android.shell("am", "force-stop", launcher.split("/", 1)[0])
