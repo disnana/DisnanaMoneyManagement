@@ -17,6 +17,10 @@
 
 Androidの認証クライアントはCredential ManagerのGoogle IDトークン、Android Keystoreの端末鍵、Play IntegrityのCloudプロジェクト、セッションの発行先ノードを使います。Goの `feature/ai-receipt-backend` にある検証コードは `com.disnana.mane_chan` のパッケージを指定し、Googleのaudience・nonceと、アプリ認識・端末認識・リクエストハッシュを検査します。実験版 `com.disnana.mane_chan.native` の接続には、専用ID・テスト署名で成立するGoogle設定、Play Integrity環境、対応ノードが必要です。現在の起動経路は通信を無効にし、オフラインの入力・応答で照合しています。
 
+## 実験版のセッション保存
+
+合成データで発行ノードと端末署名の照合、入場・更新・再割り当て、並行更新とログアウトを確認しました。保存先はAndroid Keystoreの鍵で暗号化したアプリ内ファイルです。Android 10の専用オフライン試験で、保存、別プロセスでの復元とログアウト、さらに別プロセスでのログアウト状態と古い世代からの更新拒否が通過しました。`5dfd583` の同じCIでは、開始残高の入力欄を識別するテストの条件に修正が必要でした。 [オフライン契約](../tools/auth-contract/README.md) · [Android 10試験ログ](https://github.com/disnana/DisnanaMoneyManagement/actions/runs/46890081721/job/143491488215)
+
 ## Android 10の戻る操作と外観
 
 「使い方」の拡大画像を開いて設定・ホームに戻る操作、4タブ切替、支出フィルタとスクロール位置、カレンダー日付の復帰をAPI 29で確認しました。「ダーク」を選択して端末の戻る操作をした後も、設定値とホーム・設定の描画色を照合しました。スクロール後も設定の戻るボタンは320 dpiで96×96 px（48 dp四方）を保ち、下端から6 pxの位置をタップしてホームへ戻れました。振動設定と予算・計画の切替を含む7項目が合格しました。[端末試験ログ](https://github.com/disnana/DisnanaMoneyManagement/actions/runs/46881248947/attempts/3)

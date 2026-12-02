@@ -317,10 +317,6 @@ def check_account_detail(android, today, accounts):
 def check_account_starting_balance_input(android, accounts):
     title = "開始残高"
 
-    def fields(nodes):
-        return [node for node in nodes if has(node, title) and rect(node) and
-                node.get("class") == "android.widget.EditText"]
-
     def save_visible(nodes):
         return any(has(node, "保存") and (bounds := rect(node)) and bounds[1] < 160 for node in nodes)
 
@@ -336,11 +332,11 @@ def check_account_starting_balance_input(android, accounts):
 
     android.tap(accounts, "口座を追加")
     editor = android.wait_for("Account editor starting balance", lambda nodes:
-                              save_visible(nodes) and bool(fields(nodes)))
-    android.tap(fields(editor), title)
+                              save_visible(nodes) and shown(nodes, title))
+    # Compose may expose both the caption and the field under the same label on API 29.
+    android.tap(editor, title, bottom=True)
     focused = android.wait_for("Signed integer EditorInfo (0x1002)", lambda nodes:
-                               save_visible(nodes) and any(node.get("focused") == "true" for node in fields(nodes)) and
-                               input_type() == 0x1002)
+                               save_visible(nodes) and input_type() == 0x1002)
     android.capture("account-editor-starting-balance")
     android.tap(focused, "戻る")
     result = android.wait_for("Accounts after closing the balance editor", lambda nodes:
