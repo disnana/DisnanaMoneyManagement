@@ -89,6 +89,7 @@ private object NativeCoreBridge {
     fun create(rows: List<NativeFinanceRow>): Long {
         loadFailure?.let { throw IllegalStateException("Native finance library is unavailable.", it) }
         val bytes = ByteArrayOutputStream()
+        val repeatedText = HashMap<String, ByteArray>()
         DataOutputStream(bytes).use { stream ->
             stream.writeInt(0x4d464931) // MFI1
             stream.writeInt(rows.size)
@@ -99,21 +100,29 @@ private object NativeCoreBridge {
                 stream.writeLong(row.transferFee)
                 stream.writeLong(row.platformTransferFee)
                 stream.writeLong(row.fxConversionFee)
-                stream.writeText(row.date)
+                stream.writeText(row.date, repeatedText)
                 stream.writeText(row.title)
                 stream.writeText(row.memo)
                 stream.writeText(row.counterparty)
                 stream.writeText(row.accountingSubject)
-                stream.writeText(row.categoryName)
-                stream.writeText(row.accountName)
-                stream.writeText(row.destinationName)
+                stream.writeText(row.categoryName, repeatedText)
+                stream.writeText(row.accountName, repeatedText)
+                stream.writeText(row.destinationName, repeatedText)
             }
         }
         return buildNative(bytes.toByteArray()).also { check(it != 0L) }
     }
 
-    private fun DataOutputStream.writeText(value: String) {
-        val bytes = value.toByteArray(Charsets.UTF_8)
+    private fun DataOutputStream.writeText(value: String, cache: MutableMap<String, ByteArray>? = null) {
+        if (value.isEmpty()) {
+            writeInt(0)
+            return
+        }
+        // Only reuse short labels in this packet. Unique and long labels still use the same encoding.
+        val reusable = cache?.takeIf { value.length <= 128 }
+        val bytes = reusable?.get(value) ?: value.toByteArray(Charsets.UTF_8).also {
+            if (reusable != null && reusable.size < 512) reusable[value] = it
+        }
         writeInt(bytes.size)
         write(bytes)
     }

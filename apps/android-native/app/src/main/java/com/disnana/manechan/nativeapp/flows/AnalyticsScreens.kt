@@ -110,6 +110,7 @@ private val analyticsSortOptions = listOf("amount" to "金額順", "custom" to "
 private const val analyticsSortPreference = "dmm_analytics_sort"
 
 private data class AnalyticsCategory(val id: String, val name: String, val color: Color, val amount: Double, val icon: String)
+private class CategoryAmount(var value: Double = 0.0)
 
 @Composable
 internal fun AnalyticsScreen(
@@ -140,12 +141,20 @@ internal fun AnalyticsScreen(
     val byKind = data.analyticsByKind[mode.kind].orEmpty()
     val currentRows = data.monthAnalyticsByKind[mode.kind].orEmpty()
     val color = MaterialTheme.colorScheme.primary
-    val breakdown = remember(currentRows, state, color) {
-        currentRows.groupBy(AnalyticsEntry::categoryId).map { (id, rows) ->
+    val (breakdown, total) = remember(currentRows, state, color) {
+        val amounts = linkedMapOf<String, CategoryAmount>()
+        var total = 0.0
+        for (entry in currentRows) {
+            val amount = entry.amount
+            amounts.getOrPut(entry.categoryId) { CategoryAmount() }.value += amount
+            total += amount
+        }
+        val categories = amounts.map { (id, amount) ->
             val category = FinanceDomain.category(state, id)
             AnalyticsCategory(id, analyticsCategoryName(category, id), analyticsColor(category.optString("color"), color),
-                rows.sumOf(AnalyticsEntry::amount), FinanceDomain.string(category, "icon") ?: id)
+                amount.value, FinanceDomain.string(category, "icon") ?: id)
         }
+        categories to total
     }
     val selectedId = categoryId
     if (selectedId != null) {
@@ -157,7 +166,6 @@ internal fun AnalyticsScreen(
         return
     }
     val kindLabel = mode.kindLabel
-    val total = currentRows.sumOf(AnalyticsEntry::amount)
     val fullOrder = remember(state, mode.kind) {
         FinanceDomain.categories(state, mode.kind).map { it.getString("id") }
     }
