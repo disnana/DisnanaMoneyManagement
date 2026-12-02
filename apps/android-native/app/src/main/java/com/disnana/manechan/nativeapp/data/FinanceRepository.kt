@@ -422,10 +422,10 @@ class FinanceRepository(context: Context) : Closeable {
     fun listTransactions(from: String, until: String, ledgerId: String? = null): List<JSONObject> = transaction { db ->
         ensureInitialized(db)
         if (ledgerId == null) queryRows(db,
-            "SELECT id, $inlineTransaction FROM finance_transactions WHERE date >= ? AND date < ? ORDER BY date DESC, position",
+            "SELECT id, $inlineJson FROM finance_transactions WHERE date >= ? AND date < ? ORDER BY date DESC, position",
             arrayOf(from, until),
         ) else queryRows(db,
-            "SELECT id, $inlineTransaction FROM finance_transactions WHERE ledger_id = ? AND date >= ? AND date < ? ORDER BY date DESC, position",
+            "SELECT id, $inlineJson FROM finance_transactions WHERE ledger_id = ? AND date >= ? AND date < ? ORDER BY date DESC, position",
             arrayOf(ledgerId, from, until),
         )
     }
@@ -434,7 +434,7 @@ class FinanceRepository(context: Context) : Closeable {
     fun listByAccount(accountId: String, from: String, until: String): List<JSONObject> = transaction { db ->
         ensureInitialized(db)
         queryRows(db, """
-            SELECT id, $inlineTransaction FROM (
+            SELECT id, $inlineJson FROM (
                 SELECT id, data, date, position FROM finance_transactions WHERE account_id = ? AND date >= ? AND date < ?
                 UNION ALL
                 SELECT id, data, date, position FROM finance_transactions
@@ -614,20 +614,19 @@ class FinanceRepository(context: Context) : Closeable {
     }
 
     private fun readSnapshot(db: SQLiteDatabase): Snapshot? {
-        val hasMetadata = db.rawQuery("SELECT singleton FROM finance_snapshot LIMIT 2", null).use { cursor ->
-            if (!cursor.moveToFirst()) false else {
-                check(cursor.getInt(0) == 1 && !cursor.moveToNext()) { corrupt }
-                true
-            }
-        }
-        val metadata = if (hasMetadata) {
-            val value = readStoredText(db, "finance_snapshot", "data", "singleton", "1") ?: error(corrupt)
+        val metadata = db.rawQuery("SELECT singleton, $inlineJson FROM finance_snapshot LIMIT 2", null).use { cursor ->
+            if (!cursor.moveToFirst()) return@use null
+            check(cursor.getInt(0) == 1) { corrupt }
+            val inline = cursor.getString(1)
+            check(!cursor.moveToNext()) { corrupt }
+            // Typical metadata fits in one cursor read. Large states retain bounded UTF-8 reads.
+            val value = inline ?: readStoredText(db, "finance_snapshot", "data", "singleton", "1") ?: error(corrupt)
             val state = parseJsonObject(value)
             check(!state.has("transactions")) { corrupt }
             FinanceDomain.normalizeState(state.put("transactions", JSONArray()))
-        } else null
+        }
         val rows = db.rawQuery(
-            "SELECT id, date, ledger_id, account_id, destination_id, position, $inlineTransaction FROM finance_transactions ORDER BY position",
+            "SELECT id, date, ledger_id, account_id, destination_id, position, $inlineJson FROM finance_transactions ORDER BY position",
             null,
         )
             .use { cursor ->
@@ -772,7 +771,7 @@ class FinanceRepository(context: Context) : Closeable {
         private const val backupFormat = "dmm-finance-backup"
         private const val maxBackupBytes = 64 * 1024 * 1024
         private const val storedTextChunkBytes = 128 * 1024
-        private const val inlineTransaction = "CASE WHEN length(CAST(data AS BLOB)) <= $storedTextChunkBytes THEN data END"
+        private const val inlineJson = "CASE WHEN length(CAST(data AS BLOB)) <= $storedTextChunkBytes THEN data END"
         private const val backupTooLarge = "バックアップが64 MiBを超えています。"
         private const val corrupt = "保存されている家計データを読み取れません。"
         private const val unsupported = "このバージョンの家計データを開けません。"
