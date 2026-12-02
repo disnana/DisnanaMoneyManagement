@@ -1,4 +1,6 @@
+#[cfg(feature = "jni")]
 mod jni_bridge;
+#[cfg(feature = "jni")]
 mod wire;
 
 use std::collections::BTreeMap;
@@ -11,6 +13,7 @@ pub enum Kind {
     Transfer,
 }
 
+#[cfg(feature = "jni")]
 impl Kind {
     fn from_wire(code: u8) -> Result<Self, &'static str> {
         match code {

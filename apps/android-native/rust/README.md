@@ -35,3 +35,16 @@ cargo build --locked --manifest-path apps/android-native/rust/Cargo.toml --relea
 
 The Android JNI artifact is `libmane_finance.so`. The host build can be loaded by a JVM
 to run `tests/kotlin/NativeCoreSmoke.kt` with the production Kotlin bridge.
+
+## Windowsから共通コアを使う
+
+AndroidのJNI接続は既定の `jni` 機能に含まれる。WindowsなどJavaを使わないRustアプリは、依存宣言で `default-features = false` を指定して `FinanceIndex` を直接使える。検索・日付別収支・金額検証が共通で、端末のUIとSQLiteへの接続は各アプリが担当する。
+
+```sh
+cargo test --locked --manifest-path apps/android-native/rust/Cargo.toml
+cargo test --locked --no-default-features --manifest-path apps/android-native/rust/Cargo.toml
+cargo check --locked --no-default-features --target x86_64-pc-windows-gnu \
+  --manifest-path apps/android-native/rust/Cargo.toml
+```
+
+Rust 1.85.1のLinuxホストで、JNIあり5件、JNIなし3件のテストと、Windows x86-64 GNUターゲットのコンパイルチェックが通過した。Windowsアプリのリンク、起動、描画速度は確認項目。
