@@ -78,6 +78,6 @@ jobs:
           adb -s emulator-5554 shell wm dismiss-keyguard
           adb -s emulator-5554 shell svc wifi disable
           adb -s emulator-5554 shell svc data disable
+          adb -s emulator-5554 emu gsm data unregistered
           adb -s emulator-5554 shell settings put global airplane_mode_on 1
-          adb -s emulator-5554 shell am broadcast -a android.intent.action.AIRPLANE_MODE --ez state true
           python3 tools/tab-performance/android10_navigation.py --serial emulator-5554 app/build/outputs/apk/debug/app-debug.apk
