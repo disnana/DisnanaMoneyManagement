@@ -86,12 +86,15 @@ def tab_coordinates(value):
     return points
 
 
-def window_counters(stats, component):
+def activity_window(stats, component):
     target = full_component(component)
     windows = re.split(r"^Window:\s*(\S+)\s*$", stats, flags=re.MULTILINE)
     matches = [body for name, body in zip(windows[1::2], windows[2::2])
                if COMPONENT.fullmatch(name) and full_component(name) == target]
-    source = matches[0] if len(matches) == 1 else ""
+    return matches[0] if len(matches) == 1 else ""
+
+
+def window_counters(source):
     counts = {key: measured(pattern, source) for key, pattern in TAB_COUNTERS.items()}
     if not source:
         status = "window_missing_or_ambiguous"
@@ -104,6 +107,35 @@ def window_counters(stats, component):
     return status, counts
 
 
+def frame_breakdown(source):
+    stages = ("IntendedVsync", "HandleInputStart", "PerformTraversalsStart", "DrawStart", "SyncQueued", "FrameCompleted")
+    fields = ("sampled_frames", "slow_frame_total_ms", "slow_frame_before_input_ms",
+              "slow_frame_input_to_traversal_ms", "slow_frame_traversal_to_draw_ms",
+              "slow_frame_draw_to_sync_ms", "slow_frame_after_sync_ms")
+    indexes = None
+    sampled = []
+    for line in source.splitlines():
+        columns = line.strip().split(",")
+        if columns[0] == "Flags":
+            indexes = [columns.index(stage) for stage in stages] if all(stage in columns for stage in stages) else None
+            continue
+        if line.strip() == "---PROFILEDATA---":
+            indexes = None
+        if indexes is None or columns[0] != "0" or len(columns) <= max(indexes):
+            continue
+        try:
+            times = [int(columns[index]) for index in indexes]
+        except ValueError:
+            continue
+        if times[0] > 0 and times == sorted(times) and 0 < times[-1] - times[0] < 10_000_000_000:
+            sampled.append(times)
+    if not sampled:
+        return dict.fromkeys(fields)
+    worst = max(sampled, key=lambda times: times[-1] - times[0])
+    intervals = [(end - start) / 1_000_000 for start, end in zip(worst, worst[1:])]
+    return dict(zip(fields, (len(sampled), sum(intervals), *intervals), strict=True))
+
+
 def capture_tabs(android, output, stem, variant, pair, slot, package, component, coordinates, settle, pids, visits):
     previous = "home"
     for visit in range(1, visits + 1):
@@ -114,11 +146,13 @@ def capture_tabs(android, output, stem, variant, pair, slot, package, component,
             stats = android.shell("dumpsys", "gfxinfo", package, "framestats")
             capture = f"{stem}-tabs-{visit:02}-{previous}-to-{tab}"
             output.joinpath(capture + "-framestats.txt").write_text(stats, encoding="utf-8")
-            status, counts = window_counters(stats, component)
+            source = activity_window(stats, component)
+            status, counts = window_counters(source)
+            breakdown = frame_breakdown(source)
             if android.pids(package) != pids:
                 status = "process_changed"
             yield {"variant": variant, "pair": pair, "slot": slot, "visit": visit, "from_tab": previous,
-                   "to_tab": tab, "status": status, **counts, "capture": capture}
+                   "to_tab": tab, "status": status, **counts, **breakdown, "capture": capture}
             if status == "process_changed":
                 return
             previous = tab

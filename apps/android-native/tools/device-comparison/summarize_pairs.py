@@ -9,6 +9,10 @@ from statistics import median
 
 
 VARIANTS = ("expo", "native")
+FRAME_STAGES = (
+    "slow_frame_total_ms", "slow_frame_before_input_ms", "slow_frame_input_to_traversal_ms",
+    "slow_frame_traversal_to_draw_ms", "slow_frame_draw_to_sync_ms", "slow_frame_after_sync_ms",
+)
 
 
 def rows(path):
@@ -26,7 +30,8 @@ def summarize(samples, field, divisor=1):
         values = groups[variant]
         if pair in values:
             raise ValueError(f"Duplicate {variant} observation for pair {pair}")
-        value = float(row[field]) / divisor if row[field] else None
+        raw = row.get(field)
+        value = float(raw) / divisor if raw else None
         values[pair] = value if row["status"] == "ok" and value is not None and math.isfinite(value) else None
     matching = sorted(pair for pair, value in groups["expo"].items()
                       if value is not None and groups["native"].get(pair) is not None)
@@ -58,6 +63,8 @@ def build_summary(evidence):
             "visit": visit, "from": source, "to": target,
             "frame_p95_ms": summarize(selection, "p95_ms"),
             "frame_count": summarize(selection, "frames"),
+            "profiled_frame_count": summarize(selection, "sampled_frames"),
+            "slowest_profiled_frame": {field: summarize(selection, field) for field in FRAME_STAGES},
         })
     return {
         "mode": manifest["mode"], "fixture": manifest["fixture"], "device": manifest["device"],
