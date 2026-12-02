@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 import time
 import xml.etree.ElementTree as ET
 
+from android10_analytics_order import check_analytics_order, seed_analytics_categories
 from android10_categories import check_categories
 
 
@@ -103,6 +104,7 @@ def seeded_app(android, apk, today):
         database = Path(directory) / "finance.db"
         subprocess.run([sys.executable, str(Path(__file__).with_name("fixture.py")), str(database),
                         "--sqlite", "--month", today.strftime("%Y-%m"), "--rows", "100", "--through-day", "1", "--second-account"], check=True)
+        seed_analytics_categories(database)
         android.shell("run-as", PACKAGE, "mkdir", "-p", "files/SQLite")
         android.run("exec-in", f"run-as {PACKAGE} sh -c 'cat > files/SQLite/dmm-finance.db'", data=database.read_bytes())
     launch_installed_app(android)
@@ -536,6 +538,7 @@ def main():
     check_settings_toggle(android)
     check_planning_modes(android, today)
     check_categories(android)
+    check_analytics_order(android)
     check_navigation(android, today)
     check_first_run_guide(android)
 
