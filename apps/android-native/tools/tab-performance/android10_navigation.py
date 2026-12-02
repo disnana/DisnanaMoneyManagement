@@ -30,19 +30,24 @@ class Android:
 
     def wait_for(self, label, predicate):
         nodes = []
+        packages = set()
+        dump_error = ""
         for _ in range(8):
             try:
-                raw = self.run("exec-out", "sh -c 'uiautomator dump /data/local/tmp/mane-nav.xml >/dev/null && cat /data/local/tmp/mane-nav.xml'",
-                               timeout=12)
-                nodes = [node.attrib for node in ET.fromstring(raw).iter("node") if node.get("package") == PACKAGE]
-            except (ET.ParseError, subprocess.TimeoutExpired, subprocess.CalledProcessError):
-                pass
+                self.shell("uiautomator", "dump", "/data/local/tmp/mane-nav.xml")
+                raw = self.run("exec-out", "cat", "/data/local/tmp/mane-nav.xml", timeout=12)
+                visible = [node.attrib for node in ET.fromstring(raw).iter("node")]
+                packages = {node.get("package", "") for node in visible}
+                nodes = [node for node in visible if node.get("package") == PACKAGE]
+                dump_error = ""
+            except (ET.ParseError, subprocess.TimeoutExpired, subprocess.CalledProcessError) as error:
+                dump_error = str(error)
             else:
                 if predicate(nodes):
                     return nodes
             time.sleep(0.5)
         labels = [node["text"] or node["content-desc"] for node in nodes if node.get("text") or node.get("content-desc")]
-        raise AssertionError(f"Expected {label}. Visible labels: {labels[:40]}")
+        raise AssertionError(f"Expected {label}. Visible labels: {labels[:40]}. UI packages: {sorted(packages)}. Dump error: {dump_error}")
 
     def tap(self, nodes, label, *, bottom=False, prefix=False):
         choices = [rect(node) for node in nodes if has(node, label, prefix) and rect(node)]
@@ -88,7 +93,14 @@ def seeded_app(android, apk, today):
                         "--sqlite", "--month", today.strftime("%Y-%m"), "--rows", "100", "--through-day", "1"], check=True)
         android.shell("run-as", PACKAGE, "mkdir", "-p", "files/SQLite")
         android.run("exec-in", f"run-as {PACKAGE} sh -c 'cat > files/SQLite/dmm-finance.db'", data=database.read_bytes())
-    android.shell("am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", PACKAGE)
+    launch = ("-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", PACKAGE)
+    resolved = android.shell("cmd", "package", "resolve-activity", "--brief", *launch).splitlines()
+    if not resolved or not resolved[-1].startswith(PACKAGE + "/"):
+        raise RuntimeError(f"Launcher entry missing: {resolved}")
+    result = android.shell("am", "start", "-W", "-n", resolved[-1])
+    print(result, flush=True)
+    if "Status: ok" not in result:
+        raise RuntimeError("The launcher entry did not start")
 
 
 def check_navigation(android, today):

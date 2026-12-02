@@ -36,6 +36,10 @@ cargo run --locked --release --no-default-features --example large_ledger -- 100
 
 `a8c2547` を Windows Server 2022 x64、Rust 1.100.1 (`x86_64-pc-windows-msvc`) で実行した。家計処理の3テストが通り、合成取引10,000件から100件を検索した。索引作成19.085 ms、初回全件検索0.835 ms、再検索の中央値0.760 ms、月別収支照会の中央値0.100 µs。仮想ランナー1回での観測で、Androidとの性能比較には使わない。[Actionsの検証ログ](https://github.com/disnana/DisnanaMoneyManagement/actions/runs/46862775347)
 
+## Android 10でタブの状態を確認する
+
+専用ブランチの `Native Android 10 navigation` は、KVMつきのAPI 29エミュレーターと合成取引100件でNative版の画面操作を確認する。4タブの遷移、直接選択による当月への切り替え、取引絞り込み・スクロール位置・選択日の復帰を確認する。Expoの基準コードに合わせ、直接選択時も取引種別の絞り込みを保持する。ローカルで同じ検証を行う場合は、720×1600、320 dpiの新規オフラインAPI 29エミュレーターで `python3 tools/tab-performance/android10_navigation.py --serial emulator-5554 app/build/outputs/apk/debug/app-debug.apk` を実行する。アプリのインストールと合成SQLiteデータの投入は検証スクリプトが行う。
+
 ## Androidでフレーム時間を比較する
 
 合成データはこのコマンドで作る。`--sqlite` を省くと両版が読み込めるJSONバックアップになる。端末の現在月と日付を指定し、同じ出力を両版の検証用データとして使う。

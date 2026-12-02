@@ -80,4 +80,8 @@ jobs:
           adb -s emulator-5554 shell svc data disable
           adb -s emulator-5554 emu gsm data unregistered
           adb -s emulator-5554 shell settings put global airplane_mode_on 1
-          python3 tools/tab-performance/android10_navigation.py --serial emulator-5554 app/build/outputs/apk/debug/app-debug.apk
+          if ! python3 tools/tab-performance/android10_navigation.py --serial emulator-5554 app/build/outputs/apk/debug/app-debug.apk; then
+            adb -s emulator-5554 shell dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' || true
+            adb -s emulator-5554 logcat -b crash -d -t 30 || true
+            exit 1
+          fi
