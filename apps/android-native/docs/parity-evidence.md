@@ -55,7 +55,7 @@
 | AN-03 | 端末署名とルーティング | 担当ノードにチャレンジと署名を送り、接続前に担当障害なら割当を取り直す。画像送信後の不明状態では同IDを照会して投稿を繰り返さない。セッション期限切れ・不一致の拒否、端末鍵での署名を検証 | `androidProof.ts`、`androidReceiptClient.test.mjs`、サーバーAndroid認証契約 |
 | AN-04 | CR表示 | ID、担当ノード、個別コピーと読み上げ、再読込、無期限と日本時間の期限、失効履歴のページ送りが一致。別アカウント切替後や古いレスポンスで情報を混ぜない | `settings/account.tsx`、`CreditHistoryPanel`、`androidReceiptClient.test.mjs` |
 | AN-05 | 診断 | 初期OFF、再起動後の設定保持とログ消去、ONで画像なしのチャレンジテスト、ログ共有、消去、OFFで記録停止。画像・認証情報・端末署名を共有文面やログに持ち込まない | `ReceiptDiagnosticsPanel`、`receiptDiagnostics.test.mjs` |
-| AI-01 | 画像の入力と編集 | カメラ・写真・ファイルを1系統ずつ。権限拒否、非対応端末、JPEG/PNG以外、圧縮失敗、画像破損を確認。元画像を変更せず、回転・トリミング・プレビュー、ページ順、同じ書類と別書類を操作 | `ReceiptImageEditor`、`receiptDraftFiles.ts`、OS権限・端末起動 |
+| AI-01 | 画像の入力と編集 | カメラ・写真・ファイルを1系統ずつ。権限拒否、非対応端末、JPEG/PNG以外、圧縮失敗、画像破損を確認。元画像を変更せず、正しい向きで切り抜きと拡大表示ができる。編集画面から撮り直し・選び直しを行い、取消時は元の選択を維持する。ページ順、同じ書類と別書類も操作 | `ReceiptImageEditor`、`receiptDraftFiles.ts`、OS権限・端末起動 |
 | AI-02 | モードと料金 | 通常・おまかせ・一括の提示、表示順と待ち時間、上限枚数、価格バージョンを比較。例として3頁×400 millicreditでは上限2 CR。残高不足、受付停止、料金変更は送信確認を通過させない | `ReceiptFlow`、`androidReceiptClient.test.mjs` |
 | AI-03 | 受付とクラッシュ復帰 | 下書き→確認→受付→結果。受付直後の切断、同時送信、アプリ終了、再起動、課金後読み取り失敗で同IDを照会。画面を離れても前面復帰で受信。同じID・1回の受付・最大／確定CRをサーバーと照合 | `androidReceiptClient.test.mjs`、`receiptLocalResults.test.mjs` |
 | AI-04 | 結果と履歴 | 複数書類、一部成功、対象外、手ブレや反射、受付失効、ローカル保存、期限経過、オフライン閲覧、手動削除。アカウントを切り替えても前の書類が読めない。ダウンロード済みの本文をリモートの期限切れ表示で失わない | `receiptLocalResults.test.mjs`、`ReceiptFlow` |

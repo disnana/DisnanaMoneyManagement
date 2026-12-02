@@ -52,7 +52,7 @@
 | アカウント詳細 | サインイン後にIDと担当ノード表示、個別コピー、再読み込み、CR残高・期限・履歴、ログアウト。コピーはAndroidの機微データ指定、TalkBack向け完了通知。公式ショップへの購入リンクは設定画面の購入案内と独立 | `app/settings/account.tsx`、`ui/CreditHistoryPanel.tsx`、`lib/{androidAccount,creditHistory}.ts` |
 | CR履歴 | 利用可能なロットと期限、失効を含む履歴、ページ送り。日付は日本時間。現在表示中のアカウントとの一致と同じ履歴スナップショットを維持 | `CreditHistoryPanel` と `androidAccount` のページ境界、再読み込みと失敗時の表示 |
 | AIレシート入口 | 取引ヘッダーと記録画面の該当入口。サインイン・論理アカウントID確認後に受付画面を使える。ホームや家計手入力の閲覧はログイン不要 | `app/(tabs)/transactions/index.tsx`、`app/add.tsx`、`ReceiptFlowProvider` |
-| レシート撮影・編集 | カメラ・端末の写真・ファイル。編集画面で角・枠、回転、確認。ページを別書類や同じ書類に分け、順番・削除を確認。サーバー提示の枚数・容量・画素条件に従う | `ui/ReceiptImageEditor.tsx`、`lib/receiptDraftFiles.ts`、`with-optional-receipt-camera.js` |
+| レシート撮影・編集 | カメラ・端末の写真・ファイル。編集画面で角と枠を調整し、枠のリセット、撮り直し・選び直し、範囲確定が可能。ページを別書類や同じ書類に分け、送信前の拡大表示、順番、除外を確認。サーバー提示の枚数・容量・画素条件に従う | `ui/ReceiptImageEditor.tsx`、`lib/receiptDraftFiles.ts`、`with-optional-receipt-camera.js` |
 | レシート受付 | 下書き → 送信確認 → 受付状況 → 書類ごとの結果。通常・おまかせ・一括のうち、サーバーが提示するモードを表示。料金バージョンと全ページの上限CRを確定前に確認。重複送信防止と、結果不明時の同一受付ID照会 | `app/receipt-review/{index,confirm,results,history,document}.tsx`、`ui/ReceiptFlow.tsx`、`lib/{androidProof,androidReceiptClient}.ts` |
 | レシート受信・復元 | アプリが前面にある時、復元済みのアカウントで保留受付を照会する。ダウンロード済みの結果はアカウントごとにSQLiteへ保存し、オフラインからも確認できる。サーバーの期限切れ状態でローカル書類を上書きしない。ローカル削除と既に登録した取引は別 | `app/_layout.tsx`、`lib/receiptLocalResults.ts` |
 | 結果から収支記録 | 店舗単位または商品単位を選び、品名・金額の修正、品目除外、手動の口座とカテゴリ選択、確認後に登録。解析で推定された支払情報は表示し、口座の自動選択は基準SHAの将来メモにある | `ui/ReceiptExpenseReview.tsx`、`lib/receiptImport.ts`、`app/add.tsx` |

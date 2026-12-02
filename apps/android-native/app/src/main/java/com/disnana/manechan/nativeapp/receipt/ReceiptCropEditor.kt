@@ -67,6 +67,8 @@ internal fun ReceiptCropEditor(
     onConfirm: (ReceiptCropFrame) -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
+    replaceLabel: String = "選び直す",
+    onReplace: (() -> Unit)? = null,
 ) {
     var frame by remember(image, imageSize) { mutableStateOf(ReceiptCropFrame.Full) }
     var previewVisible by remember(image, imageSize) { mutableStateOf(false) }
@@ -103,8 +105,13 @@ internal fun ReceiptCropEditor(
                         color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
                 if (busy) CircularProgressIndicator(Modifier.size(24.dp).semantics { contentDescription = "画像を処理中" })
-                OutlinedButton(onClick = { frame = ReceiptCropFrame.Full }, enabled = adjusted && !busy) {
-                    Text("枠を戻す")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (onReplace != null) {
+                        OutlinedButton(onClick = onReplace, enabled = !busy) { Text(replaceLabel) }
+                    }
+                    OutlinedButton(onClick = { frame = ReceiptCropFrame.Full }, enabled = adjusted && !busy) {
+                        Text("枠を戻す")
+                    }
                 }
                 Button(onClick = { onConfirm(frame) }, enabled = !busy && previewVisible, modifier = Modifier.fillMaxWidth()) {
                     Text(if (adjusted) "この範囲を使う" else "画像全体を使う")
