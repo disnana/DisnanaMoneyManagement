@@ -1,5 +1,6 @@
 package com.disnana.manechan.nativeapp.receipt
 
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
@@ -10,6 +11,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 private const val owner = "receiver-qa-account"
 private val receipt = PendingReceipt("foreground-fixture", 1L)
@@ -22,6 +24,9 @@ private class ReceiverFixture(suspended: suspend (ReceiptTransportRequest) -> Re
     var pointer: PendingReceipt? = null
     val archive = ConcurrentHashMap<String, ReceiptJob>()
     val events = CopyOnWriteArrayList<String>()
+    @Volatile var pointerReadFailures = 0
+    var failFirstArchive = false
+    var failFirstClear = false
     val receiver = ReceiptReceiver(
         ReceiptWorkflow(ReceiptClient { request ->
             check(request.expectedAccountId == owner && request.path.endsWith(receipt.id))
@@ -37,7 +42,14 @@ private class ReceiverFixture(suspended: suspend (ReceiptTransportRequest) -> Re
     val delays = Channel<Long>(Channel.UNLIMITED)
     val advance = Channel<Unit>(Channel.UNLIMITED)
 
-    override fun read(accountId: String) = pointer.also { check(accountId == owner) }
+    override fun read(accountId: String): PendingReceipt? {
+        check(accountId == owner)
+        if (pointerReadFailures > 0) {
+            pointerReadFailures--
+            throw IOException("Pending fixture temporarily unavailable")
+        }
+        return pointer
+    }
 
     override fun reserve(accountId: String, pending: PendingReceipt): Boolean {
         check(accountId == owner)
@@ -49,6 +61,11 @@ private class ReceiverFixture(suspended: suspend (ReceiptTransportRequest) -> Re
     override fun clear(accountId: String, pending: PendingReceipt): Boolean {
         check(accountId == owner)
         if (pointer != pending) return false
+        if (failFirstClear) {
+            failFirstClear = false
+            events += "clear-failed"
+            throw IOException("Could not retire fixture pointer")
+        }
         events += "clear"
         pointer = null
         return true
@@ -57,6 +74,10 @@ private class ReceiverFixture(suspended: suspend (ReceiptTransportRequest) -> Re
     override fun readForRecovery(id: String): ReceiptJob? = archive[id]
 
     override fun retainThen(job: ReceiptJob, advance: () -> Boolean): Boolean {
+        if (failFirstArchive) {
+            failFirstArchive = false
+            throw IOException("Archive fixture temporarily unavailable")
+        }
         archive[job.id] = job
         events += "archive"
         return advance()
@@ -124,6 +145,44 @@ fun main() = runBlocking {
         submit.receiver.state.first { it.archived?.id == receipt.id }
         check(submit.events == listOf("POST", "GET", "archive", "clear"))
         receiving.cancelAndJoin()
+
+        // Foreground receives local I/O errors too. Once a result is durable,
+        // retrying pointer removal must reuse it rather than send another GET.
+        val interrupted = ReceiverFixture { fixtureReply(completedJob) }.apply {
+            pointer = receipt
+            pointerReadFailures = 1
+            failFirstArchive = true
+            failFirstClear = true
+        }
+        val retrying = launch { interrupted.receiver.watch({ true }) { false } }
+        check(interrupted.delays.receive() == 5_000L)
+        check(interrupted.receiver.state.value.failure == ReceiptReceiveFailure.PendingStorage)
+        check(interrupted.events.isEmpty())
+        interrupted.advance.send(Unit)
+        check(interrupted.delays.receive() == 10_000L)
+        check(interrupted.receiver.state.value.failure == ReceiptReceiveFailure.ResultStorage)
+        check(interrupted.events == listOf("GET"))
+        interrupted.advance.send(Unit)
+        check(interrupted.delays.receive() == 20_000L)
+        check(interrupted.events == listOf("GET", "GET", "archive", "clear-failed"))
+        interrupted.advance.send(Unit)
+        interrupted.receiver.state.first { it.archived?.id == receipt.id }
+        check(interrupted.events == listOf("GET", "GET", "archive", "clear-failed", "archive", "clear"))
+        check(interrupted.pointer == null)
+        retrying.cancelAndJoin()
+
+        val unavailable = ReceiverFixture { error("Polling should not start before the pointer can be read") }.apply {
+            pointer = receipt
+            pointerReadFailures = 7
+        }
+        val bounded = launch { unavailable.receiver.watch({ true }) { false } }
+        for (expected in listOf(5_000L, 10_000L, 20_000L, 40_000L, 60_000L)) {
+            check(unavailable.delays.receive() == expected)
+            unavailable.advance.send(Unit)
+        }
+        check(withTimeoutOrNull(100L) { unavailable.delays.receive() } == null)
+        check(unavailable.pointerReadFailures == 1 && unavailable.events.isEmpty() && unavailable.pointer == receipt)
+        bounded.cancelAndJoin()
     }
-    println("PASS foreground receipt handoff, cancellation, durable archive and no duplicate POST")
+    println("PASS foreground receipt handoff, cancellation, bounded storage recovery and no duplicate POST")
 }

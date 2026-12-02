@@ -75,18 +75,17 @@ internal class ReceiptReceiver(
         var failures = 0
         var interval = 0L
         var mode: ReceiptMode? = null
-        val found = try {
-            serial.withLock { refreshPointer(active) }
-        } catch (_: IOException) {
-            if (active()) mutableState.update { it.copy(loaded = false, failure = ReceiptReceiveFailure.PendingStorage) }
-            false
-        }
-        if (!found) return
+        var pointerRead = false
 
         while (active()) {
             try {
                 val continuePolling = serial.withLock {
                     if (!active()) return@withLock false
+                    if (!pointerRead) {
+                        val found = refreshPointer(active)
+                        pointerRead = true
+                        if (!found) return@withLock false
+                    }
                     val recovery = withContext(Dispatchers.IO) { workflow.recover(archive, active) }
                     if (!active()) return@withLock false
                     if (recovery == null) {
@@ -112,8 +111,12 @@ internal class ReceiptReceiver(
                 mutableState.update { it.copy(failure = ReceiptReceiveFailure.Request(error)) }
                 if (error.status == 401 || error.status == 403 || ++failures >= 6) return
             } catch (_: IOException) {
-                if (active()) mutableState.update { it.copy(failure = ReceiptReceiveFailure.ResultStorage) }
-                return
+                if (!active()) return
+                mutableState.update {
+                    if (pointerRead) it.copy(failure = ReceiptReceiveFailure.ResultStorage)
+                    else it.copy(loaded = false, failure = ReceiptReceiveFailure.PendingStorage)
+                }
+                if (++failures >= 6) return
             }
             val bounds = pollBounds(mode, reviewing())
             interval = (interval * 2).coerceIn(bounds.first, bounds.second)
