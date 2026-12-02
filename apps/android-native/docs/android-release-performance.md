@@ -203,3 +203,7 @@ Expo `f5aeeab` と、家計JSONの逐次読み込み・単一取引の更新を�
 取引タブの初回は引き続きNativeの改善対象です。各試行で最も遅いNativeフレームの中央値は178.2 msで、予定VSyncから入力処理開始までが109.7 ms、同期要求から完了までが66.3 msでした。入力処理からレイアウト開始までは0.27 ms、レイアウトから描画開始までは0.08 msです。CPUの0%は表示後の短い取得区間での報告値です。操作中のCPUとRSSは取得できていません。
 
 両版で合成家計の復元とホームの集計値を確認しました。相互復元はNativeの書き出しで試験が大文字の `SAVE` を検出できず停止しました。Androidのファイル選択画面のラベルに対応した `89a08a9` で再試験しています。[計測と撮影のログ](https://github.com/disnana/DisnanaMoneyManagement/actions/runs/46906931364/job/143551548665) · [測定CSVと区間別集計](https://github.com/disnana/DisnanaMoneyManagement/actions/runs/46906931364/artifacts/15622271707) · [再試験](https://github.com/disnana/DisnanaMoneyManagement/actions/runs/46912702826)
+
+同じアプリコードを使う `89a08a9` の再試行では、6組の初回描画の中央値はExpo／Nativeで1,041／623 ms、PSSは202.9／93.5 MiBでした。同一プロセスでの再表示時は149.1／62.4 MiBでした。同じ x86_64 構成で端末に入れた測定用APKは49,180,926／14,214,818 Bです。
+
+取引タブの描画p95は初回175／150 ms、再訪150／48 msでした。今回のNativeの遅いフレームは描画開始から同期要求までが63.9 ms、同期要求から完了までが63.9 ms、予定VSyncから入力処理までが0.21 msでした。前回と時間のかかる区間が異なります。ダーク画面から元の配色に戻す際にADBが切断し、相互復元の手前で停止しました。試験はADBの再接続と権限を確認してから続けるようにしました。 [再試行ログ](https://github.com/disnana/DisnanaMoneyManagement/actions/runs/46912702826/job/143574014836) · [測定CSVと区間別集計](https://github.com/disnana/DisnanaMoneyManagement/actions/runs/46912702826/artifacts/15625632085) · [再接続を組み込んだ検証](https://github.com/disnana/DisnanaMoneyManagement/actions/runs/46918135297)
