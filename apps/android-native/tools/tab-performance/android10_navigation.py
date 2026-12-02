@@ -103,6 +103,10 @@ def seeded_app(android, apk, today):
                         "--sqlite", "--month", today.strftime("%Y-%m"), "--rows", "100", "--through-day", "1"], check=True)
         android.shell("run-as", PACKAGE, "mkdir", "-p", "files/SQLite")
         android.run("exec-in", f"run-as {PACKAGE} sh -c 'cat > files/SQLite/dmm-finance.db'", data=database.read_bytes())
+    launch_installed_app(android)
+
+
+def launch_installed_app(android):
     launch = ("-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", PACKAGE)
     resolved = android.shell("cmd", "package", "resolve-activity", "--brief", *launch).splitlines()
     if not resolved or not resolved[-1].startswith(PACKAGE + "/"):
@@ -314,6 +318,28 @@ def check_planning_modes(android, today):
     print("PASS planning uses the Expo mode labels and shows month only for budget and purchase", flush=True)
 
 
+def check_first_run_guide(android):
+    # seeded_app only installs into a fresh offline emulator. Clear its synthetic test state.
+    if android.shell("pm", "clear", PACKAGE) != "Success":
+        raise RuntimeError("Could not reset the synthetic test app")
+    launch_installed_app(android)
+    for index in range(1, 5):
+        guide = android.wait_for(f"Initial guide step {index}", lambda nodes:
+                                 shown(nodes, f"{index} / 5") and shown(nodes, "次へ"))
+        if index == 1:
+            android.capture("guide-first-launch")
+        android.tap(guide, "次へ")
+    final_step = android.wait_for("Initial guide final step", lambda nodes:
+                                  shown(nodes, "5 / 5") and shown(nodes, "はじめる"))
+    android.tap(final_step, "はじめる")
+    android.wait_for("Home after initial guide", lambda nodes: shown(nodes, "現在の総資産"))
+    android.shell("am", "force-stop", PACKAGE)
+    launch_installed_app(android)
+    android.wait_for("Home after restarting without repeating the initial guide", lambda nodes:
+                     shown(nodes, "現在の総資産") and not shown(nodes, "スキップ"))
+    print("PASS the five-step initial guide completes once and stays dismissed across process restart", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True)
@@ -335,6 +361,7 @@ def main():
     check_settings_toggle(android)
     check_planning_modes(android, today)
     check_navigation(android, today)
+    check_first_run_guide(android)
 
 
 if __name__ == "__main__":
