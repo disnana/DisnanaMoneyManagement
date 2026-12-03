@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CategoryDef, Transaction } from '@dmm/core/types/finance';
 import { openRustFinanceIndex, rustFinanceAvailable, type RustFinanceIndex } from './rustFinance';
+
+import { finishSearchTiming, recordSearchTiming, startSearchTiming, useRustSearchEnabled } from './performanceDiagnostics';
 
 const minimumIndexedRows = 5000;
 
@@ -18,7 +20,8 @@ export function useRustTransactionSearch(
   query: string,
   fallback: (rows: readonly Transaction[], query: string) => readonly Transaction[],
 ) {
-  const enabled = rustFinanceAvailable && Boolean(query) && rows.length >= minimumIndexedRows;
+  const rustSearchEnabled = useRustSearchEnabled();
+  const enabled = rustFinanceAvailable && rustSearchEnabled && Boolean(query) && rows.length >= minimumIndexedRows;
   const [built, setBuilt] = useState<IndexState>();
   const [latest, setLatest] = useState<{ index: RustFinanceIndex; matches: readonly Transaction[] | null }>();
   const active = enabled && built && built.rows === rows && built.categories === categories && built.names === names
@@ -33,10 +36,12 @@ export function useRustTransactionSearch(
     const controller = new AbortController();
     let retained: RustFinanceIndex | null = null;
     const start = setTimeout(() => {
+      const timing = startSearchTiming();
       void openRustFinanceIndex(rows, categories, names, controller.signal).then((index) => {
         if (controller.signal.aborted) {
           if (index) void index.close().catch(() => {});
         } else if (index) {
+          recordSearchTiming('rustIndex', rows.length, finishSearchTiming(timing));
           retained = index;
           setBuilt({ rows, categories, names, index });
         }
@@ -52,16 +57,30 @@ export function useRustTransactionSearch(
   useEffect(() => {
     if (!active) return;
     let canceled = false;
+    const timing = startSearchTiming();
     void active.search(query).then((positions) => {
-      if (!canceled) setLatest({ index: active, matches: positions?.map((i) => rows[i]) ?? null });
+      if (canceled) return;
+      const matches = positions?.map((i) => rows[i]) ?? null;
+      if (matches) recordSearchTiming('rustSearch', rows.length, finishSearchTiming(timing));
+      setLatest({ index: active, matches });
     }).catch(() => {
       if (!canceled) setLatest({ index: active, matches: null });
     });
     return () => { canceled = true; };
   }, [active, query, rows]);
 
-  return useMemo(() => {
-    if (active && latest?.index === active && latest.matches) return latest.matches;
-    return fallback(rows, query);
+  const result = useMemo(() => {
+    if (active && latest?.index === active && latest.matches) return { rows: latest.matches };
+    const start = query ? startSearchTiming() : undefined;
+    return { rows: fallback(rows, query), timing: finishSearchTiming(start), rowCount: rows.length };
   }, [active, latest, fallback, rows, query]);
+
+  const recorded = useRef<typeof result | undefined>(undefined);
+  useEffect(() => {
+    if (result.timing && recorded.current !== result) {
+      recorded.current = result;
+      recordSearchTiming('typescript', result.rowCount, result.timing);
+    }
+  }, [result]);
+  return result.rows;
 }

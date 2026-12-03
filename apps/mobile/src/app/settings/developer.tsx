@@ -4,8 +4,9 @@ import { Redirect, Stack } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import {
   clearPerformanceSamples, developerSettingsAvailable, formatPerformanceSample, setPerformanceDiagnosticsEnabled,
-  usePerformanceDiagnostics,
+  setRustSearchEnabled, usePerformanceDiagnostics,
 } from '@/lib/performanceDiagnostics';
+import { rustFinanceAvailable } from '@/lib/rustFinance';
 import { usePalette } from '@/lib/theme';
 import { Group, Row, Screen, SectionTitle } from '@/ui/kit';
 import { SettingsSwitchRow } from '@/ui/SettingsSwitchRow';
@@ -17,7 +18,7 @@ export default function DeveloperSettings() {
 
 function PerformanceSettings() {
   const p = usePalette();
-  const { enabled, samples } = usePerformanceDiagnostics();
+  const { enabled, rustSearchEnabled, samples } = usePerformanceDiagnostics();
   const [feedback, setFeedback] = useState('');
   const lines = samples.map(formatPerformanceSample);
   return (
@@ -26,9 +27,15 @@ function PerformanceSettings() {
       <Screen>
         <Group>
           <SettingsSwitchRow title="パフォーマンス診断"
-            subtitle="タブをタップしてからReactの画面更新が反映されるまでを計測"
+            subtitle="タブ切り替えと取引検索の処理時間を計測"
             icon={{ ios: 'timer', android: 'timer' }}
             checked={enabled} onChange={setPerformanceDiagnosticsEnabled} />
+          {rustFinanceAvailable ? (
+            <SettingsSwitchRow title="取引検索にRustを使う"
+              subtitle="検索対象が5,000件以上のときに使用。オフでTypeScriptと比較できます"
+              icon={{ ios: 'magnifyingglass', android: 'search' }}
+              checked={rustSearchEnabled} onChange={setRustSearchEnabled} />
+          ) : null}
         </Group>
         <Text style={{ color: p.textSecondary, fontSize: 13 }}>
           計測値はアプリを終了すると消えます。取引内容の記録や自動送信は行いません。
