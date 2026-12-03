@@ -122,12 +122,30 @@ jobs:
           set -euo pipefail
           sudo chmod a+rw /dev/kvm
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/mane-avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           printf 'no\n' | "$sdk/avdmanager" create avd --force --name mane_api29 \
+            --path "$ANDROID_AVD_HOME/mane_api29.avd" \
             --package 'system-images;android-29;default;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx mane_api29
           "$ANDROID_HOME/emulator/emulator" -avd mane_api29 -no-window -noaudio -no-boot-anim \
             -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/mane-emulator.log" 2>&1 &
+          emulator_pid=$!
           trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
-          timeout 180 bash -c 'adb wait-for-device; until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 2; done'
+          for ((attempt=0; attempt<120; attempt++)); do
+            if ! kill -0 "$emulator_pid" 2>/dev/null; then
+              cat "$RUNNER_TEMP/mane-emulator.log" >&2
+              exit 1
+            fi
+            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then
+              break
+            fi
+            sleep 2
+          done
+          if [[ $attempt -eq 120 ]]; then
+            cat "$RUNNER_TEMP/mane-emulator.log" >&2
+            exit 1
+          fi
           adb shell input keyevent 82
           adb logcat -c
           serial="$(adb devices | awk '/^emulator-/ && $2 == "device" {print $1}')"
