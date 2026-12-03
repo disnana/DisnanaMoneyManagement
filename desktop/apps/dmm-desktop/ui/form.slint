@@ -19,13 +19,13 @@ export component FormDialog inherits Rectangle {
         VerticalLayout {
             padding: 20px;
             spacing: 12px;
-            Text { text: Data.form-title; color: Pal.fg; font-size: 17px; font-weight: 700; }
+            Text { text: Data.form-title; color: Pal.fg; font-size: 19px; font-weight: 700; }
             ScrollView {
                 VerticalLayout {
                     spacing: 10px;
                     for f[i] in Data.form-fields: VerticalLayout {
                         spacing: 3px;
-                        if f.kind != 3 && f.kind != 2: Text { text: f.label; color: Pal.muted; font-size: 12px; }
+                        if f.kind != 3 && f.kind != 2: Text { text: f.label; color: Pal.muted; font-size: 14px; }
                         if f.kind == 0: LineEdit {
                             text: f.text;
                             placeholder-text: f.hint;
@@ -41,12 +41,12 @@ export component FormDialog inherits Rectangle {
                             checked: f.checked;
                             toggled => { Data.form-check(i, self.checked); }
                         }
-                        if f.kind == 3: Text { text: f.text; color: Pal.muted; font-size: 12px; wrap: word-wrap; }
-                        if f.kind != 3 && f.kind != 2 && f.hint != "" && f.kind == 1: Text { text: f.hint; color: Pal.muted; font-size: 11px; }
+                        if f.kind == 3: Text { text: f.text; color: Pal.muted; font-size: 14px; wrap: word-wrap; }
+                        if f.kind != 3 && f.kind != 2 && f.hint != "" && f.kind == 1: Text { text: f.hint; color: Pal.muted; font-size: 13px; }
                     }
                 }
             }
-            if Data.form-error != "": Text { text: Data.form-error; color: Pal.danger; font-size: 12px; wrap: word-wrap; }
+            if Data.form-error != "": Text { text: Data.form-error; color: Pal.danger; font-size: 14px; wrap: word-wrap; }
             HorizontalLayout {
                 spacing: 8px;
                 if Data.form-can-delete: Button {

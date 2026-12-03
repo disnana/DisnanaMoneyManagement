@@ -1,13 +1,24 @@
 import { Button, LineEdit, ScrollView, ListView } from "std-widgets.slint";
 import { Pal, TxRow } from "theme.slint";
 import { Data } from "data.slint";
-import { Card, Heading, Kpi, Pill, DataRows, ShareList, BarChart } from "widgets.slint";
+import { Card, Heading, Kpi, Pill, DataRows, ShareList, ShareChart, BarChart } from "widgets.slint";
 
 // ---------------- ダッシュボード ----------------
 export component DashboardScreen inherits ScrollView {
     VerticalLayout {
         padding: 16px;
         spacing: 12px;
+        HorizontalLayout {
+            spacing: 8px;
+            height: 36px;
+            Text { text: "クイック操作"; color: Pal.muted; font-size: 14px; vertical-alignment: center; }
+            Button { text: "＋ 支出を入力"; primary: true; clicked => { Data.dash-action("new:expense"); } }
+            Button { text: "＋ 収入を入力"; clicked => { Data.dash-action("new:income"); } }
+            Button { text: "今月の定期をまとめて記録"; clicked => { Data.dash-action("rec:all"); } }
+            Button { text: "今月の取引を見る"; clicked => { Data.dash-action("nav:1"); } }
+            Button { text: "税務を開く"; clicked => { Data.dash-action("nav:5:0"); } }
+            Rectangle { horizontal-stretch: 1; }
+        }
         HorizontalLayout {
             spacing: 12px;
             Kpi { label: "収入"; value: Data.kpi-income; sub: Data.kpi-income-sub; tone: 1; }
@@ -19,7 +30,7 @@ export component DashboardScreen inherits ScrollView {
             spacing: 12px;
             Card {
                 horizontal-stretch: 3;
-                height: 250px;
+                height: 270px;
                 VerticalLayout { padding: 14px; spacing: 8px;
                     Heading { text: "月別の収入と支出（直近12か月）"; }
                     BarChart { bars: Data.trend; vertical-stretch: 1; }
@@ -27,10 +38,10 @@ export component DashboardScreen inherits ScrollView {
             }
             Card {
                 horizontal-stretch: 2;
-                height: 250px;
+                height: 270px;
                 VerticalLayout { padding: 14px; spacing: 8px;
-                    Heading { text: "カテゴリ別の支出"; }
-                    ShareList { shares: Data.expense-shares; alignment: start; }
+                    Heading { text: "カテゴリ別の支出（クリックで取引を表示）"; }
+                    ShareChart { shares: Data.expense-shares; total-label: "支出合計"; total-value: Data.kpi-expense; picked(name) => { Data.dash-action("cat:" + name); } }
                 }
             }
         }
@@ -40,21 +51,22 @@ export component DashboardScreen inherits ScrollView {
                 height: 230px;
                 VerticalLayout { padding: 14px; spacing: 6px;
                     Heading { text: "予算の消化"; }
-                    DataRows { rows: Data.budget-rows; heads: ["", "カテゴリ", "", "", "使用額 / 予算"]; weights: [0.01, 3, 0.01, 0.01, 3]; empty-text: "予算が未設定です（計画 → 予算）"; vertical-stretch: 1; }
+                    DataRows { row-tip: "クリックで予算の画面を開きます"; clicked(id) => { Data.dash-action("budget:" + id); } selectable: true; rows: Data.budget-rows; heads: ["", "カテゴリ", "", "", "使用額 / 予算"]; weights: [0.01, 3, 0.01, 0.01, 3]; empty-text: "予算が未設定です（計画 → 予算）"; vertical-stretch: 1; }
                 }
             }
             Card {
                 height: 230px;
                 VerticalLayout { padding: 14px; spacing: 6px;
                     Heading { text: "クレジットカード"; }
-                    DataRows { rows: Data.card-rows; heads: ["", "カード", "", "引落", "今月の請求"]; weights: [0.01, 3, 0.01, 2, 2]; empty-text: "クレジットカードがありません"; vertical-stretch: 1; }
+                    DataRows { row-tip: "クリックでカードの請求を表示します"; clicked(id) => { Data.dash-action("acct:" + id); } selectable: true; rows: Data.card-rows; heads: ["", "カード", "", "引落", "今月の請求"]; weights: [0.01, 3, 0.01, 2, 2]; empty-text: "クレジットカードがありません"; vertical-stretch: 1; }
                 }
             }
             Card {
                 height: 230px;
+                horizontal-stretch: 1.8;
                 VerticalLayout { padding: 14px; spacing: 6px;
                     Heading { text: "確認が必要なこと"; }
-                    DataRows { rows: Data.todo-rows; heads: ["", "内容", "", "", ""]; weights: [0.01, 5, 0.01, 0.01, 0.01]; empty-text: "いまは何もありません"; vertical-stretch: 1; }
+                    DataRows { row-tip: "クリックで対応する画面を開きます"; clicked(id) => { Data.dash-action(id); } selectable: true; rows: Data.todo-rows; heads: ["", "内容", "", "", ""]; weights: [0.01, 5, 0.01, 0.01, 0.01]; empty-text: "いまは何もありません"; vertical-stretch: 1; }
                 }
             }
         }
@@ -77,7 +89,7 @@ export component TransactionsScreen inherits Rectangle {
                     edited(t) => { Data.search-changed(t); }
                     horizontal-stretch: 1;
                 }
-                Text { text: Data.tx-count; color: Pal.muted; font-size: 12px; vertical-alignment: center; }
+                Text { text: Data.tx-count; color: Pal.muted; font-size: 14px; vertical-alignment: center; }
                 Button { text: "CSV出力"; clicked => { Data.export-csv(); } }
             }
             Card {
@@ -88,14 +100,14 @@ export component TransactionsScreen inherits Rectangle {
                         padding-right: 14px;
                         height: 28px;
                         spacing: 8px;
-                        Text { text: "日付"; color: Pal.muted; font-size: 11px; vertical-alignment: center; width: 62px; }
-                        Text { text: "内容"; color: Pal.muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: 3; }
-                        Text { text: "カテゴリ"; color: Pal.muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: 2; }
-                        Text { text: "口座"; color: Pal.muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1.4; }
-                        Text { text: "金額"; color: Pal.muted; font-size: 11px; vertical-alignment: center; width: 110px; horizontal-alignment: right; }
+                        Text { text: "日付"; color: Pal.muted; font-size: 13px; vertical-alignment: center; width: 62px; }
+                        Text { text: "内容"; color: Pal.muted; font-size: 13px; vertical-alignment: center; horizontal-stretch: 3; }
+                        Text { text: "カテゴリ"; color: Pal.muted; font-size: 13px; vertical-alignment: center; horizontal-stretch: 2; }
+                        Text { text: "口座"; color: Pal.muted; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1.4; }
+                        Text { text: "金額"; color: Pal.muted; font-size: 13px; vertical-alignment: center; width: 110px; horizontal-alignment: right; }
                     }
                     Rectangle { height: 1px; background: Pal.line; }
-                    if Data.txs.length == 0: Text { text: "該当する取引がありません"; color: Pal.muted; font-size: 12px; horizontal-alignment: center; height: 80px; vertical-alignment: center; }
+                    if Data.txs.length == 0: Text { text: "該当する取引がありません"; color: Pal.muted; font-size: 14px; horizontal-alignment: center; height: 80px; vertical-alignment: center; }
                     ListView {
                         for t in Data.txs: Rectangle {
                             height: t.header ? 28px : 36px;
@@ -111,19 +123,19 @@ export component TransactionsScreen inherits Rectangle {
                                 padding-left: 14px;
                                 padding-right: 14px;
                                 spacing: 8px;
-                                if t.header: Text { text: t.title; color: Pal.muted; font-size: 11px; font-weight: 700; vertical-alignment: center; }
-                                if !t.header: Text { text: t.date; color: Pal.muted; font-size: 12px; vertical-alignment: center; width: 62px; }
+                                if t.header: Text { text: t.title; color: Pal.muted; font-size: 13px; font-weight: 700; vertical-alignment: center; }
+                                if !t.header: Text { text: t.date; color: Pal.muted; font-size: 14px; vertical-alignment: center; width: 62px; }
                                 if !t.header: HorizontalLayout {
                                     horizontal-stretch: 3;
                                     spacing: 6px;
-                                    Text { text: t.title; color: Pal.fg; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                                    Text { text: t.title; color: Pal.fg; font-size: 14px; vertical-alignment: center; overflow: elide; }
                                     if t.biz: Rectangle { width: 30px; height: 16px; y: 10px; border-radius: 3px; border-width: 1px; border-color: Pal.accent;
-                                        Text { text: "事業"; color: Pal.accent; font-size: 10px; } }
+                                        Text { text: "事業"; color: Pal.accent; font-size: 12px; } }
                                     Rectangle { horizontal-stretch: 1; }
                                 }
-                                if !t.header: Text { text: t.category; color: Pal.fg; font-size: 12px; vertical-alignment: center; horizontal-stretch: 2; overflow: elide; }
-                                if !t.header: Text { text: t.account; color: Pal.fg; font-size: 12px; vertical-alignment: center; horizontal-stretch: 1.4; overflow: elide; }
-                                if !t.header: Text { text: t.amount; color: t.income ? Pal.income : Pal.fg; font-size: 12px; vertical-alignment: center; width: 110px; horizontal-alignment: right; }
+                                if !t.header: Text { text: t.category; color: Pal.fg; font-size: 14px; vertical-alignment: center; horizontal-stretch: 2; overflow: elide; }
+                                if !t.header: Text { text: t.account; color: Pal.fg; font-size: 14px; vertical-alignment: center; horizontal-stretch: 1.4; overflow: elide; }
+                                if !t.header: Text { text: t.amount; color: t.income ? Pal.income : Pal.fg; font-size: 14px; vertical-alignment: center; width: 110px; horizontal-alignment: right; }
                             }
                         }
                     }
@@ -137,16 +149,16 @@ export component TransactionsScreen inherits Rectangle {
                 spacing: 8px;
                 alignment: start;
                 Heading { text: "取引の詳細"; }
-                if !Data.has-selection: Text { text: "一覧から取引を選んでください。ダブルクリックで編集できます。"; color: Pal.muted; font-size: 12px; wrap: word-wrap; }
+                if !Data.has-selection: Text { text: "一覧から取引を選んでください。ダブルクリックで編集できます。"; color: Pal.muted; font-size: 14px; wrap: word-wrap; }
                 if Data.has-selection: VerticalLayout {
                     spacing: 8px;
-                    Text { text: Data.d-amount; color: Pal.tone(Data.d-tone); font-size: 26px; font-weight: 700; }
-                    Text { text: Data.d-title; color: Pal.fg; font-size: 14px; wrap: word-wrap; }
+                    Text { text: Data.d-amount; color: Pal.tone(Data.d-tone); font-size: 28px; font-weight: 700; }
+                    Text { text: Data.d-title; color: Pal.fg; font-size: 16px; wrap: word-wrap; }
                     Rectangle { height: 1px; background: Pal.line; }
                     for l in Data.d-lines: HorizontalLayout {
                         spacing: 8px;
-                        Text { text: l.a; color: Pal.muted; font-size: 12px; width: 78px; }
-                        Text { text: l.b; color: Pal.fg; font-size: 12px; wrap: word-wrap; horizontal-stretch: 1; }
+                        Text { text: l.a; color: Pal.muted; font-size: 14px; width: 78px; }
+                        Text { text: l.b; color: Pal.fg; font-size: 14px; wrap: word-wrap; horizontal-stretch: 1; }
                     }
                     Rectangle { height: 6px; }
                     HorizontalLayout {
@@ -155,7 +167,7 @@ export component TransactionsScreen inherits Rectangle {
                         Button { text: "複製"; clicked => { Data.duplicate-selected(); } }
                         Button { text: "削除"; clicked => { Data.delete-selected(); } }
                     }
-                    Text { text: "Enter 編集 / Delete 削除"; color: Pal.muted; font-size: 11px; }
+                    Text { text: "Enter 編集 / Delete 削除"; color: Pal.muted; font-size: 13px; }
                 }
             }
         }
@@ -234,7 +246,7 @@ export component AnalyticsScreen inherits ScrollView {
             }
         }
         Card {
-            height: 250px;
+            height: 270px;
             VerticalLayout { padding: 14px; spacing: 8px;
                 Heading { text: "月別の推移（直近12か月）"; }
                 BarChart { bars: Data.trend; vertical-stretch: 1; }
@@ -261,7 +273,7 @@ export component PlanningScreen inherits Rectangle {
             if Data.plan-tab == 2: Button { text: "＋ 購入候補を追加"; primary: true; clicked => { Data.new-purchase(); } }
             if Data.plan-tab == 3: Button { text: "＋ 定期項目を追加"; primary: true; clicked => { Data.new-recurring(); } }
         }
-        Text { text: Data.plan-hint; color: Pal.muted; font-size: 12px; }
+        Text { text: Data.plan-hint; color: Pal.muted; font-size: 14px; }
         Card {
             vertical-stretch: 1;
             if Data.plan-tab == 0: DataRows {
@@ -290,7 +302,7 @@ export component PlanningScreen inherits Rectangle {
                 double-clicked(id) => { Data.plan-action("advance", id); }
             }
         }
-        Text { text: "行をダブルクリックすると、編集・状態の変更・記録ができます。"; color: Pal.muted; font-size: 11px; }
+        Text { text: "行をダブルクリックすると、編集・状態の変更・記録ができます。"; color: Pal.muted; font-size: 13px; }
     }
 }
 
@@ -302,14 +314,15 @@ export component TaxScreen inherits Rectangle {
         HorizontalLayout {
             spacing: 8px;
             Button { text: "◀"; clicked => { Data.tax-year-prev(); } }
-            Text { text: Data.tax-year; color: Pal.fg; font-size: 16px; font-weight: 700; vertical-alignment: center; }
+            Text { text: Data.tax-year; color: Pal.fg; font-size: 18px; font-weight: 700; vertical-alignment: center; }
             Button { text: "▶"; clicked => { Data.tax-year-next(); } }
             Rectangle { width: 12px; }
             Pill { text: "概要"; active: Data.tax-tab == 0; clicked => { Data.tax-tab = 0; } }
-            Pill { text: "所得税の概算"; active: Data.tax-tab == 1; clicked => { Data.tax-tab = 1; } }
-            Pill { text: "消費税の概算"; active: Data.tax-tab == 2; clicked => { Data.tax-tab = 2; } }
-            Pill { text: "仕訳帳"; active: Data.tax-tab == 3; clicked => { Data.tax-tab = 3; } }
-            Pill { text: "申告前チェック"; active: Data.tax-tab == 4; clicked => { Data.tax-tab = 4; } }
+            Pill { text: "決算書"; active: Data.tax-tab == 1; clicked => { Data.tax-tab = 1; } }
+            Pill { text: "所得税の概算"; active: Data.tax-tab == 2; clicked => { Data.tax-tab = 2; } }
+            Pill { text: "消費税の概算"; active: Data.tax-tab == 3; clicked => { Data.tax-tab = 3; } }
+            Pill { text: "仕訳帳"; active: Data.tax-tab == 4; clicked => { Data.tax-tab = 4; } }
+            Pill { text: "申告前チェック"; active: Data.tax-tab == 5; clicked => { Data.tax-tab = 5; } }
             Rectangle { horizontal-stretch: 1; }
             Button { text: "前提を編集"; clicked => { Data.tax-edit-params(); } }
             Button { text: "取引CSV"; clicked => { Data.tax-export-csv(); } }
@@ -317,6 +330,13 @@ export component TaxScreen inherits Rectangle {
         if Data.tax-tab == 0: ScrollView {
             VerticalLayout {
                 spacing: 12px;
+                Card {
+                    height: 290px;
+                    VerticalLayout { padding: 14px; spacing: 6px;
+                        Heading { text: "申告までの流れ（このアプリだけで進められます）"; }
+                        DataRows { rows: Data.tax-steps; heads: ["", "手順", "内容", "", "状況"]; weights: [0.5, 4, 5, 0.01, 2]; vertical-stretch: 1; }
+                    }
+                }
                 HorizontalLayout {
                     spacing: 12px;
                     Kpi { label: "収入合計"; value: Data.tax-income; sub: "立替・回収は除く"; tone: 1; }
@@ -353,18 +373,25 @@ export component TaxScreen inherits Rectangle {
         if Data.tax-tab == 1: Card {
             vertical-stretch: 1;
             VerticalLayout { padding: 14px; spacing: 6px;
+                Heading { text: "決算書（損益計算書）。事業用の取引から自動で作ります。経費は家事按分後の金額です。"; }
+                DataRows { rows: Data.tax-pl; heads: ["", "項目", "件数", "", "金額"]; weights: [0.01, 5, 1, 0.01, 2]; vertical-stretch: 1; }
+            }
+        }
+        if Data.tax-tab == 2: Card {
+            vertical-stretch: 1;
+            VerticalLayout { padding: 14px; spacing: 6px;
                 Heading { text: Data.tax-note; }
                 DataRows { rows: Data.tax-estimate; heads: ["", "項目", "", "", "金額"]; weights: [0.01, 5, 0.01, 0.01, 2]; vertical-stretch: 1; }
             }
         }
-        if Data.tax-tab == 2: Card {
+        if Data.tax-tab == 3: Card {
             vertical-stretch: 1;
             VerticalLayout { padding: 14px; spacing: 6px;
                 Heading { text: "消費税の概算（経費は課税仕入として計算）。「前提を編集」で課税方式を選びます。"; }
                 DataRows { rows: Data.tax-consumption; heads: ["", "項目", "", "", "金額"]; weights: [0.01, 5, 0.01, 0.01, 2]; vertical-stretch: 1; }
             }
         }
-        if Data.tax-tab == 3: Card {
+        if Data.tax-tab == 4: Card {
             vertical-stretch: 1;
             VerticalLayout { padding: 14px; spacing: 6px;
                 HorizontalLayout {
@@ -374,7 +401,7 @@ export component TaxScreen inherits Rectangle {
                 DataRows { rows: Data.tax-journal; heads: ["日付", "借方", "貸方", "摘要", "金額"]; weights: [1.4, 1.8, 1.8, 3, 1.6]; vertical-stretch: 1; }
             }
         }
-        if Data.tax-tab == 4: Card {
+        if Data.tax-tab == 5: Card {
             vertical-stretch: 1;
             VerticalLayout { padding: 14px; spacing: 6px;
                 Heading { text: "取引先・勘定科目・按分根拠の抜けを検出します（電子帳簿保存法の検索要件に備える）"; }
@@ -392,7 +419,7 @@ export component SettingsScreen inherits ScrollView {
         Card {
             VerticalLayout { padding: 16px; spacing: 10px;
                 Heading { text: "データ"; }
-                Text { text: Data.settings-info; color: Pal.fg; font-size: 12px; wrap: word-wrap; }
+                Text { text: Data.settings-info; color: Pal.fg; font-size: 14px; wrap: word-wrap; }
                 HorizontalLayout { spacing: 8px;
                     Button { text: "バックアップを保存"; clicked => { Data.export-backup(); } }
                     Button { text: "バックアップから復元"; clicked => { Data.import-backup(); } }
@@ -403,7 +430,7 @@ export component SettingsScreen inherits ScrollView {
                     Button { text: "サンプルデータで置き換える"; clicked => { Data.load-sample(); } }
                     Button { text: "すべて消去"; clicked => { Data.clear-all(); } }
                 }
-                Text { text: "バックアップ JSON は iOS・Android・Web 版と共通の形式です。モバイルで書き出したファイルをそのまま復元できます。"; color: Pal.muted; font-size: 11px; wrap: word-wrap; }
+                Text { text: "バックアップ JSON は iOS・Android・Web 版と共通の形式です。モバイルで書き出したファイルをそのまま復元できます。"; color: Pal.muted; font-size: 13px; wrap: word-wrap; }
             }
         }
         Card {

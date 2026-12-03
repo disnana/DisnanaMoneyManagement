@@ -29,13 +29,28 @@ fn signed(v: f64) -> String {
     if v > 0.0 { format!("+{}", format_jpy(v)) } else { format_jpy(v) }
 }
 
+/// ドーナツの1スライス（中心 50,50 / 半径 50 の 100x100 座標）を SVG パスで返す。
+fn slice_path(from: f64, frac: f64) -> String {
+    let frac = frac.clamp(0.0, 1.0);
+    if frac <= 0.0 { return String::new(); }
+    let pt = |t: f64| { let a = t * std::f64::consts::TAU - std::f64::consts::FRAC_PI_2; (50.0 + 50.0 * a.cos(), 50.0 + 50.0 * a.sin()) };
+    if frac >= 0.9999 {
+        return "M50 0 A50 50 0 1 1 50 100 A50 50 0 1 1 50 0 Z".into();
+    }
+    let (x1, y1) = pt(from);
+    let (x2, y2) = pt(from + frac);
+    format!("M50 50 L{x1:.3} {y1:.3} A50 50 0 {} 1 {x2:.3} {y2:.3} Z", if frac > 0.5 { 1 } else { 0 })
+}
+
 fn shares(list: &[metrics::CategoryShare], limit: usize) -> Vec<Share> {
-    let mut out: Vec<Share> = list.iter().take(limit).map(|c| Share { name: c.name.as_str().into(), color: color(&c.color), amount: format_jpy(c.amount).into(), pct: pct(c.share).into(), ratio: c.share as f32 }).collect();
+    let mut out: Vec<Share> = list.iter().take(limit).map(|c| Share { name: c.name.as_str().into(), color: color(&c.color), amount: format_jpy(c.amount).into(), pct: pct(c.share).into(), ratio: c.share as f32, path: "".into() }).collect();
     if list.len() > limit {
         let rest: f64 = list[limit..].iter().map(|c| c.amount).sum();
         let share: f64 = list[limit..].iter().map(|c| c.share).sum();
-        out.push(Share { name: "その他".into(), color: color("#94A3B8"), amount: format_jpy(rest).into(), pct: pct(share).into(), ratio: share as f32 });
+        out.push(Share { name: "その他".into(), color: color("#94A3B8"), amount: format_jpy(rest).into(), pct: pct(share).into(), ratio: share as f32, path: "".into() });
     }
+    let mut from = 0.0;
+    for s in out.iter_mut() { s.path = slice_path(from, s.ratio as f64).into(); from += s.ratio as f64; }
     out
 }
 
@@ -130,25 +145,25 @@ impl Ctl {
             let warn = payment_warning(&s, &today, None);
             cards.push(row(&a.id, "", &a.name, "", &format!("{}日引落", day_label(a.payment_day).trim_end_matches('日')), &format_jpy(s.this_month_remaining), if warn.is_some() { 4 } else { 0 }));
             if let Some(days) = warn {
-                todos.push(row("", "", &format!("{} の引落まであと{}日（{}）", a.name, days, format_jpy(s.this_month_remaining)), "", "", "", 4));
+                todos.push(row(&format!("acct:{}", a.id), "", &format!("{} の引落まであと{}日（{}）", a.name, days, format_jpy(s.this_month_remaining)), "", "", "", 4));
             }
         }
         d.set_card_rows(model(cards));
         let adv = pending_advances(&scoped.transactions);
         if !adv.is_empty() {
-            todos.push(row("", "", &format!("立替の回収待ち {}件（{}）", adv.len(), format_jpy(adv.iter().map(|t| t.amount).sum())), "", "", "", 4));
+            todos.push(row("nav:4:4", "", &format!("立替の回収待ち {}件（{}）", adv.len(), format_jpy(adv.iter().map(|t| t.amount).sum())), "", "", "", 4));
         }
         if ov.over_count > 0 {
-            todos.push(row("", "", &format!("予算を超えたカテゴリが{}件あります", ov.over_count), "", "", "", 2));
+            todos.push(row("nav:4:0", "", &format!("予算を超えたカテゴリが{}件あります", ov.over_count), "", "", "", 2));
         }
         let pending_rec = scoped.recurring_items.iter().filter(|r| r.is_active && !self.recorded_this_month(&r.id)).count();
         if pending_rec > 0 {
-            todos.push(row("", "", &format!("今月まだ記録していない定期項目が{}件あります", pending_rec), "", "", "", 4));
+            todos.push(row("nav:4:3", "", &format!("今月まだ記録していない定期項目が{}件あります", pending_rec), "", "", "", 4));
         }
         let year: i32 = self.month[..4].parse().unwrap_or(2026);
         let issues = audit_business(&scoped.transactions.iter().filter(|t| t.date.starts_with(&format!("{year}-"))).cloned().collect::<Vec<_>>());
         if !issues.is_empty() {
-            todos.push(row("", "", &format!("申告前チェックに{}件の指摘があります（税務）", issues.len()), "", "", "", 4));
+            todos.push(row("nav:5:5", "", &format!("申告前チェックに{}件の指摘があります（税務）", issues.len()), "", "", "", 4));
         }
         d.set_todo_rows(model(todos));
     }
@@ -329,7 +344,7 @@ impl Ctl {
         let txs = self.tax_scope_txs(scoped);
         let custom = self.state.custom_categories.as_deref();
         let s = compute_tax_summary(&txs, custom);
-        d.set_tax_year(format!("{}年", self.tax_year).into());
+        d.set_tax_year(format!("{}年 ・ {}", self.tax_year, self.ledger_name()).into());
         d.set_tax_income(format_jpy(s.total_income).into());
         d.set_tax_expense(format_jpy(s.total_deductible_expense).into());
         d.set_tax_net(format_jpy(s.estimated_business_net).into());
@@ -342,7 +357,7 @@ impl Ctl {
             row("", "合計", "", "", &format_jpy(exp), &format_jpy(sales), 1)
         })).collect()));
 
-        let params = self.settings.tax_for(self.tax_year);
+        let params = self.settings.tax_for(self.tax_year, self.ledger.as_deref());
         let salary = s.income_by_tax_category.iter().find(|l| l.key == IncomeTaxCategory::Salary).map(|l| l.amount).unwrap_or(0.0);
         let salary_income = (salary - salary_income_deduction(salary)).max(0.0);
         let blue = [BlueDeduction::None, BlueDeduction::Ten, BlueDeduction::FiftyFive, BlueDeduction::SixtyFive][params.blue.min(3)];
@@ -366,7 +381,7 @@ impl Ctl {
         ];
         er.push(if est.balance >= 0.0 { row("", "", "納付する見込み", "", "", &format_jpy(est.balance), 2) } else { row("", "", "還付される見込み", "", "", &format_jpy(-est.balance), 1) });
         d.set_tax_estimate(model(er));
-        d.set_tax_note(format!("{}年分の概算です。控除額は「前提を編集」で変更できます。税額は参考値で、申告前に税理士または国税庁の資料で確認してください。", self.tax_year).into());
+        d.set_tax_note(format!("{}年分・{}の概算です。左の「元帳」を切り替えると元帳ごとの税務になります。控除額は「前提を編集」で変更できます。税額は参考値で、申告前に税理士または国税庁の資料で確認してください。", self.tax_year, self.ledger_name()).into());
 
         let gross_sales: f64 = txs.iter().filter(|t| is_own_flow(t) && t.kind == TransactionType::Income && t.income_tax_category == Some(IncomeTaxCategory::Business)).map(|t| t.amount).sum();
         let method = match params.method {
@@ -388,6 +403,31 @@ impl Ctl {
         let entries = journal_entries(&self.state, &txs);
         d.set_tax_journal(model(entries.iter().map(|e| row("", &e.date, &e.debit, &e.credit, &e.summary, &format_jpy(e.amount), 0)).collect()));
         d.set_tax_issues(model(audit_business(&txs).iter().map(|i| row(&i.tx_id, &i.date, &i.title, "", "", &i.message, 4)).collect()));
+
+        // 決算書（損益計算書）
+        let sales = s.estimated_business_net + s.total_deductible_expense;
+        let mut pl = vec![row("", "", "売上（収入）金額", "", "", &format_jpy(sales), 1)];
+        for l in &s.expense_by_subject { pl.push(row("", "", &format!("　{}", l.subject), &format!("{}件", l.count), "", &format!("-{}", format_jpy(l.deductible)), 0)); }
+        pl.push(row("", "", "経費合計", "", "", &format!("-{}", format_jpy(s.total_deductible_expense)), 3));
+        pl.push(row("", "", "差引金額（青色申告特別控除前）", "", "", &format_jpy(s.estimated_business_net), 0));
+        pl.push(row("", "", "青色申告特別控除", "", "", &format!("-{}", format_jpy(est.blue_deduction)), 3));
+        pl.push(row("", "", "所得金額", "", "", &format_jpy((s.estimated_business_net - est.blue_deduction).max(0.0)), 0));
+        d.set_tax_pl(model(pl));
+
+        // 申告までの流れ
+        let issue_count = audit_business(&txs).len();
+        let biz_n = txs.iter().filter(|t| t.scope == Some(TransactionScope::Business)).count();
+        let has_params = self.settings.tax.contains_key(&crate::settings::Settings::tax_key(self.tax_year, self.ledger.as_deref()));
+        let due = format!("{}年3月15日", self.tax_year + 1);
+        let pay = if params.method == 0 { String::new() } else { format!("／消費税 {}", format_jpy(c.payable)) };
+        d.set_tax_steps(model(vec![
+            row("", "1", "取引を入力する", &format!("{}年の取引 {}件（うち事業 {}件）", self.tax_year, txs.len(), biz_n), if txs.is_empty() { "未入力" } else { "入力済み" }, "", if txs.is_empty() { 4 } else { 1 }),
+            row("", "2", "抜け漏れを直す（税務 › 申告前チェック）", "取引先・勘定科目・按分の抜けを検出", &if issue_count == 0 { "OK".to_string() } else { format!("{issue_count}件 要確認") }, "", if issue_count == 0 { 1 } else { 4 }),
+            row("", "3", "税の前提を入れる（右上「前提を編集」）", "青色控除・社会保険料・課税方式", if has_params { "設定済み" } else { "未設定（既定値で計算中）" }, "", if has_params { 1 } else { 4 }),
+            row("", "4", "決算書と仕訳を確認する（決算書・仕訳帳タブ）", "仕訳CSVは会計ソフトへの持ち込みにも使えます", "確認", "", 3),
+            row("", "5", "納める税額を確認する（所得税・消費税タブ）", &format!("所得税 {}{}", if est.balance >= 0.0 { format!("納付 {}", format_jpy(est.balance)) } else { format!("還付 {}", format_jpy(-est.balance)) }, pay), "確認", "", 3),
+            row("", "6", "申告・納付する", &format!("e-Tax か税務署へ。申告期限は {due}（休日の場合は翌平日）"), "期限", "", 3),
+        ]));
     }
 
     fn refresh_settings(&self, d: &Data) {

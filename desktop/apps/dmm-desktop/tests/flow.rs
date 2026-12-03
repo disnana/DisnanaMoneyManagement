@@ -79,7 +79,7 @@ fn business_income_and_tax_settings() {
     c.tax_form();
     set(&mut c, "social", "300000");
     c.form_submit();
-    assert_eq!(c.settings.tax_for(c.tax_year).social_insurance, 300000.0);
+    assert_eq!(c.settings.tax_for(c.tax_year, None).social_insurance, 300000.0);
 }
 
 #[test]

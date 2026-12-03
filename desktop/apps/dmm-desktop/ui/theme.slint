@@ -2,21 +2,21 @@
 
 export struct TxRow { id: string, date: string, title: string, category: string, account: string, amount: string, income: bool, biz: bool, header: bool, selected: bool }
 export struct Row { id: string, a: string, b: string, c: string, d: string, e: string, tone: int, bar: float, selected: bool }
-export struct Share { name: string, color: color, amount: string, pct: string, ratio: float }
+export struct Share { name: string, color: color, amount: string, pct: string, ratio: float, path: string }
 export struct Bar { label: string, income: float, expense: float, income-text: string, expense-text: string }
 export struct FormField { label: string, kind: int, text: string, options: [string], index: int, checked: bool, hint: string }
 
 export global Pal {
     in-out property <bool> dark: false;
     in property <string> font: "Yu Gothic UI";
-    out property <color> bg: dark ? #0B1110 : #F3F7F6;
-    out property <color> chrome: dark ? #111A18 : #E4ECEA;
-    out property <color> surface: dark ? #1A2422 : #FFFFFF;
-    out property <color> surface2: dark ? #141C1A : #F8FBFA;
-    out property <color> fill: dark ? #28332F : #E4ECEA;
-    out property <color> line: dark ? #33433E : #D3DEDC;
-    out property <color> fg: dark ? #E6EEEC : #16201F;
-    out property <color> muted: dark ? #9DB0AD : #5B6B69;
+    out property <color> bg: dark ? #0B1110 : #E6EDEB;
+    out property <color> chrome: dark ? #111A18 : #D9E4E1;
+    out property <color> surface: dark ? #1A2422 : #F5F9F8;
+    out property <color> surface2: dark ? #141C1A : #EDF3F1;
+    out property <color> fill: dark ? #28332F : #D5E1DE;
+    out property <color> line: dark ? #33433E : #B4C5C1;
+    out property <color> fg: dark ? #F0F6F5 : #0B1413;
+    out property <color> muted: dark ? #B6C6C3 : #364744;
     out property <color> accent: dark ? #5EEAD4 : #0F766E;
     out property <color> on-accent: dark ? #00201C : #FFFFFF;
     out property <color> accent-soft: dark ? #1F4A44 : #D5ECE8;
@@ -26,5 +26,20 @@ export global Pal {
     out property <color> scrim: #00000066;
     public pure function tone(t: int) -> color {
         t == 1 ? income : t == 2 ? danger : t == 3 ? muted : t == 4 ? warn : fg
+    }
+}
+
+/// カーソルを載せたときに出る説明。App の最前面に1つだけ描画する。
+export global Tip {
+    in-out property <string> text;
+    in-out property <length> x;
+    in-out property <length> y;
+    public function show(t: string, px: length, py: length) {
+        text = t;
+        x = px;
+        y = py;
+    }
+    public function hide(t: string) {
+        if (text == t) { text = ""; }
     }
 }

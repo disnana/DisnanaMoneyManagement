@@ -44,7 +44,11 @@ impl Settings {
             let _ = std::fs::write(Self::path(dir), json);
         }
     }
-    pub fn tax_for(&self, year: i32) -> TaxParams {
-        self.tax.get(&year.to_string()).cloned().unwrap_or_default()
+    /// 税の前提は「年 × 元帳」ごと。元帳ごとの設定がなければ、全体（すべて）の設定を使う。
+    pub fn tax_key(year: i32, ledger: Option<&str>) -> String {
+        match ledger { Some(l) => format!("{year}:{l}"), None => year.to_string() }
+    }
+    pub fn tax_for(&self, year: i32, ledger: Option<&str>) -> TaxParams {
+        self.tax.get(&Self::tax_key(year, ledger)).or_else(|| self.tax.get(&year.to_string())).cloned().unwrap_or_default()
     }
 }

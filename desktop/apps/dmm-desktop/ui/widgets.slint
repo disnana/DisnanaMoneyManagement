@@ -1,5 +1,5 @@
 import { ListView } from "std-widgets.slint";
-import { Pal, Row, Share, Bar } from "theme.slint";
+import { Pal, Row, Share, Bar, Tip } from "theme.slint";
 
 export component Card inherits Rectangle {
     background: Pal.surface;
@@ -9,9 +9,28 @@ export component Card inherits Rectangle {
     clip: true;
 }
 
+/// カーソルを載せると説明を出し、クリックも受ける透明な領域。
+export component TipArea inherits Rectangle {
+    in property <string> tip;
+    in property <bool> hand: true;
+    out property <bool> hovered: ta.has-hover;
+    callback clicked();
+    callback double-clicked();
+    ta := TouchArea {
+        mouse-cursor: root.hand ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.clicked(); }
+        double-clicked => { root.double-clicked(); }
+        changed has-hover => {
+            if (self.has-hover && root.tip != "") { Tip.show(root.tip, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+            else { Tip.hide(root.tip); }
+        }
+        moved => { if (root.tip != "") { Tip.show(root.tip, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); } }
+    }
+}
+
 export component Heading inherits Text {
     color: Pal.muted;
-    font-size: 12px;
+    font-size: 14px;
 }
 
 export component Kpi inherits Card {
@@ -24,8 +43,8 @@ export component Kpi inherits Card {
         padding: 14px;
         spacing: 3px;
         Heading { text: label; }
-        Text { text: value; color: Pal.tone(tone); font-size: 24px; font-weight: 700; overflow: elide; }
-        Text { text: sub; color: Pal.muted; font-size: 12px; overflow: elide; }
+        Text { text: value; color: Pal.tone(tone); font-size: 26px; font-weight: 700; overflow: elide; }
+        Text { text: sub; color: Pal.muted; font-size: 14px; overflow: elide; }
     }
 }
 
@@ -40,22 +59,47 @@ export component Pill inherits Rectangle {
     HorizontalLayout {
         padding-left: 14px;
         padding-right: 14px;
-        Text { text: root.text; color: active ? Pal.on-accent : Pal.fg; font-size: 12px; vertical-alignment: center; font-weight: active ? 700 : 400; }
+        Text { text: root.text; color: active ? Pal.on-accent : Pal.fg; font-size: 14px; vertical-alignment: center; font-weight: active ? 700 : 400; }
     }
 }
 
 export component NavItem inherits Rectangle {
     in property <string> label;
-    in property <string> glyph;
+    in property <int> icon: 0;
+    in property <string> tip;
     in property <bool> active: false;
     callback clicked();
     height: 38px;
     border-radius: 6px;
     background: active ? Pal.surface : ta.has-hover ? Pal.fill : transparent;
-    ta := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+        mouse-cursor: pointer;
+        changed has-hover => {
+            if (self.has-hover && root.tip != "") { Tip.show(root.tip, self.absolute-position.x + 150px, self.absolute-position.y + 30px); }
+            else { Tip.hide(root.tip); }
+        }
+    }
     if active: Rectangle { x: 2px; y: 10px; width: 3px; height: 18px; border-radius: 2px; background: Pal.accent; }
-    Text { x: 16px; text: glyph; color: active ? Pal.accent : Pal.muted; font-size: 15px; vertical-alignment: center; height: 38px; width: 22px; horizontal-alignment: center; }
-    Text { x: 46px; text: label; color: Pal.fg; font-size: 13px; vertical-alignment: center; height: 38px; font-weight: active ? 700 : 400; }
+    Path {
+        x: 18px; y: 10px; width: 18px; height: 18px;
+        viewbox-width: 24; viewbox-height: 24;
+        stroke: active ? Pal.accent : Pal.muted; stroke-width: 1.8px; fill: transparent;
+        stroke-line-cap: round; stroke-line-join: round;
+        commands: [
+            "M3 11 L12 3 L21 11 M5 9.5 V20 H10 V14 H14 V20 H19 V9.5",
+            "M4 6 H20 M4 12 H20 M4 18 H20",
+            "M3 6 H21 V18 H3 Z M3 10 H21 M6 15 H10",
+            "M4 20 V4 M4 20 H20 M8 16 V11 M12 16 V7 M16 16 V13",
+            "M12 3 A9 9 0 1 0 12 21 A9 9 0 1 0 12 3 M12 8 A4 4 0 1 0 12 16 A4 4 0 1 0 12 8",
+            "M6 3 H15 L19 7 V21 H6 Z M14 3 V8 H19 M9 13 H16 M9 17 H16",
+            "M4 8 H20 M4 16 H20 M9 5 V11 M15 13 V19",
+            "M12 6 A6 6 0 1 0 12 18 A6 6 0 1 0 12 6",
+            "M12 6 A6 6 0 1 0 12 18 A6 6 0 1 0 12 6",
+        ][icon];
+    }
+    if icon == 7: Rectangle { x: 23px; y: 15px; width: 8px; height: 8px; border-radius: 4px; background: Pal.accent; }
+    Text { x: 46px; text: label; color: Pal.fg; font-size: 15px; vertical-alignment: center; height: 38px; font-weight: active ? 700 : 400; }
 }
 
 /// 表。各行は a〜d を文字、e を金額として表示する。
@@ -65,6 +109,7 @@ export component DataRows inherits Rectangle {
     in property <[float]> weights: [2, 4, 3, 2, 2];
     in property <string> empty-text: "データがありません";
     in property <bool> selectable: false;
+    in property <string> row-tip;
     callback clicked(string);
     callback double-clicked(string);
     VerticalLayout {
@@ -73,14 +118,14 @@ export component DataRows inherits Rectangle {
             padding-right: 14px;
             height: 28px;
             spacing: 8px;
-            Text { text: heads.length > 0 ? heads[0] : ""; color: Pal.muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: weights[0]; overflow: elide; }
-            Text { text: heads.length > 1 ? heads[1] : ""; color: Pal.muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: weights[1]; overflow: elide; }
-            Text { text: heads.length > 2 ? heads[2] : ""; color: Pal.muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: weights[2]; overflow: elide; }
-            Text { text: heads.length > 3 ? heads[3] : ""; color: Pal.muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: weights[3]; overflow: elide; }
-            Text { text: heads.length > 4 ? heads[4] : ""; color: Pal.muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: weights[4]; horizontal-alignment: right; overflow: elide; }
+            Text { text: heads.length > 0 ? heads[0] : ""; color: Pal.muted; font-size: 13px; vertical-alignment: center; horizontal-stretch: weights[0]; overflow: elide; }
+            Text { text: heads.length > 1 ? heads[1] : ""; color: Pal.muted; font-size: 13px; vertical-alignment: center; horizontal-stretch: weights[1]; overflow: elide; }
+            Text { text: heads.length > 2 ? heads[2] : ""; color: Pal.muted; font-size: 13px; vertical-alignment: center; horizontal-stretch: weights[2]; overflow: elide; }
+            Text { text: heads.length > 3 ? heads[3] : ""; color: Pal.muted; font-size: 13px; vertical-alignment: center; horizontal-stretch: weights[3]; overflow: elide; }
+            Text { text: heads.length > 4 ? heads[4] : ""; color: Pal.muted; font-size: 13px; vertical-alignment: center; horizontal-stretch: weights[4]; horizontal-alignment: right; overflow: elide; }
         }
         Rectangle { height: 1px; background: Pal.line; }
-        if rows.length == 0: Text { text: empty-text; color: Pal.muted; font-size: 12px; horizontal-alignment: center; height: 60px; vertical-alignment: center; }
+        if rows.length == 0: Text { text: empty-text; color: Pal.muted; font-size: 14px; horizontal-alignment: center; height: 60px; vertical-alignment: center; }
         ListView {
             for r in rows: Rectangle {
                 height: 34px;
@@ -89,17 +134,22 @@ export component DataRows inherits Rectangle {
                     clicked => { root.clicked(r.id); }
                     double-clicked => { root.double-clicked(r.id); }
                     mouse-cursor: selectable ? pointer : default;
+                    changed has-hover => {
+                        if (self.has-hover && root.row-tip != "" && r.id != "") { Tip.show(root.row-tip, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+                        else { Tip.hide(root.row-tip); }
+                    }
+                    moved => { if (root.row-tip != "" && r.id != "") { Tip.show(root.row-tip, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); } }
                 }
                 Rectangle { y: parent.height - 1px; height: 1px; background: Pal.line; }
                 HorizontalLayout {
                     padding-left: 14px;
                     padding-right: 14px;
                     spacing: 8px;
-                    Text { text: r.a; color: Pal.muted; font-size: 12px; vertical-alignment: center; horizontal-stretch: weights[0]; overflow: elide; }
-                    Text { text: r.b; color: Pal.fg; font-size: 12px; vertical-alignment: center; horizontal-stretch: weights[1]; overflow: elide; }
-                    Text { text: r.c; color: Pal.fg; font-size: 12px; vertical-alignment: center; horizontal-stretch: weights[2]; overflow: elide; }
-                    Text { text: r.d; color: Pal.fg; font-size: 12px; vertical-alignment: center; horizontal-stretch: weights[3]; overflow: elide; }
-                    Text { text: r.e; color: Pal.tone(r.tone); font-size: 12px; vertical-alignment: center; horizontal-stretch: weights[4]; horizontal-alignment: right; overflow: elide; }
+                    Text { text: r.a; color: Pal.muted; font-size: 14px; vertical-alignment: center; horizontal-stretch: weights[0]; overflow: elide; }
+                    Text { text: r.b; color: Pal.fg; font-size: 14px; vertical-alignment: center; horizontal-stretch: weights[1]; overflow: elide; }
+                    Text { text: r.c; color: Pal.fg; font-size: 14px; vertical-alignment: center; horizontal-stretch: weights[2]; overflow: elide; }
+                    Text { text: r.d; color: Pal.fg; font-size: 14px; vertical-alignment: center; horizontal-stretch: weights[3]; overflow: elide; }
+                    Text { text: r.e; color: Pal.tone(r.tone); font-size: 14px; vertical-alignment: center; horizontal-stretch: weights[4]; horizontal-alignment: right; overflow: elide; }
                 }
                 if r.bar > 0: Rectangle { x: 14px; y: parent.height - 4px; height: 3px; width: (parent.width - 28px) * min(r.bar, 1.0); border-radius: 2px; background: r.tone == 2 ? Pal.danger : Pal.accent; }
             }
@@ -115,9 +165,9 @@ export component ShareList inherits VerticalLayout {
         HorizontalLayout {
             spacing: 8px;
             Rectangle { width: 9px; height: 9px; border-radius: 5px; background: s.color; y: 4px; }
-            Text { text: s.name; color: Pal.fg; font-size: 12px; overflow: elide; horizontal-stretch: 1; }
-            Text { text: s.amount; color: Pal.fg; font-size: 12px; }
-            Text { text: s.pct; color: Pal.muted; font-size: 12px; width: 44px; horizontal-alignment: right; }
+            Text { text: s.name; color: Pal.fg; font-size: 14px; overflow: elide; horizontal-stretch: 1; }
+            Text { text: s.amount; color: Pal.fg; font-size: 14px; }
+            Text { text: s.pct; color: Pal.muted; font-size: 14px; width: 44px; horizontal-alignment: right; }
         }
         Rectangle { height: 4px; border-radius: 2px; background: Pal.fill;
             Rectangle { x: 0px; width: parent.width * min(s.ratio, 1.0); height: 4px; border-radius: 2px; background: s.color; } }
@@ -135,15 +185,16 @@ export component BarChart inherits Rectangle {
             alignment: end;
             height: 16px;
             Rectangle { width: 9px; height: 9px; border-radius: 2px; background: Pal.income; }
-            Text { text: legend-income; color: Pal.muted; font-size: 11px; }
+            Text { text: legend-income; color: Pal.muted; font-size: 13px; }
             Rectangle { width: 9px; height: 9px; border-radius: 2px; background: Pal.accent; }
-            Text { text: legend-expense; color: Pal.muted; font-size: 11px; }
+            Text { text: legend-expense; color: Pal.muted; font-size: 13px; }
         }
         HorizontalLayout {
             spacing: 6px;
             for b in bars: VerticalLayout {
                 spacing: 4px;
                 Rectangle {
+                    TipArea { tip: b.label + "\n" + legend-income + " " + b.income-text + "\n" + legend-expense + " " + b.expense-text; hand: false; }
                     HorizontalLayout {
                         spacing: 3px;
                         alignment: center;
@@ -157,7 +208,81 @@ export component BarChart inherits Rectangle {
                         }
                     }
                 }
-                Text { text: b.label; color: Pal.muted; font-size: 10px; horizontal-alignment: center; height: 14px; }
+                Text { text: b.label; color: Pal.muted; font-size: 12px; horizontal-alignment: center; height: 14px; }
+            }
+        }
+    }
+}
+
+/// 円（ドーナツ）グラフ。スライスの形は Rust 側で作った SVG パスを使う。
+export component PieChart inherits Rectangle {
+    in property <[Share]> shares;
+    in property <int> highlight: -1;
+    in property <string> center-top;
+    in property <string> center-bottom;
+    width: 150px;
+    height: 150px;
+    for s[i] in shares: Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        commands: s.path;
+        fill: s.color;
+        stroke: highlight == i ? Pal.fg : Pal.surface;
+        stroke-width: highlight == i ? 2px : 1px;
+    }
+    Rectangle {
+        width: parent.width * 0.56;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: Pal.surface;
+        VerticalLayout {
+            alignment: center;
+            Text { text: center-top; color: Pal.muted; font-size: 12px; horizontal-alignment: center; overflow: elide; }
+            Text { text: center-bottom; color: Pal.fg; font-size: 14px; font-weight: 700; horizontal-alignment: center; overflow: elide; }
+        }
+    }
+}
+
+/// 円グラフ＋凡例。凡例にカーソルを載せると該当スライスが強調され、クリックで取引を絞り込める。
+export component ShareChart inherits HorizontalLayout {
+    in property <[Share]> shares;
+    in property <string> total-label;
+    in property <string> total-value;
+    in property <string> click-tip: "クリックでこのカテゴリの取引を表示";
+    callback picked(string);
+    property <int> hi: -1;
+    spacing: 16px;
+    alignment: start;
+    PieChart {
+        shares: root.shares;
+        highlight: hi;
+        center-top: hi >= 0 && hi < shares.length ? shares[hi].pct : root.total-label;
+        center-bottom: hi >= 0 && hi < shares.length ? shares[hi].amount : root.total-value;
+        y: 0px;
+    }
+    VerticalLayout {
+        spacing: 2px;
+        alignment: start;
+        horizontal-stretch: 1;
+        for s[i] in shares: Rectangle {
+            height: 26px;
+            border-radius: 4px;
+            background: hi == i ? Pal.accent-soft : transparent;
+            HorizontalLayout {
+                padding-left: 6px;
+                padding-right: 6px;
+                spacing: 8px;
+                Rectangle { width: 10px; height: 10px; border-radius: 5px; background: s.color; y: 8px; }
+                Text { text: s.name; color: Pal.fg; font-size: 14px; overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }
+                Text { text: s.amount; color: Pal.fg; font-size: 14px; vertical-alignment: center; }
+                Text { text: s.pct; color: Pal.muted; font-size: 14px; width: 44px; horizontal-alignment: right; vertical-alignment: center; }
+            }
+            ta := TipArea {
+                tip: s.name + "  " + s.amount + "（" + s.pct + "）\n" + root.click-tip;
+                clicked => { root.picked(s.name); }
+                changed hovered => { hi = self.hovered ? i : -1; }
             }
         }
     }

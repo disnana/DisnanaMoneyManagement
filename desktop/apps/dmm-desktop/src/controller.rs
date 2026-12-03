@@ -146,6 +146,34 @@ impl Ctl {
         ordered_ledgers(&self.state).into_iter().map(|l| (l.id, l.name)).collect()
     }
 
+    // ---------- ダッシュボードからの操作 ----------
+    pub fn dash_action(&mut self, id: &str) {
+        let mut it = id.splitn(3, ':');
+        let (kind, a, b) = (it.next().unwrap_or(""), it.next().unwrap_or(""), it.next().unwrap_or(""));
+        let tab = |c: &Ctl, set: &dyn Fn(&Data, i32), v: &str| {
+            if let (Some(ui), Ok(n)) = (c.ui.upgrade(), v.parse::<i32>()) { set(&ui.global::<Data>(), n); }
+        };
+        match kind {
+            "nav" => {
+                self.view = a.parse().unwrap_or(0);
+                if self.view == 4 { tab(self, &|d, n| d.set_plan_tab(n), b); }
+                if self.view == 5 { tab(self, &|d, n| d.set_tax_tab(n), b); }
+            }
+            "acct" => { self.view = 2; self.sel_account = Some(a.to_string()); }
+            "budget" => { self.view = 4; tab(self, &|d, n| d.set_plan_tab(n), "0"); }
+            "cat" => { self.view = 1; self.search = a.to_string(); self.sel_tx = None; if let Some(ui) = self.ui.upgrade() { ui.global::<Data>().set_search_text(a.into()); } }
+            "new" => { self.new_tx(); if a == "income" { self.form_combo(0, 1); } }
+            "rec" => {
+                let month = self.month.clone();
+                let ids: Vec<String> = self.state.recurring_items.iter().filter(|r| r.is_active && !self.recorded_this_month(&r.id)).map(|r| r.id.clone()).collect();
+                if ids.is_empty() { self.notice = "今月まだ記録していない定期項目はありません".into(); return; }
+                let n = ids.len();
+                self.mutate(&format!("定期項目 {n} 件を今月の取引として記録しました"), |s| { for id in &ids { record_recurring_for_month(s, id, &month).map_err(e)?; } Ok(()) });
+            }
+            _ => {}
+        }
+    }
+
     // ---------- 取引 ----------
     fn tx_fields(&self, d: &TxDraft) -> Vec<Field> {
         let mut f = vec![
@@ -626,8 +654,8 @@ impl Ctl {
 
     // ---------- 税務 ----------
     pub fn tax_form(&mut self) {
-        let p = self.settings.tax_for(self.tax_year);
-        let mut form = Form::new(FormKind::TaxParams, &format!("{}年分の税の前提", self.tax_year), vec![
+        let p = self.settings.tax_for(self.tax_year, self.ledger.as_deref());
+        let mut form = Form::new(FormKind::TaxParams, &format!("{}年分の税の前提（{}）", self.tax_year, self.ledger_name()), vec![
             Field::combo("blue", "青色申告特別控除", strs(&["なし（白色）", "10万円", "55万円", "65万円（e-Tax・電子帳簿）"]), p.blue.min(3)),
             Field::text("social", "社会保険料控除（円）", format_plain(p.social_insurance), "国民年金・国保・小規模企業共済など"),
             Field::text("other", "その他の所得控除（円）", format_plain(p.other_deductions), "配偶者控除・医療費控除・生命保険料控除など"),
@@ -647,10 +675,13 @@ impl Ctl {
             basic_override: if f.text("basic").is_empty() { None } else { Some(money("basic", "基礎控除")?) },
             method: f.index("method"), simplified_type: f.index("stype"),
         };
-        self.settings.tax.insert(self.tax_year.to_string(), p);
+        self.settings.tax.insert(Settings::tax_key(self.tax_year, self.ledger.as_deref()), p);
         self.settings.save(&self.dir);
         self.notice = "税の前提を保存しました".into();
         Ok(())
+    }
+    pub fn ledger_name(&self) -> String {
+        self.ledger.as_ref().and_then(|id| get_ledgers(&self.state).into_iter().find(|l| &l.id == id)).map(|l| l.name).unwrap_or_else(|| "すべての元帳".into())
     }
     pub fn tax_year_shift(&mut self, d: i32) {
         self.tax_year += d;
@@ -884,6 +915,7 @@ pub fn wire(ctl: &Rc<RefCell<Ctl>>, ui: &App) {
     hook!(on_redo, |c| { c.do_redo() });
     hook!(on_theme_changed, |c, dark| { c.set_dark(dark) });
     hook!(on_dismiss_notice, |c| { c.notice.clear() });
+    hook!(on_dash_action, |c, id| { c.dash_action(&id) });
     hook!(on_search_changed, |c, t| { c.search = t.to_string(); c.sel_tx = None });
     hook!(on_select_tx, |c, id| { c.sel_tx = if id.is_empty() { None } else { Some(id.to_string()) } });
     hook!(on_edit_tx, |c, id| { c.edit_tx(&id) });

@@ -48,6 +48,7 @@ export global Data {
     in property <int> d-tone;
     in property <string> d-title;
     in property <[Row]> d-lines;
+    callback dash-action(string);
     callback search-changed(string);
     callback select-tx(string);
     callback edit-tx(string);
@@ -96,6 +97,8 @@ export global Data {
     in property <[Row]> tax-subject-rows;
     in property <[Row]> tax-monthly;
     in property <[Row]> tax-estimate;
+    in property <[Row]> tax-pl;
+    in property <[Row]> tax-steps;
     in property <[Row]> tax-consumption;
     in property <[Row]> tax-issues;
     in property <[Row]> tax-journal;
