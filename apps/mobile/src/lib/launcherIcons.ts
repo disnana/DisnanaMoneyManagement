@@ -43,17 +43,6 @@ export function getLauncherIcon() {
   return native?.selected() ?? null;
 }
 
-export function getStartupIcon(dark: boolean): number {
-  const fallback = artwork('smile_mint') ?? classic;
-  try {
-    const selected = getLauncherIcon() ?? 'smile_mint';
-    return artwork(selected.replace(/_auto$/, dark ? '_teal' : '_mint')) ?? fallback;
-  } catch {
-    // The loading screen should work before the launcher module is ready.
-    return fallback;
-  }
-}
-
 export function selectLauncherIcon(id: string) {
   native?.select(id);
 }

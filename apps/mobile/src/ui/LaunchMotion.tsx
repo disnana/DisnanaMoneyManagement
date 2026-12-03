@@ -4,7 +4,7 @@ import { AppState, Pressable, StyleSheet, useWindowDimensions } from 'react-nati
 
 const durationMs = 2000;
 const loadDeadlineMs = durationMs + 550;
-const artwork = { left: 119, top: 378, width: 241, height: 216 } as const;
+const artwork = { left: 117, top: 357, width: 236, height: 238 } as const;
 
 type LaunchMotionProps = {
   dark: boolean;
