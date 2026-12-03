@@ -5,6 +5,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { getPendingAdvances } from '@dmm/core/utils/advances';
 import { formatJPY } from '@dmm/core/utils/format';
 import { refreshAndroidAccount, useAndroidAccount } from '@/lib/androidAccount';
+import { developerSettingsAvailable } from '@/lib/performanceDiagnostics';
 import { useMotionPreference } from '@/lib/motionPref';
 import { useFinance } from '@/lib/store';
 import Constants from 'expo-constants';
@@ -143,6 +144,12 @@ export default function Settings() {
             </View>
           ) : null}
         </Group>
+        {developerSettingsAvailable ? (
+          <Group>
+            <Row title="開発者設定" icon={{ ios: 'wrench.and.screwdriver', android: 'build' }} chevron
+              onPress={() => router.push('/settings/developer')} />
+          </Group>
+        ) : null}
         <SectionTitle>公式情報</SectionTitle>
         <Group>
           <Row title="利用規約" chevron onPress={() => openOfficialLink('terms')} />
