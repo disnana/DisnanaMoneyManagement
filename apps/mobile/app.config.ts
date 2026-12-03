@@ -9,4 +9,5 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ios: { ...config.ios, bundleIdentifier: 'com.disnana.moneymanagement.rustdev' },
   android: { ...config.android, package: 'com.disnana.mane_chan.rustdev' },
   updates: { enabled: false },
+  extra: { ...config.extra, maneRustDiagnostics: true },
 });
