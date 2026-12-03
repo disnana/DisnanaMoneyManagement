@@ -1,0 +1,88 @@
+name: Package Expo Rust iPhone benchmark app
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [research/expo-rust-performance]
+    paths: ['.github/workflows/expo-rust-iphone.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: expo-rust-iphone
+  cancel-in-progress: true
+
+jobs:
+  device:
+    if: github.ref == 'refs/heads/research/expo-rust-performance'
+    runs-on: macos-26
+    timeout-minutes: 35
+    env:
+      CI: true
+      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+      EXPO_NO_TELEMETRY: '1'
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - run: bunx tsc --noEmit
+      - name: Build Rust for physical iPhones
+        run: |
+          rustup toolchain install 1.85.1 --profile minimal
+          export RUSTUP_TOOLCHAIN=1.85.1
+          rustup target add aarch64-apple-ios
+          bash modules/mane-finance/build-native.sh ios device
+      - name: Generate native project and install pods
+        run: |
+          bunx expo prebuild --platform ios --no-install
+          pod install --project-directory=ios
+      - name: Link the unsigned device app with its JavaScript bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          export NODE_BINARY="$(command -v node)"
+          workspaces=(ios/*.xcworkspace)
+          test "${#workspaces[@]}" -eq 1
+          test -d "${workspaces[0]}"
+          scheme="$(basename "${workspaces[0]}" .xcworkspace)"
+          xcodebuild -workspace "${workspaces[0]}" -scheme "$scheme" \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/mane-rust-device" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            -quiet build
+      - name: Verify and package the arm64 app
+        shell: bash
+        run: |
+          set -euo pipefail
+          apps=("$RUNNER_TEMP"/mane-rust-device/Build/Products/Release-iphoneos/*.app)
+          test "${#apps[@]}" -eq 1
+          app="${apps[0]}"
+          plist="$app/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$plist")" = 'com.disnana.moneymanagement.rustdev'
+          executable="$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$plist")"
+          test "$(lipo -archs "$app/$executable")" = arm64
+          test -s "$app/main.jsbundle"
+          test ! -f "$app/embedded.mobileprovision"
+          stage="$RUNNER_TEMP/mane-rust-ipa"
+          mkdir -p "$stage/Payload"
+          ditto "$app" "$stage/Payload/$(basename "$app")"
+          cd "$stage"
+          zip -q -r "$RUNNER_TEMP/Mane-Rust-iPhone-unsigned.ipa" Payload
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Mane-Rust-iPhone-unsigned
+          path: ${{ runner.temp }}/Mane-Rust-iPhone-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
