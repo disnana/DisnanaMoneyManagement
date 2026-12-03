@@ -1,9 +1,10 @@
 import { useCallback, useRef, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { SymbolView } from 'expo-symbols';
 import { pickTransactionImage } from '@/lib/pickTransactionImage';
 import { Image } from 'expo-image';
 import { useFocusEffect } from 'expo-router';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { removeCachedImage } from '@/lib/localImageFiles';
 import { metrics, usePalette } from '@/lib/theme';
 import {
@@ -22,7 +23,6 @@ export function TransactionImages({ id, compact = false }: { id: string; compact
   const [preview, setPreview] = useState<TransactionAttachment>();
   const [pendingDelete, setPendingDelete] = useState<TransactionAttachment>();
   const [error, setError] = useState('');
-  const [previewError, setPreviewError] = useState(false);
 
   useFocusEffect(useCallback(() => {
     visible.current = true;
@@ -75,7 +75,7 @@ export function TransactionImages({ id, compact = false }: { id: string; compact
           {images.map((image, index) => (
             <View key={image.name} style={compact ? { flexBasis: '47%', flexGrow: 1, maxWidth: '50%' } : { padding: 12, gap: 4 }}>
               <Pressable accessibilityRole="button" accessibilityLabel={`添付画像 ${index + 1} を開く`}
-                onPress={() => { setPreviewError(false); setPreview(image); }}>
+                onPress={() => setPreview(image)}>
                 <Image source={{ uri: image.uri }} contentFit={compact ? 'cover' : 'contain'}
                   style={{ height: compact ? 96 : 144, backgroundColor: p.fill, borderRadius: metrics.cardRadius }} />
               </Pressable>
@@ -103,15 +103,54 @@ export function TransactionImages({ id, compact = false }: { id: string; compact
       </Text>
     ) : null}
     {error ? <Text accessibilityRole="alert" style={{ color: p.danger, paddingHorizontal: 4 }}>{error}</Text> : null}
-    <Modal visible={!!preview} animationType="fade" onRequestClose={() => setPreview(undefined)}>
-      <SafeAreaView style={{ flex: 1, backgroundColor: p.bg, padding: 12 }}>
-        <Group><Row title="閉じる" icon={{ ios: 'xmark', android: 'close' }} onPress={() => setPreview(undefined)} /></Group>
-        {preview && !previewError ? <Image source={{ uri: preview.uri }} contentFit="contain"
-          accessible accessibilityLabel="添付画像" onError={() => setPreviewError(true)} style={{ flex: 1, marginTop: 12 }} /> : null}
-        {previewError ? <Text style={{ color: p.danger, marginTop: 12 }}>画像を表示できませんでした。</Text> : null}
-      </SafeAreaView>
-    </Modal>
+    {preview ? <AttachmentPreview uri={preview.uri} onClose={() => setPreview(undefined)} /> : null}
     <DeleteDialog visible={!!pendingDelete} heading="添付画像を削除しますか？"
       onCancel={() => setPendingDelete(undefined)} onDelete={removeImage} />
   </>;
+}
+
+function AttachmentPreview({ uri, onClose }: { uri: string; onClose: () => void }) {
+  const p = usePalette();
+  const [failed, setFailed] = useState(false);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const image = (
+    <Image source={{ uri }} contentFit="contain" cachePolicy="none" allowDownscaling={false}
+      accessible accessibilityLabel="添付画像" onError={() => setFailed(true)}
+      style={{ width: size.width, height: size.height }} />
+  );
+
+  return (
+    <Modal animationType="fade" presentationStyle="fullScreen" onRequestClose={onClose}>
+      <SafeAreaProvider>
+        <SafeAreaView style={{ flex: 1, backgroundColor: p.bg }}>
+          <View style={{ alignItems: 'flex-end', paddingHorizontal: 16, paddingVertical: 8 }}>
+            <Pressable accessibilityRole="button" onPress={onClose}
+              style={({ pressed }) => ({
+                flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center',
+                minHeight: 48, paddingHorizontal: 14, borderRadius: 24,
+                backgroundColor: pressed ? p.fill : p.card, borderWidth: 1, borderColor: p.outline,
+              })}>
+              <SymbolView name={{ ios: 'xmark', android: 'close' }} size={15} tintColor={p.text} />
+              <Text style={{ color: p.text, fontSize: 15, fontWeight: '600' }}>閉じる</Text>
+            </Pressable>
+          </View>
+          <View style={{ flex: 1 }} onLayout={({ nativeEvent: { layout: { width, height } } }) => {
+            setSize((current) => current.width === width && current.height === height ? current : { width, height });
+          }}>
+            {failed ? (
+              <Text accessibilityRole="alert" style={{ color: p.danger, margin: 16 }}>画像を表示できませんでした。</Text>
+            ) : size.width > 0 && size.height > 0 ? (
+              Platform.OS === 'ios' ? (
+                <ScrollView key={`${size.width}:${size.height}`} style={{ flex: 1 }}
+                  minimumZoomScale={1} maximumZoomScale={5} pinchGestureEnabled centerContent
+                  contentInsetAdjustmentBehavior="never" showsHorizontalScrollIndicator={false} showsVerticalScrollIndicator={false}>
+                  {image}
+                </ScrollView>
+              ) : image
+            ) : null}
+          </View>
+        </SafeAreaView>
+      </SafeAreaProvider>
+    </Modal>
+  );
 }
