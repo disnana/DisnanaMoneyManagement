@@ -1,0 +1,60 @@
+name: Verify Expo Rust development integration
+
+on:
+  push:
+    branches: [research/expo-rust-performance]
+    paths:
+      - 'apps/android-native/rust/**'
+      - 'apps/mobile/modules/mane-finance/**'
+      - '.github/workflows/expo-rust-development.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: expo-rust-development
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      CI: true
+      EXPO_NO_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - run: bunx tsc --noEmit
+        working-directory: apps/mobile
+      - name: Build the Rust library for the simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            arm64) target=aarch64-apple-ios-sim ;;
+            x86_64) target=x86_64-apple-ios ;;
+            *) exit 1 ;;
+          esac
+          rustup toolchain install 1.85.1 --profile minimal
+          export RUSTUP_TOOLCHAIN=1.85.1
+          rustup target add "$target"
+          bash apps/mobile/modules/mane-finance/build-native.sh ios simulator
+      - name: Generate iOS project and install pods
+        working-directory: apps/mobile
+        run: |
+          bunx expo prebuild --platform ios --no-install
+          pod install --project-directory=ios
+      - name: Compile the Expo module without signing
+        working-directory: apps/mobile
+        run: |
+          xcodebuild -project ios/Pods/Pods.xcodeproj -target ManeFinance \
+            -configuration Debug -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO build
