@@ -13,6 +13,5 @@ Pod::Spec.new do |s|
   s.vendored_frameworks = 'ManeFinanceCore.xcframework'
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
-    'SWIFT_INCLUDE_PATHS' => '$(inherited) "$(PODS_TARGET_SRCROOT)/include"'
   }
 end
