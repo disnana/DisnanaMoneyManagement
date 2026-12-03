@@ -1,7 +1,7 @@
 """Exercise the isolated Expo Rust APK with synthetic data on a disposable Android emulator."""
 
 import argparse
-from datetime import date
+from datetime import date, timedelta
 import json
 import os
 from pathlib import Path
@@ -73,13 +73,15 @@ def prepare_fixture(path, day, count):
     }
 
     def entries():
+        month_start = date.fromisoformat(day).replace(day=1)
         for i in range(count):
+            entry_date = day if i < 2 else (month_start - timedelta(days=32 + i // 5)).isoformat()
             transaction = {
                 "id": f"rust-qa-{i}", "title": [FIRST, SECOND][i] if i < 2 else f"合成取引 {i}",
-                "date": day, "type": "expense", "amount": i % 3000 + 1,
+                "date": entry_date, "type": "expense", "amount": i % 3000 + 1,
                 "categoryId": "food", "accountId": account["id"], "ledgerId": "personal",
             }
-            yield transaction["id"], day, "personal", account["id"], None, i, data(transaction)
+            yield transaction["id"], entry_date, "personal", account["id"], None, i, data(transaction)
 
     with sqlite3.connect(path) as connection:
         connection.executescript(SCHEMA)
