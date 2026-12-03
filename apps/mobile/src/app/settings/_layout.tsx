@@ -3,6 +3,7 @@ import { Platform, View } from 'react-native';
 import { HeaderAction } from '@/ui/HeaderAction';
 import { tick } from '@/lib/haptics';
 import { androidSettingsTransition, useAppReducedMotion } from '@/lib/motionPref';
+import { developerSettingsAvailable } from '@/lib/performanceDiagnostics';
 import { usePalette } from '@/lib/theme';
 
 function goBackFromSettings() {
@@ -40,6 +41,9 @@ export default function Layout() {
       contentStyle: { backgroundColor: p.bg },
     }}>
       <Stack.Screen name="index" options={settingsIndexOptions} />
+      <Stack.Protected guard={developerSettingsAvailable}>
+        <Stack.Screen name="developer" />
+      </Stack.Protected>
     </Stack>
   );
 }

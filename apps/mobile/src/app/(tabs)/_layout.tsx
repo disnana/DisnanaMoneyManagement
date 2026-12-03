@@ -9,6 +9,7 @@ import { getCurrentMonthKey } from '@dmm/core/utils/format';
 import { useAppReducedMotion } from '@/lib/motionPref';
 import { tick } from '@/lib/haptics';
 import { useFinance } from '@/lib/store';
+import { finishTabTiming, startTabTiming } from '@/lib/performanceDiagnostics';
 import { usePalette } from '@/lib/theme';
 import { AddButton } from '@/ui/AddButton';
 
@@ -50,7 +51,8 @@ function TabButton({ label, icon, isFocused, onPress, onSwitch, ...props }: Comp
   );
 }
 
-function FocusedTab({ children, reset, onMonthReset }: {
+function FocusedTab({ children, tabName, reset, onMonthReset }: {
+  tabName: string;
   children: ReactNode;
   reset?: MonthReset;
   onMonthReset: (reset: MonthReset) => void;
@@ -60,11 +62,12 @@ function FocusedTab({ children, reset, onMonthReset }: {
   const requestedMonth = reset && reset !== applied.current ? reset.month : undefined;
 
   useLayoutEffect(() => {
+    if (!requestedMonth || requestedMonth === month) finishTabTiming(tabName);
     if (!reset || !requestedMonth) return;
     applied.current = reset;
     if (requestedMonth !== month) setMonth(requestedMonth);
     onMonthReset(reset);
-  }, [month, reset, requestedMonth, onMonthReset, setMonth]);
+  }, [month, reset, requestedMonth, onMonthReset, setMonth, tabName]);
 
   // Reset the destination before its first render when the old tab was in another month.
   return requestedMonth && month !== requestedMonth ? null : children;
@@ -80,7 +83,10 @@ export default function TabsLayout() {
   }, []);
   const tab = (name: Tab, label: string, icon: SymbolViewProps['name']) => (
     <TabTrigger name={name} href={`/${name}`} resetOnFocus asChild>
-      <TabButton label={label} icon={icon} onSwitch={() => { pendingReset.current = { tab: name, month: getCurrentMonthKey() }; }} />
+      <TabButton label={label} icon={icon} onSwitch={() => {
+        startTabTiming(name);
+        pendingReset.current = { tab: name, month: getCurrentMonthKey() };
+      }} />
     </TabTrigger>
   );
 
@@ -88,7 +94,7 @@ export default function TabsLayout() {
     <Tabs style={{ flex: 1, backgroundColor: p.bg }} options={{ backBehavior: 'history' }}>
       <TabSlot renderFn={(descriptor, { isFocused, detachInactiveScreens }) => isFocused ? (
         <NativeScreen enabled={detachInactiveScreens} activityState={2} style={{ flex: 1, backgroundColor: p.bg }}>
-          <FocusedTab reset={pendingReset.current?.tab === descriptor.route.name ? pendingReset.current : undefined}
+          <FocusedTab tabName={descriptor.route.name} reset={pendingReset.current?.tab === descriptor.route.name ? pendingReset.current : undefined}
             onMonthReset={clearMonthReset}>
             {descriptor.render()}
           </FocusedTab>
