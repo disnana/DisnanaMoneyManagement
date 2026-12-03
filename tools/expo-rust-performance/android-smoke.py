@@ -210,6 +210,21 @@ class Guest:
             self.shell("input", "tap", *point)
         self.find(("現在の総資産",))
 
+    def check_tab_content(self):
+        # Check body content as well as the tab buttons on both visits.
+        for _ in range(2):
+            self.tap(("口座",))
+            self.find(("口座残高の合計",))
+            self.find(("カードを追加",), scroll=True)
+            self.tap(("分析",))
+            self.find(("カテゴリ別", "予算・計画"), scroll=True)
+            self.tap(("取引",))
+            self.find(("取引を検索",))
+            self.find((FIRST, SECOND), prefix=True, scroll=True)
+            self.tap(("ホーム",))
+            self.find(("現在の総資産",))
+            self.find(("最近の取引",), scroll=True)
+
     def developer(self):
         self.tap(("設定",))
         self.tap(("開発者設定",), scroll=True)
@@ -306,6 +321,7 @@ def main():
         guest.start()
         guest.home()
 
+        guest.check_tab_content()
         guest.developer()
         guest.find((DIAGNOSTICS,), checked=False)
         guest.set_switch(DIAGNOSTICS, True)
