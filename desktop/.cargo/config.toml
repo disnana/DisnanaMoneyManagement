@@ -1,0 +1,3 @@
+# Linux から Windows 用 exe を作るとき（mingw-w64 が必要）: cargo build --release --target x86_64-pc-windows-gnu -p dmm-desktop
+[target.x86_64-pc-windows-gnu]
+linker = "x86_64-w64-mingw32-gcc"

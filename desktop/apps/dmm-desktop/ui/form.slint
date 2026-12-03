@@ -1,0 +1,64 @@
+import { Button, LineEdit, ComboBox, CheckBox, ScrollView } from "std-widgets.slint";
+import { Pal } from "theme.slint";
+import { Data } from "data.slint";
+
+export component FormDialog inherits Rectangle {
+    visible: Data.form-open;
+    background: Pal.scrim;
+    in-out property <bool> confirm-delete: false;
+    TouchArea { }
+    Rectangle {
+        width: min(560px, parent.width - 32px);
+        height: min(parent.height - 40px, 80px + Data.form-fields.length * 58px + 70px);
+        background: Pal.surface;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: Pal.line;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #00000055;
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            Text { text: Data.form-title; color: Pal.fg; font-size: 17px; font-weight: 700; }
+            ScrollView {
+                VerticalLayout {
+                    spacing: 10px;
+                    for f[i] in Data.form-fields: VerticalLayout {
+                        spacing: 3px;
+                        if f.kind != 3 && f.kind != 2: Text { text: f.label; color: Pal.muted; font-size: 12px; }
+                        if f.kind == 0: LineEdit {
+                            text: f.text;
+                            placeholder-text: f.hint;
+                            edited(t) => { Data.form-edit(i, t); }
+                        }
+                        if f.kind == 1: ComboBox {
+                            model: f.options;
+                            current-index: f.index;
+                            selected(v) => { Data.form-combo(i, self.current-index); }
+                        }
+                        if f.kind == 2: CheckBox {
+                            text: f.label;
+                            checked: f.checked;
+                            toggled => { Data.form-check(i, self.checked); }
+                        }
+                        if f.kind == 3: Text { text: f.text; color: Pal.muted; font-size: 12px; wrap: word-wrap; }
+                        if f.kind != 3 && f.kind != 2 && f.hint != "" && f.kind == 1: Text { text: f.hint; color: Pal.muted; font-size: 11px; }
+                    }
+                }
+            }
+            if Data.form-error != "": Text { text: Data.form-error; color: Pal.danger; font-size: 12px; wrap: word-wrap; }
+            HorizontalLayout {
+                spacing: 8px;
+                if Data.form-can-delete: Button {
+                    text: root.confirm-delete ? "もう一度押すと削除" : Data.form-delete-text;
+                    clicked => {
+                        if (root.confirm-delete) { root.confirm-delete = false; Data.form-delete(); } else { root.confirm-delete = true; }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Button { text: "キャンセル"; clicked => { root.confirm-delete = false; Data.form-cancel(); } }
+                Button { text: Data.form-submit-text; primary: true; clicked => { root.confirm-delete = false; Data.form-submit(); } }
+            }
+        }
+    }
+}

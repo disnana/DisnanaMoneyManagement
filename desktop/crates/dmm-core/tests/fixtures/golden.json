@@ -1,0 +1,1665 @@
+{
+ "month": "2026-12",
+ "state": {
+  "accounts": [
+   {
+    "id": "acc_main_bank",
+    "name": "メイン銀行（普通）",
+    "type": "bank",
+    "usageScope": "personal",
+    "initialBalance": 1420000,
+    "institution": "みずほ銀行",
+    "note": "給与振込・固定費・カード引き落とし口座"
+   },
+   {
+    "id": "acc_biz_bank",
+    "name": "事業用口座（普通）",
+    "type": "bank",
+    "usageScope": "business",
+    "initialBalance": 380000,
+    "institution": "GMOあおぞらネット銀行",
+    "note": "業務委託売上・事業経費決済用"
+   },
+   {
+    "id": "acc_wallet",
+    "name": "現金・財布",
+    "type": "cash",
+    "usageScope": "household",
+    "initialBalance": 28500,
+    "note": "日常・家庭の現金決済用"
+   },
+   {
+    "id": "acc_card",
+    "name": "メインクレジットカード",
+    "type": "credit",
+    "usageScope": "household",
+    "initialBalance": 0,
+    "institution": "三井住友カード",
+    "note": "15日締め・翌月10日払い",
+    "closingDay": 15,
+    "paymentDay": 10,
+    "paymentMonthOffset": 1,
+    "creditLimit": 500000,
+    "linkedBankAccountId": "acc_main_bank"
+   },
+   {
+    "id": "acc_biz_debit",
+    "name": "事業用デビットカード",
+    "type": "debit",
+    "usageScope": "business",
+    "initialBalance": 0,
+    "institution": "GMOあおぞら Visaデビット",
+    "note": "利用時に事業用口座から即時引き落とし",
+    "linkedBankAccountId": "acc_biz_bank",
+    "creditLimit": 300000
+   },
+   {
+    "id": "acc_emoney",
+    "name": "モバイルSuica / Pay",
+    "type": "emoney",
+    "usageScope": "personal",
+    "initialBalance": 16400,
+    "note": "交通・コンビニ決済"
+   },
+   {
+    "id": "acc_nisa",
+    "name": "つみたて貯蓄口座",
+    "type": "investment",
+    "usageScope": "personal",
+    "initialBalance": 850000,
+    "institution": "SBI証券",
+    "note": "中長期の資産形成用"
+   },
+   {
+    "id": "acc_stripe",
+    "name": "Stripe決済アカウント",
+    "type": "psp",
+    "usageScope": "business",
+    "currency": "USD",
+    "fxRateToJpy": 152,
+    "initialBalance": 0,
+    "institution": "Stripe",
+    "note": "海外ドル売上の受取・円転出金用PSP"
+   }
+  ],
+  "budgets": [
+   {
+    "categoryId": "food",
+    "monthlyLimit": 45000
+   },
+   {
+    "categoryId": "dining",
+    "monthlyLimit": 25000
+   },
+   {
+    "categoryId": "daily",
+    "monthlyLimit": 12000
+   },
+   {
+    "categoryId": "housing",
+    "monthlyLimit": 88000
+   },
+   {
+    "categoryId": "utilities",
+    "monthlyLimit": 18000
+   },
+   {
+    "categoryId": "transport",
+    "monthlyLimit": 10000
+   },
+   {
+    "categoryId": "hobby",
+    "monthlyLimit": 20000
+   },
+   {
+    "categoryId": "clothing",
+    "monthlyLimit": 15000
+   },
+   {
+    "categoryId": "education",
+    "monthlyLimit": 15000
+   }
+  ],
+  "recurringItems": [
+   {
+    "id": "rec_salary",
+    "title": "月次給与振込",
+    "type": "income",
+    "amount": 345000,
+    "categoryId": "salary",
+    "accountId": "acc_main_bank",
+    "dayOfMonth": 25,
+    "isActive": true,
+    "scope": "personal"
+   },
+   {
+    "id": "rec_rent",
+    "title": "家賃・管理費",
+    "type": "expense",
+    "amount": 88000,
+    "categoryId": "housing",
+    "accountId": "acc_main_bank",
+    "dayOfMonth": 1,
+    "isActive": true,
+    "scope": "business",
+    "accountingSubject": "地代家賃"
+   },
+   {
+    "id": "rec_internet",
+    "title": "光回線・スマートフォン通信費",
+    "type": "expense",
+    "amount": 7980,
+    "categoryId": "utilities",
+    "accountId": "acc_card",
+    "dayOfMonth": 10,
+    "isActive": true,
+    "scope": "business",
+    "accountingSubject": "通信費"
+   },
+   {
+    "id": "rec_subs",
+    "title": "動画・音楽サブスクリプション",
+    "type": "expense",
+    "amount": 2180,
+    "categoryId": "hobby",
+    "accountId": "acc_card",
+    "dayOfMonth": 15,
+    "isActive": true,
+    "scope": "personal"
+   }
+  ],
+  "savingsGoals": [
+   {
+    "id": "goal_emergency",
+    "title": "生活防衛資金（6ヶ月分）",
+    "targetAmount": 1500000,
+    "currentAmount": 1120000,
+    "targetDate": "2027-07-28",
+    "note": "万が一に備える無リスク預金"
+   },
+   {
+    "id": "goal_travel",
+    "title": "北海道旅行の資金",
+    "targetAmount": 180000,
+    "currentAmount": 135000,
+    "targetDate": "2027-10-15",
+    "note": "航空券・宿泊・現地食事費"
+   },
+   {
+    "id": "goal_pc",
+    "title": "作業用PC買い替え積立",
+    "targetAmount": 240000,
+    "currentAmount": 96000,
+    "targetDate": "2027-04-28",
+    "monthlyContribution": 20000,
+    "note": "毎月¥20,000ずつ積立中"
+   }
+  ],
+  "purchaseCandidates": [
+   {
+    "id": "purchase_sample_monitor",
+    "title": "外部モニター",
+    "categoryId": "education",
+    "amount": 35000,
+    "month": "2026-12",
+    "priority": 2
+   },
+   {
+    "id": "purchase_sample_light",
+    "title": "デスクライト",
+    "categoryId": "daily",
+    "amount": 6800,
+    "month": "2026-12",
+    "status": "confirmed",
+    "plannedDate": "2026-12-25",
+    "accountId": "acc_main_bank"
+   }
+  ],
+  "transactions": [
+   {
+    "id": "tx_m0_1",
+    "type": "expense",
+    "amount": 4280,
+    "pointUsed": 480,
+    "date": "2026-12-17",
+    "categoryId": "food",
+    "accountId": "acc_card",
+    "title": "ライフ（生鮮食品・週末まとめ買い）",
+    "memo": "週末分の食材",
+    "scope": "personal"
+   },
+   {
+    "id": "tx_m0_fx_gross",
+    "type": "income",
+    "amount": 121600,
+    "date": "2026-12-16",
+    "categoryId": "side_income",
+    "accountId": "acc_biz_bank",
+    "title": "海外SaaS開発報酬 ($800.00 → Stripe着金)",
+    "memo": "総売上 $800 @ ¥152 · 移行手数料 ¥2,400 · Stripe為替手数料 ¥3,648 · 銀行純入金額 ¥115,552",
+    "scope": "business",
+    "receiptMethod": "stripe_payout",
+    "incomeTaxCategory": "business",
+    "counterparty": "Global Partner / Stripe",
+    "foreignCurrency": "USD",
+    "foreignGrossAmount": 800,
+    "fxRate": 152,
+    "platformTransferFee": 2400,
+    "fxConversionFee": 3648,
+    "netJpyAmount": 115552,
+    "settlementGroupId": "fx_sample_1"
+   },
+   {
+    "id": "tx_m0_fx_fee1",
+    "type": "expense",
+    "amount": 2400,
+    "date": "2026-12-16",
+    "categoryId": "business_ops",
+    "accountId": "acc_biz_bank",
+    "title": "[第1段階] 海外プラットフォーム→Stripe 移行手数料",
+    "memo": "海外SaaS開発報酬 ($800.00) 移行時控除",
+    "scope": "business",
+    "businessRatio": 100,
+    "accountingSubject": "支払手数料",
+    "counterparty": "海外プラットフォーム",
+    "foreignCurrency": "USD",
+    "fxRate": 152,
+    "settlementGroupId": "fx_sample_1"
+   },
+   {
+    "id": "tx_m0_fx_fee2",
+    "type": "expense",
+    "amount": 3648,
+    "date": "2026-12-16",
+    "categoryId": "business_ops",
+    "accountId": "acc_biz_bank",
+    "title": "[第2段階] Stripe 為替・出金手数料",
+    "memo": "海外SaaS開発報酬 ($800.00) 円転・銀行入金控除",
+    "scope": "business",
+    "businessRatio": 100,
+    "accountingSubject": "支払手数料",
+    "counterparty": "Stripe Japan",
+    "foreignCurrency": "USD",
+    "fxRate": 152,
+    "settlementGroupId": "fx_sample_1"
+   },
+   {
+    "id": "tx_m0_gift",
+    "type": "income",
+    "amount": 15000,
+    "date": "2026-12-16",
+    "categoryId": "misc_income",
+    "accountId": "acc_emoney",
+    "title": "アンケート・技術記事謝礼（Amazonギフト券）",
+    "memo": "コード受領・雑所得として計上",
+    "scope": "personal",
+    "receiptMethod": "amazon_gift",
+    "incomeTaxCategory": "miscellaneous",
+    "counterparty": "株式会社テックメディア"
+   },
+   {
+    "id": "tx_m0_2",
+    "type": "expense",
+    "amount": 1240,
+    "date": "2026-12-16",
+    "categoryId": "dining",
+    "accountId": "acc_biz_debit",
+    "title": "クライアント打ち合わせカフェ",
+    "scope": "business",
+    "businessRatio": 100,
+    "accountingSubject": "会議費",
+    "counterparty": "スターバックスコーヒー"
+   },
+   {
+    "id": "tx_m0_3",
+    "type": "expense",
+    "amount": 2180,
+    "date": "2026-12-15",
+    "categoryId": "hobby",
+    "accountId": "acc_card",
+    "title": "動画・音楽サブスクリプション",
+    "recurringId": "rec_subs",
+    "scope": "personal"
+   },
+   {
+    "id": "tx_m0_4",
+    "type": "expense",
+    "amount": 3450,
+    "date": "2026-12-14",
+    "categoryId": "education",
+    "accountId": "acc_biz_debit",
+    "title": "技術書・確定申告実務書",
+    "scope": "business",
+    "businessRatio": 100,
+    "accountingSubject": "新聞図書費",
+    "counterparty": "ジュンク堂書店"
+   },
+   {
+    "id": "tx_m0_5",
+    "type": "income",
+    "amount": 65000,
+    "withholdingTax": 6636,
+    "date": "2026-12-12",
+    "categoryId": "side_income",
+    "accountId": "acc_biz_bank",
+    "title": "Webデザイン・フロントエンド受託",
+    "memo": "ランディングページ改修（源泉徴収済）",
+    "scope": "business",
+    "receiptMethod": "bank_transfer",
+    "incomeTaxCategory": "business",
+    "counterparty": "合同会社クリアワークス"
+   },
+   {
+    "id": "tx_m0_prepay",
+    "type": "transfer",
+    "amount": 15000,
+    "pointUsed": 500,
+    "date": "2026-12-11",
+    "categoryId": "transfer",
+    "accountId": "acc_main_bank",
+    "toAccountId": "acc_card",
+    "title": "クレジットカード先払い（繰上返済）",
+    "memo": "利用枠確保のため先行入金",
+    "isPrepayment": true,
+    "targetBillingMonth": "2027-01"
+   },
+   {
+    "id": "tx_m0_6",
+    "type": "expense",
+    "amount": 7980,
+    "date": "2026-12-10",
+    "categoryId": "utilities",
+    "accountId": "acc_card",
+    "title": "光回線・スマートフォン通信費",
+    "recurringId": "rec_internet",
+    "scope": "business",
+    "businessRatio": 60,
+    "accountingSubject": "通信費",
+    "counterparty": "NTTコミュニケーションズ"
+   },
+   {
+    "id": "tx_m0_7",
+    "type": "expense",
+    "amount": 8420,
+    "date": "2026-12-09",
+    "categoryId": "utilities",
+    "accountId": "acc_main_bank",
+    "title": "電気・ガス料金（自宅兼事務所）",
+    "scope": "business",
+    "businessRatio": 30,
+    "accountingSubject": "水道光熱費"
+   },
+   {
+    "id": "tx_m0_8",
+    "type": "expense",
+    "amount": 5800,
+    "date": "2026-12-08",
+    "categoryId": "dining",
+    "accountId": "acc_card",
+    "title": "友人との夕食（居酒屋）",
+    "scope": "personal"
+   },
+   {
+    "id": "tx_m0_9",
+    "type": "transfer",
+    "amount": 30000,
+    "transferFee": 220,
+    "date": "2026-12-07",
+    "categoryId": "transfer",
+    "accountId": "acc_main_bank",
+    "toAccountId": "acc_nisa",
+    "title": "つみたて口座への定額振替",
+    "memo": "他行宛振込手数料 ¥220"
+   },
+   {
+    "id": "tx_m0_10",
+    "type": "expense",
+    "amount": 6490,
+    "pointUsed": 1000,
+    "date": "2026-12-06",
+    "categoryId": "daily",
+    "accountId": "acc_card",
+    "title": "オフィス消耗品・日用品まとめ買い",
+    "scope": "business",
+    "businessRatio": 50,
+    "accountingSubject": "消耗品費"
+   },
+   {
+    "id": "tx_m0_11",
+    "type": "expense",
+    "amount": 11200,
+    "date": "2026-12-05",
+    "categoryId": "food",
+    "accountId": "acc_card",
+    "title": "スーパー食材購入",
+    "scope": "personal"
+   },
+   {
+    "id": "tx_m0_12",
+    "type": "expense",
+    "amount": 4600,
+    "date": "2026-12-04",
+    "categoryId": "transport",
+    "accountId": "acc_emoney",
+    "title": "モバイルSuicaチャージ（打合せ・移動）",
+    "scope": "business",
+    "businessRatio": 50,
+    "accountingSubject": "旅費交通費"
+   },
+   {
+    "id": "tx_m0_13",
+    "type": "expense",
+    "amount": 12900,
+    "date": "2026-12-03",
+    "categoryId": "clothing",
+    "accountId": "acc_card",
+    "title": "秋冬用ニット・シャツ",
+    "scope": "personal"
+   },
+   {
+    "id": "tx_m0_14",
+    "type": "expense",
+    "amount": 88000,
+    "date": "2026-12-01",
+    "categoryId": "housing",
+    "accountId": "acc_main_bank",
+    "title": "家賃・管理費（自宅兼事務所）",
+    "recurringId": "rec_rent",
+    "scope": "business",
+    "businessRatio": 35,
+    "accountingSubject": "地代家賃"
+   },
+   {
+    "id": "tx_m0_15",
+    "type": "income",
+    "amount": 345000,
+    "date": "2026-12-01",
+    "categoryId": "salary",
+    "accountId": "acc_main_bank",
+    "title": "11月分給与",
+    "scope": "personal",
+    "receiptMethod": "bank_transfer",
+    "incomeTaxCategory": "salary",
+    "counterparty": "株式会社サンプルテック"
+   },
+   {
+    "id": "tx_m1_1",
+    "type": "income",
+    "amount": 345000,
+    "date": "2026-11-25",
+    "categoryId": "salary",
+    "accountId": "acc_main_bank",
+    "title": "月次給与振込",
+    "scope": "personal",
+    "receiptMethod": "bank_transfer",
+    "incomeTaxCategory": "salary"
+   },
+   {
+    "id": "tx_m1_biz",
+    "type": "income",
+    "amount": 55000,
+    "withholdingTax": 5615,
+    "date": "2026-11-28",
+    "categoryId": "side_income",
+    "accountId": "acc_biz_bank",
+    "title": "UI設計コンサルティング",
+    "scope": "business",
+    "receiptMethod": "bank_transfer",
+    "incomeTaxCategory": "business",
+    "counterparty": "株式会社ネクスト"
+   },
+   {
+    "id": "tx_m1_2",
+    "type": "expense",
+    "amount": 88000,
+    "date": "2026-11-01",
+    "categoryId": "housing",
+    "accountId": "acc_main_bank",
+    "title": "家賃・管理費（自宅兼事務所）",
+    "scope": "business",
+    "businessRatio": 35,
+    "accountingSubject": "地代家賃"
+   },
+   {
+    "id": "tx_m1_3",
+    "type": "expense",
+    "amount": 41200,
+    "date": "2026-11-18",
+    "categoryId": "food",
+    "accountId": "acc_card",
+    "title": "食料品・自炊食材合計",
+    "scope": "personal"
+   },
+   {
+    "id": "tx_m1_4",
+    "type": "expense",
+    "amount": 21400,
+    "date": "2026-11-14",
+    "categoryId": "dining",
+    "accountId": "acc_card",
+    "title": "ランチ・外食まとめ",
+    "scope": "personal"
+   },
+   {
+    "id": "tx_m1_5",
+    "type": "expense",
+    "amount": 16800,
+    "date": "2026-11-12",
+    "categoryId": "utilities",
+    "accountId": "acc_main_bank",
+    "title": "電気・ガス・通信費",
+    "scope": "business",
+    "businessRatio": 40,
+    "accountingSubject": "通信費"
+   },
+   {
+    "id": "tx_m1_6",
+    "type": "expense",
+    "amount": 14500,
+    "date": "2026-11-22",
+    "categoryId": "hobby",
+    "accountId": "acc_card",
+    "title": "映画・ライブチケット",
+    "scope": "personal"
+   },
+   {
+    "id": "tx_m1_7",
+    "type": "expense",
+    "amount": 9800,
+    "date": "2026-11-15",
+    "categoryId": "daily",
+    "accountId": "acc_wallet",
+    "title": "日用品・雑貨",
+    "scope": "personal"
+   },
+   {
+    "id": "tx_m2_1",
+    "type": "income",
+    "amount": 345000,
+    "date": "2026-10-25",
+    "categoryId": "salary",
+    "accountId": "acc_main_bank",
+    "title": "月次給与振込",
+    "scope": "personal",
+    "receiptMethod": "bank_transfer",
+    "incomeTaxCategory": "salary"
+   },
+   {
+    "id": "tx_m2_2",
+    "type": "income",
+    "amount": 32000,
+    "date": "2026-10-19",
+    "categoryId": "side_income",
+    "accountId": "acc_biz_bank",
+    "title": "UIレビュー業務委託",
+    "scope": "business",
+    "receiptMethod": "bank_transfer",
+    "incomeTaxCategory": "business"
+   },
+   {
+    "id": "tx_m2_gift",
+    "type": "income",
+    "amount": 10000,
+    "date": "2026-10-22",
+    "categoryId": "misc_income",
+    "accountId": "acc_emoney",
+    "title": "紹介キャンペーン特典（Amazonギフト券）",
+    "scope": "personal",
+    "receiptMethod": "amazon_gift",
+    "incomeTaxCategory": "miscellaneous"
+   },
+   {
+    "id": "tx_m2_3",
+    "type": "expense",
+    "amount": 88000,
+    "date": "2026-10-01",
+    "categoryId": "housing",
+    "accountId": "acc_main_bank",
+    "title": "家賃・管理費",
+    "scope": "business",
+    "businessRatio": 35,
+    "accountingSubject": "地代家賃"
+   },
+   {
+    "id": "tx_m2_4",
+    "type": "expense",
+    "amount": 46800,
+    "date": "2026-10-16",
+    "categoryId": "food",
+    "accountId": "acc_card",
+    "title": "食料品合計",
+    "scope": "personal"
+   },
+   {
+    "id": "tx_m2_5",
+    "type": "expense",
+    "amount": 26500,
+    "date": "2026-10-21",
+    "categoryId": "dining",
+    "accountId": "acc_card",
+    "title": "外食・会食",
+    "scope": "personal"
+   },
+   {
+    "id": "tx_m2_6",
+    "type": "expense",
+    "amount": 19200,
+    "date": "2026-10-14",
+    "categoryId": "utilities",
+    "accountId": "acc_main_bank",
+    "title": "電気・水道・通信費",
+    "scope": "business",
+    "businessRatio": 40,
+    "accountingSubject": "通信費"
+   },
+   {
+    "id": "tx_m2_7",
+    "type": "expense",
+    "amount": 18400,
+    "date": "2026-10-28",
+    "categoryId": "transport",
+    "accountId": "acc_biz_debit",
+    "title": "出張・移動新幹線代",
+    "scope": "business",
+    "businessRatio": 100,
+    "accountingSubject": "旅費交通費"
+   },
+   {
+    "id": "tx_m3_1",
+    "type": "income",
+    "amount": 345000,
+    "date": "2026-09-25",
+    "categoryId": "salary",
+    "accountId": "acc_main_bank",
+    "title": "月次給与振込",
+    "scope": "personal",
+    "receiptMethod": "bank_transfer",
+    "incomeTaxCategory": "salary"
+   },
+   {
+    "id": "tx_m3_2",
+    "type": "expense",
+    "amount": 88000,
+    "date": "2026-09-01",
+    "categoryId": "housing",
+    "accountId": "acc_main_bank",
+    "title": "家賃・管理費",
+    "scope": "business",
+    "businessRatio": 35,
+    "accountingSubject": "地代家賃"
+   },
+   {
+    "id": "tx_m3_3",
+    "type": "expense",
+    "amount": 43100,
+    "date": "2026-09-15",
+    "categoryId": "food",
+    "accountId": "acc_card",
+    "title": "食費合計",
+    "scope": "personal"
+   },
+   {
+    "id": "tx_m3_4",
+    "type": "expense",
+    "amount": 28900,
+    "date": "2026-09-18",
+    "categoryId": "hobby",
+    "accountId": "acc_card",
+    "title": "夏休みレジャー・旅行",
+    "scope": "personal"
+   },
+   {
+    "id": "tx_m3_5",
+    "type": "expense",
+    "amount": 18600,
+    "date": "2026-09-12",
+    "categoryId": "utilities",
+    "accountId": "acc_main_bank",
+    "title": "光熱費・通信費（夏期エアコン）",
+    "scope": "business",
+    "businessRatio": 40,
+    "accountingSubject": "水道光熱費"
+   },
+   {
+    "id": "tx_m4_1",
+    "type": "income",
+    "amount": 485000,
+    "date": "2026-08-25",
+    "categoryId": "salary",
+    "accountId": "acc_main_bank",
+    "title": "給与・夏季賞与一部",
+    "scope": "personal",
+    "receiptMethod": "bank_transfer",
+    "incomeTaxCategory": "salary"
+   },
+   {
+    "id": "tx_m4_2",
+    "type": "expense",
+    "amount": 88000,
+    "date": "2026-08-01",
+    "categoryId": "housing",
+    "accountId": "acc_main_bank",
+    "title": "家賃・管理費",
+    "scope": "business",
+    "businessRatio": 35,
+    "accountingSubject": "地代家賃"
+   },
+   {
+    "id": "tx_m4_3",
+    "type": "expense",
+    "amount": 39800,
+    "date": "2026-08-14",
+    "categoryId": "food",
+    "accountId": "acc_card",
+    "title": "食費合計",
+    "scope": "personal"
+   },
+   {
+    "id": "tx_m4_4",
+    "type": "expense",
+    "amount": 22400,
+    "date": "2026-08-20",
+    "categoryId": "clothing",
+    "accountId": "acc_card",
+    "title": "夏物衣類・スニーカー",
+    "scope": "personal"
+   },
+   {
+    "id": "tx_m4_5",
+    "type": "expense",
+    "amount": 15900,
+    "date": "2026-08-11",
+    "categoryId": "utilities",
+    "accountId": "acc_main_bank",
+    "title": "光熱費・通信費",
+    "scope": "business",
+    "businessRatio": 40,
+    "accountingSubject": "水道光熱費"
+   },
+   {
+    "id": "tx_m5_1",
+    "type": "income",
+    "amount": 345000,
+    "date": "2026-07-25",
+    "categoryId": "salary",
+    "accountId": "acc_main_bank",
+    "title": "月次給与振込",
+    "scope": "personal",
+    "receiptMethod": "bank_transfer",
+    "incomeTaxCategory": "salary"
+   },
+   {
+    "id": "tx_m5_2",
+    "type": "expense",
+    "amount": 88000,
+    "date": "2026-07-01",
+    "categoryId": "housing",
+    "accountId": "acc_main_bank",
+    "title": "家賃・管理費",
+    "scope": "business",
+    "businessRatio": 35,
+    "accountingSubject": "地代家賃"
+   },
+   {
+    "id": "tx_m5_3",
+    "type": "expense",
+    "amount": 44500,
+    "date": "2026-07-18",
+    "categoryId": "food",
+    "accountId": "acc_card",
+    "title": "食費合計",
+    "scope": "personal"
+   },
+   {
+    "id": "tx_m5_4",
+    "type": "expense",
+    "amount": 17200,
+    "date": "2026-07-12",
+    "categoryId": "utilities",
+    "accountId": "acc_main_bank",
+    "title": "光熱費・通信費",
+    "scope": "business",
+    "businessRatio": 40,
+    "accountingSubject": "水道光熱費"
+   },
+   {
+    "id": "tx_m5_5",
+    "type": "expense",
+    "amount": 19500,
+    "date": "2026-07-22",
+    "categoryId": "medical",
+    "accountId": "acc_wallet",
+    "title": "歯科検診・健康診断オプション",
+    "scope": "personal"
+   }
+  ]
+ },
+ "balances": {
+  "acc_main_bank": 2961160,
+  "acc_biz_bank": 612211,
+  "acc_wallet": -800,
+  "acc_card": -363450,
+  "acc_biz_debit": 0,
+  "acc_emoney": 36800,
+  "acc_nisa": 880000,
+  "acc_stripe": 0
+ },
+ "months": {
+  "2026-10": {
+   "income": 387000,
+   "expense": 198900,
+   "net": 188100,
+   "categoryBreakdown": [
+    {
+     "categoryId": "housing",
+     "name": "住居費・家賃",
+     "color": "#334155",
+     "amount": 88000,
+     "share": 0.4424333836098542
+    },
+    {
+     "categoryId": "food",
+     "name": "食費",
+     "color": "#0F766E",
+     "amount": 46800,
+     "share": 0.23529411764705882
+    },
+    {
+     "categoryId": "dining",
+     "name": "外食・カフェ・会議",
+     "color": "#0284C7",
+     "amount": 26500,
+     "share": 0.13323278029160382
+    },
+    {
+     "categoryId": "utilities",
+     "name": "水道・光熱・通信",
+     "color": "#D97706",
+     "amount": 19200,
+     "share": 0.09653092006033183
+    },
+    {
+     "categoryId": "transport",
+     "name": "交通費・移動",
+     "color": "#059669",
+     "amount": 18400,
+     "share": 0.09250879839115134
+    }
+   ],
+   "incomeCategoryBreakdown": [
+    {
+     "categoryId": "salary",
+     "name": "給与・賞与",
+     "color": "#059669",
+     "amount": 345000,
+     "share": 0.8914728682170543
+    },
+    {
+     "categoryId": "side_income",
+     "name": "事業・フリーランス売上",
+     "color": "#0F766E",
+     "amount": 32000,
+     "share": 0.082687338501292
+    },
+    {
+     "categoryId": "misc_income",
+     "name": "雑収入・ポイント・ギフト",
+     "color": "#D97706",
+     "amount": 10000,
+     "share": 0.025839793281653745
+    }
+   ],
+   "flow": {
+    "income": 387000,
+    "expense": 198900,
+    "net": 188100
+   },
+   "groups": [
+    {
+     "date": "2026-10-28",
+     "income": 0,
+     "expense": 18400,
+     "transfer": 0,
+     "n": 1
+    },
+    {
+     "date": "2026-10-25",
+     "income": 345000,
+     "expense": 0,
+     "transfer": 0,
+     "n": 1
+    },
+    {
+     "date": "2026-10-22",
+     "income": 10000,
+     "expense": 0,
+     "transfer": 0,
+     "n": 1
+    },
+    {
+     "date": "2026-10-21",
+     "income": 0,
+     "expense": 26500,
+     "transfer": 0,
+     "n": 1
+    },
+    {
+     "date": "2026-10-19",
+     "income": 32000,
+     "expense": 0,
+     "transfer": 0,
+     "n": 1
+    },
+    {
+     "date": "2026-10-16",
+     "income": 0,
+     "expense": 46800,
+     "transfer": 0,
+     "n": 1
+    },
+    {
+     "date": "2026-10-14",
+     "income": 0,
+     "expense": 19200,
+     "transfer": 0,
+     "n": 1
+    },
+    {
+     "date": "2026-10-01",
+     "income": 0,
+     "expense": 88000,
+     "transfer": 0,
+     "n": 1
+    }
+   ]
+  },
+  "2026-11": {
+   "income": 400000,
+   "expense": 191700,
+   "net": 208300,
+   "categoryBreakdown": [
+    {
+     "categoryId": "housing",
+     "name": "住居費・家賃",
+     "color": "#334155",
+     "amount": 88000,
+     "share": 0.4590505998956703
+    },
+    {
+     "categoryId": "food",
+     "name": "食費",
+     "color": "#0F766E",
+     "amount": 41200,
+     "share": 0.2149191444966093
+    },
+    {
+     "categoryId": "dining",
+     "name": "外食・カフェ・会議",
+     "color": "#0284C7",
+     "amount": 21400,
+     "share": 0.11163275952008346
+    },
+    {
+     "categoryId": "utilities",
+     "name": "水道・光熱・通信",
+     "color": "#D97706",
+     "amount": 16800,
+     "share": 0.08763693270735524
+    },
+    {
+     "categoryId": "hobby",
+     "name": "趣味・娯楽・交際",
+     "color": "#7C3AED",
+     "amount": 14500,
+     "share": 0.07563901930099114
+    },
+    {
+     "categoryId": "daily",
+     "name": "日用品・消耗品",
+     "color": "#4F46E5",
+     "amount": 9800,
+     "share": 0.05112154407929056
+    }
+   ],
+   "incomeCategoryBreakdown": [
+    {
+     "categoryId": "salary",
+     "name": "給与・賞与",
+     "color": "#059669",
+     "amount": 345000,
+     "share": 0.8625
+    },
+    {
+     "categoryId": "side_income",
+     "name": "事業・フリーランス売上",
+     "color": "#0F766E",
+     "amount": 55000,
+     "share": 0.1375
+    }
+   ],
+   "flow": {
+    "income": 400000,
+    "expense": 191700,
+    "net": 208300
+   },
+   "groups": [
+    {
+     "date": "2026-11-28",
+     "income": 55000,
+     "expense": 0,
+     "transfer": 0,
+     "n": 1
+    },
+    {
+     "date": "2026-11-25",
+     "income": 345000,
+     "expense": 0,
+     "transfer": 0,
+     "n": 1
+    },
+    {
+     "date": "2026-11-22",
+     "income": 0,
+     "expense": 14500,
+     "transfer": 0,
+     "n": 1
+    },
+    {
+     "date": "2026-11-18",
+     "income": 0,
+     "expense": 41200,
+     "transfer": 0,
+     "n": 1
+    },
+    {
+     "date": "2026-11-15",
+     "income": 0,
+     "expense": 9800,
+     "transfer": 0,
+     "n": 1
+    },
+    {
+     "date": "2026-11-14",
+     "income": 0,
+     "expense": 21400,
+     "transfer": 0,
+     "n": 1
+    },
+    {
+     "date": "2026-11-12",
+     "income": 0,
+     "expense": 16800,
+     "transfer": 0,
+     "n": 1
+    },
+    {
+     "date": "2026-11-01",
+     "income": 0,
+     "expense": 88000,
+     "transfer": 0,
+     "n": 1
+    }
+   ]
+  },
+  "2026-12": {
+   "income": 546600,
+   "expense": 162808,
+   "net": 383792,
+   "categoryBreakdown": [
+    {
+     "categoryId": "housing",
+     "name": "住居費・家賃",
+     "color": "#334155",
+     "amount": 88000,
+     "share": 0.5405139796570193
+    },
+    {
+     "categoryId": "utilities",
+     "name": "水道・光熱・通信",
+     "color": "#D97706",
+     "amount": 16400,
+     "share": 0.10073215075426269
+    },
+    {
+     "categoryId": "food",
+     "name": "食費",
+     "color": "#0F766E",
+     "amount": 15480,
+     "share": 0.09508132278512113
+    },
+    {
+     "categoryId": "clothing",
+     "name": "衣服・美容",
+     "color": "#DB2777",
+     "amount": 12900,
+     "share": 0.0792344356542676
+    },
+    {
+     "categoryId": "dining",
+     "name": "外食・カフェ・会議",
+     "color": "#0284C7",
+     "amount": 7040,
+     "share": 0.043241118372561546
+    },
+    {
+     "categoryId": "daily",
+     "name": "日用品・消耗品",
+     "color": "#4F46E5",
+     "amount": 6490,
+     "share": 0.03986290599970518
+    },
+    {
+     "categoryId": "business_ops",
+     "name": "業務委託・広告・手数料",
+     "color": "#0D9488",
+     "amount": 6048,
+     "share": 0.037148051692791506
+    },
+    {
+     "categoryId": "transport",
+     "name": "交通費・移動",
+     "color": "#059669",
+     "amount": 4600,
+     "share": 0.028254139845707828
+    },
+    {
+     "categoryId": "education",
+     "name": "書籍・ソフト・研修",
+     "color": "#2563EB",
+     "amount": 3450,
+     "share": 0.02119060488428087
+    },
+    {
+     "categoryId": "hobby",
+     "name": "趣味・娯楽・交際",
+     "color": "#7C3AED",
+     "amount": 2180,
+     "share": 0.013390005405139797
+    },
+    {
+     "categoryId": "transfer_fee",
+     "name": "振替・振込手数料",
+     "color": "#64748B",
+     "amount": 220,
+     "share": 0.0013512849491425483
+    }
+   ],
+   "incomeCategoryBreakdown": [
+    {
+     "categoryId": "salary",
+     "name": "給与・賞与",
+     "color": "#059669",
+     "amount": 345000,
+     "share": 0.6311745334796927
+    },
+    {
+     "categoryId": "side_income",
+     "name": "事業・フリーランス売上",
+     "color": "#0F766E",
+     "amount": 186600,
+     "share": 0.3413830954994512
+    },
+    {
+     "categoryId": "misc_income",
+     "name": "雑収入・ポイント・ギフト",
+     "color": "#D97706",
+     "amount": 15000,
+     "share": 0.027442371020856202
+    }
+   ],
+   "flow": {
+    "income": 546600,
+    "expense": 162808,
+    "net": 383792
+   },
+   "groups": [
+    {
+     "date": "2026-12-17",
+     "income": 0,
+     "expense": 4280,
+     "transfer": 0,
+     "n": 1
+    },
+    {
+     "date": "2026-12-16",
+     "income": 136600,
+     "expense": 7288,
+     "transfer": 0,
+     "n": 5
+    },
+    {
+     "date": "2026-12-15",
+     "income": 0,
+     "expense": 2180,
+     "transfer": 0,
+     "n": 1
+    },
+    {
+     "date": "2026-12-14",
+     "income": 0,
+     "expense": 3450,
+     "transfer": 0,
+     "n": 1
+    },
+    {
+     "date": "2026-12-12",
+     "income": 65000,
+     "expense": 0,
+     "transfer": 0,
+     "n": 1
+    },
+    {
+     "date": "2026-12-11",
+     "income": 0,
+     "expense": 0,
+     "transfer": 15000,
+     "n": 1
+    },
+    {
+     "date": "2026-12-10",
+     "income": 0,
+     "expense": 7980,
+     "transfer": 0,
+     "n": 1
+    },
+    {
+     "date": "2026-12-09",
+     "income": 0,
+     "expense": 8420,
+     "transfer": 0,
+     "n": 1
+    },
+    {
+     "date": "2026-12-08",
+     "income": 0,
+     "expense": 5800,
+     "transfer": 0,
+     "n": 1
+    },
+    {
+     "date": "2026-12-07",
+     "income": 0,
+     "expense": 220,
+     "transfer": 30000,
+     "n": 1
+    },
+    {
+     "date": "2026-12-06",
+     "income": 0,
+     "expense": 6490,
+     "transfer": 0,
+     "n": 1
+    },
+    {
+     "date": "2026-12-05",
+     "income": 0,
+     "expense": 11200,
+     "transfer": 0,
+     "n": 1
+    },
+    {
+     "date": "2026-12-04",
+     "income": 0,
+     "expense": 4600,
+     "transfer": 0,
+     "n": 1
+    },
+    {
+     "date": "2026-12-03",
+     "income": 0,
+     "expense": 12900,
+     "transfer": 0,
+     "n": 1
+    },
+    {
+     "date": "2026-12-01",
+     "income": 345000,
+     "expense": 88000,
+     "transfer": 0,
+     "n": 2
+    }
+   ]
+  }
+ },
+ "taxYears": {
+  "2025": {
+   "totalIncome": 0,
+   "totalWithholding": 0,
+   "businessAndMiscIncome": 0,
+   "totalDeductibleExpense": 0,
+   "estimatedBusinessNet": 0,
+   "incomeByTaxCategory": [],
+   "expenseBySubject": []
+  },
+  "2026": {
+   "totalIncome": 2508600,
+   "totalWithholding": 12251,
+   "businessAndMiscIncome": 298600,
+   "totalDeductibleExpense": 261877,
+   "estimatedBusinessNet": 36723,
+   "incomeByTaxCategory": [
+    {
+     "key": "salary",
+     "amount": 2210000,
+     "count": 6,
+     "withholding": 0
+    },
+    {
+     "key": "business",
+     "amount": 273600,
+     "count": 4,
+     "withholding": 12251
+    },
+    {
+     "key": "miscellaneous",
+     "amount": 25000,
+     "count": 2,
+     "withholding": 0
+    }
+   ],
+   "expenseBySubject": [
+    {
+     "subject": "地代家賃",
+     "gross": 528000,
+     "deductible": 184800,
+     "count": 6
+    },
+    {
+     "subject": "水道光熱費",
+     "gross": 60120,
+     "deductible": 23206,
+     "count": 4
+    },
+    {
+     "subject": "旅費交通費",
+     "gross": 23000,
+     "deductible": 20700,
+     "count": 2
+    },
+    {
+     "subject": "通信費",
+     "gross": 43980,
+     "deductible": 19188,
+     "count": 3
+    },
+    {
+     "subject": "支払手数料",
+     "gross": 6048,
+     "deductible": 6048,
+     "count": 2
+    },
+    {
+     "subject": "新聞図書費",
+     "gross": 3450,
+     "deductible": 3450,
+     "count": 1
+    },
+    {
+     "subject": "消耗品費",
+     "gross": 6490,
+     "deductible": 3245,
+     "count": 1
+    },
+    {
+     "subject": "会議費",
+     "gross": 1240,
+     "deductible": 1240,
+     "count": 1
+    }
+   ]
+  }
+ },
+ "cards": {
+  "acc_card": {
+   "2026-10": {
+    "currentMonthKey": "2026-10",
+    "nextMonthKey": "2026-11",
+    "thisMonthGross": 65500,
+    "thisMonthSettled": 0,
+    "thisMonthRemaining": 65500,
+    "thisMonthConfirmed": false,
+    "thisMonthUsage": 73300,
+    "nextMonthGross": 28900,
+    "nextMonthPrepaid": 0,
+    "nextMonthRemaining": 28900,
+    "nextMonthConfirmed": false,
+    "totalUnpaidBalance": 363450,
+    "totalPrepaidCredit": 15000,
+    "creditLimit": 500000,
+    "availableCredit": 136550,
+    "utilizationRatio": 0.7269,
+    "thisN": 2,
+    "nextN": 1
+   },
+   "2026-11": {
+    "currentMonthKey": "2026-11",
+    "nextMonthKey": "2026-12",
+    "thisMonthGross": 28900,
+    "thisMonthSettled": 0,
+    "thisMonthRemaining": 28900,
+    "thisMonthConfirmed": false,
+    "thisMonthUsage": 77100,
+    "nextMonthGross": 94700,
+    "nextMonthPrepaid": 0,
+    "nextMonthRemaining": 94700,
+    "nextMonthConfirmed": false,
+    "totalUnpaidBalance": 363450,
+    "totalPrepaidCredit": 15000,
+    "creditLimit": 500000,
+    "availableCredit": 136550,
+    "utilizationRatio": 0.7269,
+    "thisN": 1,
+    "nextN": 3
+   },
+   "2026-12": {
+    "currentMonthKey": "2026-12",
+    "nextMonthKey": "2027-01",
+    "thisMonthGross": 94700,
+    "thisMonthSettled": 0,
+    "thisMonthRemaining": 94700,
+    "thisMonthConfirmed": false,
+    "thisMonthUsage": 49350,
+    "nextMonthGross": 101250,
+    "nextMonthPrepaid": 15000,
+    "nextMonthRemaining": 86250,
+    "nextMonthConfirmed": false,
+    "totalUnpaidBalance": 363450,
+    "totalPrepaidCredit": 15000,
+    "creditLimit": 500000,
+    "availableCredit": 136550,
+    "utilizationRatio": 0.7269,
+    "thisN": 3,
+    "nextN": 8
+   }
+  }
+ },
+ "misc": {
+  "ledgers": [
+   {
+    "id": "personal",
+    "txs": 10,
+    "accts": 3
+   },
+   {
+    "id": "household",
+    "txs": 17,
+    "accts": 2
+   },
+   {
+    "id": "business",
+    "txs": 24,
+    "accts": 3
+   }
+  ],
+  "billing": [
+   "2027-01",
+   "2027-02",
+   "2026-03",
+   "2026-03"
+  ],
+  "cycle": "10/16 〜 11/15 利用分",
+  "fmt": [
+   "¥1,234,567",
+   "-¥980",
+   "¥1",
+   "+¥1,500",
+   "-¥1,500",
+   "12/3 (木)",
+   "$1,234.50 USD"
+  ],
+  "install": [
+   {
+    "monthly": 9026,
+    "total": 108312,
+    "interest": 8312,
+    "schedule": [
+     9026,
+     9026,
+     9026,
+     9026,
+     9026,
+     9026,
+     9026,
+     9026,
+     9026,
+     9026,
+     9026,
+     9026
+    ]
+   },
+   {
+    "monthly": 33334,
+    "total": 100000,
+    "interest": 0,
+    "schedule": [
+     33334,
+     33334,
+     33332
+    ]
+   },
+   null
+  ],
+  "savings": {
+   "remaining": 180000,
+   "overdue": false,
+   "monthlyRequired": 25715,
+   "monthlyShortfall": 5715,
+   "monthsToGoal": 9
+  },
+  "afford": [
+   5,
+   0,
+   null
+  ],
+  "avgNet": 187600,
+  "budget": {
+   "limit": 248000,
+   "spent": 156540,
+   "ratio": 0.6312096774193549,
+   "items": [
+    {
+     "categoryId": "housing",
+     "name": "住居費・家賃",
+     "color": "#334155",
+     "limit": 88000,
+     "spent": 88000,
+     "over": false
+    },
+    {
+     "categoryId": "utilities",
+     "name": "水道・光熱・通信",
+     "color": "#D97706",
+     "limit": 18000,
+     "spent": 16400,
+     "over": false
+    },
+    {
+     "categoryId": "clothing",
+     "name": "衣服・美容",
+     "color": "#DB2777",
+     "limit": 15000,
+     "spent": 12900,
+     "over": false
+    },
+    {
+     "categoryId": "daily",
+     "name": "日用品・消耗品",
+     "color": "#4F46E5",
+     "limit": 12000,
+     "spent": 6490,
+     "over": false
+    },
+    {
+     "categoryId": "transport",
+     "name": "交通費・移動",
+     "color": "#059669",
+     "limit": 10000,
+     "spent": 4600,
+     "over": false
+    },
+    {
+     "categoryId": "food",
+     "name": "食費",
+     "color": "#0F766E",
+     "limit": 45000,
+     "spent": 15480,
+     "over": false
+    },
+    {
+     "categoryId": "dining",
+     "name": "外食・カフェ・会議",
+     "color": "#0284C7",
+     "limit": 25000,
+     "spent": 7040,
+     "over": false
+    },
+    {
+     "categoryId": "education",
+     "name": "書籍・ソフト・研修",
+     "color": "#2563EB",
+     "limit": 15000,
+     "spent": 3450,
+     "over": false
+    },
+    {
+     "categoryId": "hobby",
+     "name": "趣味・娯楽・交際",
+     "color": "#7C3AED",
+     "limit": 20000,
+     "spent": 2180,
+     "over": false
+    }
+   ],
+   "overCount": 0
+  },
+  "csv": "﻿\"日付\",\"種別\",\"区分(個人/事業)\",\"タイトル\",\"カテゴリ\",\"勘定科目\",\"取引先・支払元\",\"出金/入金元口座\",\"振替先口座\",\"金額(円)\",\"ポイント充当(円)\",\"実支払・請求額(円)\",\"振替手数料(円)\",\"第1段階移行手数料(円)\",\"第2段階為替・Stripe手数料(円)\",\"銀行純入金額(円)\",\"外貨通貨\",\"外貨額面\",\"適用為替レート\",\"家事按分率(%)\",\"事業経費算入額(円)\",\"所得区分\",\"受取形態\",\"源泉徴収税額(円)\",\"メモ\"\r\n\"2026-12-17\",\"支出\",\"プライベート\",\"ライフ（生鮮食品・週末まとめ買い）\",\"食費\",\"\",\"\",\"メインクレジットカード\",\"\",\"-4280\",\"480\",\"-3800\",\"0\",\"0\",\"0\",\"\",\"\",\"\",\"\",\"0\",\"0\",\"\",\"\",\"0\",\"週末分の食材\"\r\n\"2026-12-16\",\"収入\",\"事業・経費\",\"海外SaaS開発報酬 ($800.00 → Stripe着金)\",\"事業・フリーランス売上\",\"\",\"Global Partner / Stripe\",\"事業用口座（普通）\",\"\",\"121600\",\"0\",\"121600\",\"0\",\"2400\",\"3648\",\"115552\",\"USD\",\"800\",\"152\",\"100\",\"0\",\"事業所得\",\"Stripe経由・為替入金\",\"0\",\"総売上 $800 @ ¥152 · 移行手数料 ¥2,400 · Stripe為替手数料 ¥3,648 · 銀行純入金額 ¥115,552\"\r\n\"2026-12-16\",\"支出\",\"事業・経費\",\"[第1段階] 海外プラットフォーム→Stripe 移行手数料\",\"業務委託・広告・手数料\",\"支払手数料\",\"海外プラットフォーム\",\"事業用口座（普通）\",\"\",\"-2400\",\"0\",\"-2400\",\"0\",\"0\",\"0\",\"\",\"USD\",\"\",\"152\",\"100\",\"2400\",\"\",\"\",\"0\",\"海外SaaS開発報酬 ($800.00) 移行時控除\"\r\n\"2026-12-16\",\"支出\",\"事業・経費\",\"[第2段階] Stripe 為替・出金手数料\",\"業務委託・広告・手数料\",\"支払手数料\",\"Stripe Japan\",\"事業用口座（普通）\",\"\",\"-3648\",\"0\",\"-3648\",\"0\",\"0\",\"0\",\"\",\"USD\",\"\",\"152\",\"100\",\"3648\",\"\",\"\",\"0\",\"海外SaaS開発報酬 ($800.00) 円転・銀行入金控除\"\r\n\"2026-12-16\",\"収入\",\"プライベート\",\"アンケート・技術記事謝礼（Amazonギフト券）\",\"雑収入・ポイント・ギフト\",\"\",\"株式会社テックメディア\",\"モバイルSuica / Pay\",\"\",\"15000\",\"0\",\"15000\",\"0\",\"0\",\"0\",\"\",\"\",\"\",\"\",\"0\",\"0\",\"雑所得\",\"Amazonギフト券\",\"0\",\"コード受領・雑所得として計上\"\r\n\"2026-12-16\",\"支出\",\"事業・経費\",\"クライアント打ち合わせカフェ\",\"外食・カフェ・会議\",\"会議費\",\"スターバックスコーヒー\",\"事業用デビットカード\",\"\",\"-1240\",\"0\",\"-1240\",\"0\",\"0\",\"0\",\"\",\"\",\"\",\"\",\"100\",\"1240\",\"\",\"\",\"0\",\"\"\r\n\"2026-12-15\",\"支出\",\"プライベート\",\"動画・音楽サブスクリプション\",\"趣味・娯楽・交際\",\"\",\"\",\"メインクレジットカード\",\"\",\"-2180\",\"0\",\"-2180\",\"0\",\"0\",\"0\",\"\",\"\",\"\",\"\",\"0\",\"0\",\"\",\"\",\"0\",\"\"\r\n\"2026-12-14\",\"支出\",\"事業・経費\",\"技術書・確定申告実務書\",\"書籍・ソフト・研修\",\"新聞図書費\",\"ジュンク堂書店\",\"事業用デビットカード\",\"\",\"-3450\",\"0\",\"-3450\",\"0\",\"0\",\"0\",\"\",\"\",\"\",\"\",\"100\",\"3450\",\"\",\"\",\"0\",\"\"",
+  "foreign": 15528,
+  "cash": {
+   "bankRemaining": 300000,
+   "free": 230000,
+   "savingsUsed": 0,
+   "afterSavings": 230000,
+   "contributionCut": 0,
+   "afterContributionCut": 230000
+  },
+  "search": [
+   {
+    "q": "食費",
+    "n": 7
+   },
+   {
+    "q": "ａｍａｚｏｎ",
+    "n": 2
+   },
+   {
+    "q": "カード",
+    "n": 21
+   },
+   {
+    "q": "",
+    "n": 51
+   }
+  ],
+  "advances": []
+ }
+}

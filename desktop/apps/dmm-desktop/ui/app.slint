@@ -1,0 +1,140 @@
+import { Button, Palette } from "std-widgets.slint";
+import { Pal } from "theme.slint";
+import { Data } from "data.slint";
+import { NavItem } from "widgets.slint";
+import { DashboardScreen, TransactionsScreen, AccountsScreen, AnalyticsScreen, PlanningScreen, TaxScreen, SettingsScreen } from "screens.slint";
+import { FormDialog } from "form.slint";
+
+export { Data, Pal }
+
+export component App inherits Window {
+    title: "Disnana Money Management";
+    preferred-width: 1360px;
+    preferred-height: 840px;
+    min-width: 1040px;
+    min-height: 640px;
+    default-font-family: Pal.font;
+    background: Pal.bg;
+
+    init => {
+        Pal.dark = Palette.color-scheme == ColorScheme.dark;
+        fs.focus();
+    }
+
+    public function apply-theme(d: bool) {
+        Pal.dark = d;
+        Palette.color-scheme = d ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    function set-dark(d: bool) {
+        Pal.dark = d;
+        Palette.color-scheme = d ? ColorScheme.dark : ColorScheme.light;
+        Data.theme-changed(d);
+    }
+
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.modifiers.control && e.text == "n") { Data.new-tx(); return accept; }
+            if (e.modifiers.control && e.text == "z") { Data.undo(); return accept; }
+            if (e.modifiers.control && e.text == "y") { Data.redo(); return accept; }
+            if (e.modifiers.control && e.text == "f") { Data.navigate(1); return accept; }
+            if (e.text == Key.Escape && Data.form-open) { Data.form-cancel(); return accept; }
+            if (e.text == Key.Delete && Data.view == 1 && !Data.form-open && Data.has-selection) { Data.delete-selected(); return accept; }
+            if (e.text == Key.Return && Data.view == 1 && !Data.form-open && Data.has-selection) { Data.edit-tx(""); return accept; }
+            reject
+        }
+
+        VerticalLayout {
+            // タイトルバー相当（OS のタイトルバーを使うので、ここはコマンドバー）
+            Rectangle {
+                height: 52px;
+                background: Pal.chrome;
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    spacing: 10px;
+                    Rectangle { width: 22px; height: 22px; y: 15px; border-radius: 6px; background: Pal.accent;
+                        Text { text: "¥"; color: Pal.on-accent; font-size: 13px; font-weight: 700; } }
+                    Text { text: ["ダッシュボード", "取引", "口座", "分析", "計画", "税務", "設定"][Data.view]; color: Pal.fg; font-size: 16px; font-weight: 700; vertical-alignment: center; }
+                    Rectangle { width: 8px; }
+                    Button { text: "◀"; clicked => { Data.month-prev(); } }
+                    Button { text: Data.month-label; clicked => { Data.month-today(); } }
+                    Button { text: "▶"; clicked => { Data.month-next(); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    Button { text: "元に戻す"; enabled: Data.can-undo; clicked => { Data.undo(); } }
+                    Button { text: "やり直す"; enabled: Data.can-redo; clicked => { Data.redo(); } }
+                    Button { text: Pal.dark ? "ライト" : "ダーク"; clicked => { root.set-dark(!Pal.dark); } }
+                    Button { text: "＋ 取引を追加   Ctrl+N"; primary: true; clicked => { Data.new-tx(); } }
+                }
+            }
+            Rectangle { height: 1px; background: Pal.line; }
+            HorizontalLayout {
+                Rectangle {
+                    width: 208px;
+                    background: Pal.chrome;
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 2px;
+                        alignment: start;
+                        NavItem { label: "ダッシュボード"; glyph: "⌂"; active: Data.view == 0; clicked => { Data.navigate(0); } }
+                        NavItem { label: "取引"; glyph: "☰"; active: Data.view == 1; clicked => { Data.navigate(1); } }
+                        NavItem { label: "口座・カード"; glyph: "▤"; active: Data.view == 2; clicked => { Data.navigate(2); } }
+                        NavItem { label: "分析"; glyph: "◔"; active: Data.view == 3; clicked => { Data.navigate(3); } }
+                        NavItem { label: "計画"; glyph: "◎"; active: Data.view == 4; clicked => { Data.navigate(4); } }
+                        NavItem { label: "税務"; glyph: "§"; active: Data.view == 5; clicked => { Data.navigate(5); } }
+                        Rectangle { height: 16px; }
+                        Text { text: "元帳"; color: Pal.muted; font-size: 11px; x: 6px; }
+                        for n[i] in Data.ledger-names: NavItem {
+                            label: n;
+                            glyph: i == Data.ledger-index ? "●" : "○";
+                            active: i == Data.ledger-index;
+                            clicked => { Data.ledger-index = i; Data.ledger-changed(i); }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: end;
+                        padding: 10px;
+                        NavItem { label: "設定・データ"; glyph: "⚙"; active: Data.view == 6; clicked => { Data.navigate(6); } }
+                    }
+                }
+                Rectangle { width: 1px; background: Pal.line; }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    background: Pal.bg;
+                    if Data.view == 0: DashboardScreen { }
+                    if Data.view == 1: TransactionsScreen { }
+                    if Data.view == 2: AccountsScreen { }
+                    if Data.view == 3: AnalyticsScreen { }
+                    if Data.view == 4: PlanningScreen { }
+                    if Data.view == 5: TaxScreen { }
+                    if Data.view == 6: SettingsScreen { }
+                    if Data.notice != "": Rectangle {
+                        y: parent.height - 52px;
+                        x: 16px;
+                        width: parent.width - 32px;
+                        height: 40px;
+                        border-radius: 6px;
+                        background: Pal.fg;
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 8px;
+                            spacing: 8px;
+                            Text { text: Data.notice; color: Pal.bg; font-size: 12px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                            Button { text: "閉じる"; clicked => { Data.dismiss-notice(); } }
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                height: 26px;
+                background: Pal.chrome;
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    Text { text: Data.status; color: Pal.muted; font-size: 11px; vertical-alignment: center; overflow: elide; }
+                }
+            }
+        }
+        FormDialog { }
+    }
+}

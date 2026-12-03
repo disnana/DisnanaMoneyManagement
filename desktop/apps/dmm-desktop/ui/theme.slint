@@ -1,0 +1,30 @@
+
+
+export struct TxRow { id: string, date: string, title: string, category: string, account: string, amount: string, income: bool, biz: bool, header: bool, selected: bool }
+export struct Row { id: string, a: string, b: string, c: string, d: string, e: string, tone: int, bar: float, selected: bool }
+export struct Share { name: string, color: color, amount: string, pct: string, ratio: float }
+export struct Bar { label: string, income: float, expense: float, income-text: string, expense-text: string }
+export struct FormField { label: string, kind: int, text: string, options: [string], index: int, checked: bool, hint: string }
+
+export global Pal {
+    in-out property <bool> dark: false;
+    in property <string> font: "Yu Gothic UI";
+    out property <color> bg: dark ? #0B1110 : #F3F7F6;
+    out property <color> chrome: dark ? #111A18 : #E4ECEA;
+    out property <color> surface: dark ? #1A2422 : #FFFFFF;
+    out property <color> surface2: dark ? #141C1A : #F8FBFA;
+    out property <color> fill: dark ? #28332F : #E4ECEA;
+    out property <color> line: dark ? #33433E : #D3DEDC;
+    out property <color> fg: dark ? #E6EEEC : #16201F;
+    out property <color> muted: dark ? #9DB0AD : #5B6B69;
+    out property <color> accent: dark ? #5EEAD4 : #0F766E;
+    out property <color> on-accent: dark ? #00201C : #FFFFFF;
+    out property <color> accent-soft: dark ? #1F4A44 : #D5ECE8;
+    out property <color> income: dark ? #78B9FF : #0759AF;
+    out property <color> danger: dark ? #F2B8B5 : #B3261E;
+    out property <color> warn: dark ? #F0C36B : #9A5B00;
+    out property <color> scrim: #00000066;
+    public pure function tone(t: int) -> color {
+        t == 1 ? income : t == 2 ? danger : t == 3 ? muted : t == 4 ? warn : fg
+    }
+}

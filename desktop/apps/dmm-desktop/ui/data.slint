@@ -1,0 +1,137 @@
+import { TxRow, Row, Share, Bar, FormField } from "theme.slint";
+
+/// Rust 側（controller）とやり取りする画面データのすべて。
+export global Data {
+    // ---- ナビゲーション・共通 ----
+    in-out property <int> view: 0;
+    in property <string> month-label;
+    in property <[string]> ledger-names;
+    in-out property <int> ledger-index: 0;
+    in property <string> status;
+    in property <string> notice;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    in property <string> db-path;
+    callback navigate(int);
+    callback month-prev();
+    callback month-next();
+    callback month-today();
+    callback ledger-changed(int);
+    callback undo();
+    callback redo();
+    callback theme-changed(bool);
+    callback dismiss-notice();
+
+    // ---- ダッシュボード ----
+    in property <string> kpi-income;
+    in property <string> kpi-expense;
+    in property <string> kpi-net;
+    in property <string> kpi-net-sub;
+    in property <string> kpi-assets;
+    in property <string> kpi-assets-sub;
+    in property <string> kpi-expense-sub;
+    in property <string> kpi-income-sub;
+    in property <int> kpi-net-tone;
+    in property <[Bar]> trend;
+    in property <[Share]> expense-shares;
+    in property <[Share]> income-shares;
+    in property <[Row]> budget-rows;
+    in property <[Row]> todo-rows;
+    in property <[Row]> card-rows;
+
+    // ---- 取引 ----
+    in property <[TxRow]> txs;
+    in property <string> tx-count;
+    in-out property <string> search-text;
+    in property <bool> has-selection;
+    in property <string> d-amount;
+    in property <int> d-tone;
+    in property <string> d-title;
+    in property <[Row]> d-lines;
+    callback search-changed(string);
+    callback select-tx(string);
+    callback edit-tx(string);
+    callback new-tx();
+    callback delete-selected();
+    callback duplicate-selected();
+    callback export-csv();
+
+    // ---- 口座 ----
+    in property <[Row]> accounts;
+    in property <string> accounts-total;
+    in property <[Row]> card-detail;
+    in property <string> card-title;
+    callback select-account(string);
+    callback new-account();
+    callback edit-account(string);
+
+    // ---- 分析 ----
+    in property <string> an-income;
+    in property <string> an-expense;
+    in property <string> an-net;
+    in property <[Row]> an-expense-rows;
+
+    // ---- 計画 ----
+    in-out property <int> plan-tab: 0;
+    in property <[Row]> plan-budgets;
+    in property <[Row]> plan-goals;
+    in property <[Row]> plan-purchases;
+    in property <[Row]> plan-recurring;
+    in property <[Row]> plan-advances;
+    in property <string> plan-hint;
+    callback plan-action(string, string);
+    callback new-budget();
+    callback new-goal();
+    callback new-purchase();
+    callback new-recurring();
+
+    // ---- 税務 ----
+    in-out property <int> tax-tab: 0;
+    in property <string> tax-year;
+    in property <string> tax-income;
+    in property <string> tax-expense;
+    in property <string> tax-net;
+    in property <string> tax-withholding;
+    in property <[Row]> tax-income-rows;
+    in property <[Row]> tax-subject-rows;
+    in property <[Row]> tax-monthly;
+    in property <[Row]> tax-estimate;
+    in property <[Row]> tax-consumption;
+    in property <[Row]> tax-issues;
+    in property <[Row]> tax-journal;
+    in property <string> tax-note;
+    callback tax-year-prev();
+    callback tax-year-next();
+    callback tax-edit-params();
+    callback tax-export-csv();
+    callback tax-export-journal();
+
+    // ---- 設定・データ ----
+    in property <[Row]> ledgers;
+    in property <[Row]> categories;
+    in property <string> settings-info;
+    callback export-backup();
+    callback import-backup();
+    callback import-monemy();
+    callback new-ledger();
+    callback ledger-action(string, string);
+    callback new-category();
+    callback load-sample();
+    callback clear-all();
+    callback open-data-folder();
+
+    // ---- 汎用フォーム（取引・口座・予算などの入力ダイアログ） ----
+    in property <bool> form-open;
+    in property <string> form-title;
+    in property <[FormField]> form-fields;
+    in property <string> form-error;
+    in property <string> form-submit-text: "保存";
+    in property <bool> form-can-delete;
+    in property <string> form-delete-text: "削除";
+    callback form-edit(int, string);
+    callback form-combo(int, int);
+    callback form-check(int, bool);
+    callback form-submit();
+    callback form-cancel();
+    callback form-delete();
+}

@@ -1,0 +1,164 @@
+import { ListView } from "std-widgets.slint";
+import { Pal, Row, Share, Bar } from "theme.slint";
+
+export component Card inherits Rectangle {
+    background: Pal.surface;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Pal.line;
+    clip: true;
+}
+
+export component Heading inherits Text {
+    color: Pal.muted;
+    font-size: 12px;
+}
+
+export component Kpi inherits Card {
+    in property <string> label;
+    in property <string> value;
+    in property <string> sub;
+    in property <int> tone: 0;
+    min-width: 150px;
+    VerticalLayout {
+        padding: 14px;
+        spacing: 3px;
+        Heading { text: label; }
+        Text { text: value; color: Pal.tone(tone); font-size: 24px; font-weight: 700; overflow: elide; }
+        Text { text: sub; color: Pal.muted; font-size: 12px; overflow: elide; }
+    }
+}
+
+export component Pill inherits Rectangle {
+    in property <string> text;
+    in property <bool> active: false;
+    callback clicked();
+    height: 28px;
+    border-radius: 14px;
+    background: active ? Pal.accent : Pal.fill;
+    ta := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        Text { text: root.text; color: active ? Pal.on-accent : Pal.fg; font-size: 12px; vertical-alignment: center; font-weight: active ? 700 : 400; }
+    }
+}
+
+export component NavItem inherits Rectangle {
+    in property <string> label;
+    in property <string> glyph;
+    in property <bool> active: false;
+    callback clicked();
+    height: 38px;
+    border-radius: 6px;
+    background: active ? Pal.surface : ta.has-hover ? Pal.fill : transparent;
+    ta := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
+    if active: Rectangle { x: 2px; y: 10px; width: 3px; height: 18px; border-radius: 2px; background: Pal.accent; }
+    Text { x: 16px; text: glyph; color: active ? Pal.accent : Pal.muted; font-size: 15px; vertical-alignment: center; height: 38px; width: 22px; horizontal-alignment: center; }
+    Text { x: 46px; text: label; color: Pal.fg; font-size: 13px; vertical-alignment: center; height: 38px; font-weight: active ? 700 : 400; }
+}
+
+/// 表。各行は a〜d を文字、e を金額として表示する。
+export component DataRows inherits Rectangle {
+    in property <[Row]> rows;
+    in property <[string]> heads;
+    in property <[float]> weights: [2, 4, 3, 2, 2];
+    in property <string> empty-text: "データがありません";
+    in property <bool> selectable: false;
+    callback clicked(string);
+    callback double-clicked(string);
+    VerticalLayout {
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            height: 28px;
+            spacing: 8px;
+            Text { text: heads.length > 0 ? heads[0] : ""; color: Pal.muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: weights[0]; overflow: elide; }
+            Text { text: heads.length > 1 ? heads[1] : ""; color: Pal.muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: weights[1]; overflow: elide; }
+            Text { text: heads.length > 2 ? heads[2] : ""; color: Pal.muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: weights[2]; overflow: elide; }
+            Text { text: heads.length > 3 ? heads[3] : ""; color: Pal.muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: weights[3]; overflow: elide; }
+            Text { text: heads.length > 4 ? heads[4] : ""; color: Pal.muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: weights[4]; horizontal-alignment: right; overflow: elide; }
+        }
+        Rectangle { height: 1px; background: Pal.line; }
+        if rows.length == 0: Text { text: empty-text; color: Pal.muted; font-size: 12px; horizontal-alignment: center; height: 60px; vertical-alignment: center; }
+        ListView {
+            for r in rows: Rectangle {
+                height: 34px;
+                background: r.selected ? Pal.accent-soft : ta.has-hover && selectable ? Pal.surface2 : transparent;
+                ta := TouchArea {
+                    clicked => { root.clicked(r.id); }
+                    double-clicked => { root.double-clicked(r.id); }
+                    mouse-cursor: selectable ? pointer : default;
+                }
+                Rectangle { y: parent.height - 1px; height: 1px; background: Pal.line; }
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    spacing: 8px;
+                    Text { text: r.a; color: Pal.muted; font-size: 12px; vertical-alignment: center; horizontal-stretch: weights[0]; overflow: elide; }
+                    Text { text: r.b; color: Pal.fg; font-size: 12px; vertical-alignment: center; horizontal-stretch: weights[1]; overflow: elide; }
+                    Text { text: r.c; color: Pal.fg; font-size: 12px; vertical-alignment: center; horizontal-stretch: weights[2]; overflow: elide; }
+                    Text { text: r.d; color: Pal.fg; font-size: 12px; vertical-alignment: center; horizontal-stretch: weights[3]; overflow: elide; }
+                    Text { text: r.e; color: Pal.tone(r.tone); font-size: 12px; vertical-alignment: center; horizontal-stretch: weights[4]; horizontal-alignment: right; overflow: elide; }
+                }
+                if r.bar > 0: Rectangle { x: 14px; y: parent.height - 4px; height: 3px; width: (parent.width - 28px) * min(r.bar, 1.0); border-radius: 2px; background: r.tone == 2 ? Pal.danger : Pal.accent; }
+            }
+        }
+    }
+}
+
+export component ShareList inherits VerticalLayout {
+    in property <[Share]> shares;
+    spacing: 8px;
+    for s in shares: VerticalLayout {
+        spacing: 3px;
+        HorizontalLayout {
+            spacing: 8px;
+            Rectangle { width: 9px; height: 9px; border-radius: 5px; background: s.color; y: 4px; }
+            Text { text: s.name; color: Pal.fg; font-size: 12px; overflow: elide; horizontal-stretch: 1; }
+            Text { text: s.amount; color: Pal.fg; font-size: 12px; }
+            Text { text: s.pct; color: Pal.muted; font-size: 12px; width: 44px; horizontal-alignment: right; }
+        }
+        Rectangle { height: 4px; border-radius: 2px; background: Pal.fill;
+            Rectangle { x: 0px; width: parent.width * min(s.ratio, 1.0); height: 4px; border-radius: 2px; background: s.color; } }
+    }
+}
+
+export component BarChart inherits Rectangle {
+    in property <[Bar]> bars;
+    in property <string> legend-income: "収入";
+    in property <string> legend-expense: "支出";
+    VerticalLayout {
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 14px;
+            alignment: end;
+            height: 16px;
+            Rectangle { width: 9px; height: 9px; border-radius: 2px; background: Pal.income; }
+            Text { text: legend-income; color: Pal.muted; font-size: 11px; }
+            Rectangle { width: 9px; height: 9px; border-radius: 2px; background: Pal.accent; }
+            Text { text: legend-expense; color: Pal.muted; font-size: 11px; }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            for b in bars: VerticalLayout {
+                spacing: 4px;
+                Rectangle {
+                    HorizontalLayout {
+                        spacing: 3px;
+                        alignment: center;
+                        Rectangle {
+                            width: 12px;
+                            Rectangle { y: parent.height * (1.0 - max(0.0, min(b.income, 1.0))); height: parent.height * max(0.0, min(b.income, 1.0)); width: 12px; border-radius: 2px; background: Pal.income; }
+                        }
+                        Rectangle {
+                            width: 12px;
+                            Rectangle { y: parent.height * (1.0 - max(0.0, min(b.expense, 1.0))); height: parent.height * max(0.0, min(b.expense, 1.0)); width: 12px; border-radius: 2px; background: Pal.accent; }
+                        }
+                    }
+                }
+                Text { text: b.label; color: Pal.muted; font-size: 10px; horizontal-alignment: center; height: 14px; }
+            }
+        }
+    }
+}
