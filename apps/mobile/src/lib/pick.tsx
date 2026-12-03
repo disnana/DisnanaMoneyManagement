@@ -41,6 +41,9 @@ interface Request extends PickerPresentation {
   resolve: (id: string | null) => void;
 }
 
+const nestedRowIndent = 22;
+const dragGripSize = 18;
+
 let listener: ((r: Request | null) => void) | null = null;
 
 export function pickOne(title: string | undefined, options: PickOption[], presentation?: PickerPresentation): Promise<string | null> {
@@ -310,7 +313,9 @@ export function PickerHost() {
               }}
               style={({ pressed }) => ({
                 paddingHorizontal: 10, minHeight: divided ? 54 : 52, paddingVertical: 8, flexDirection: 'row',
-                alignItems: 'center', gap: 12, borderRadius: 12, marginLeft: nested ? 22 : 0,
+                alignItems: 'center', gap: 12, borderRadius: 12,
+                marginLeft: nested && !draggable ? nestedRowIndent : 0,
+                paddingLeft: nested && draggable ? 10 + nestedRowIndent : 10,
                 backgroundColor: pressed ? p.fill : option.selected ? (divided ? `${p.tint}0D` : p.fill) : 'transparent',
                 borderWidth: req.description ? 1 : 0, borderColor: option.selected ? p.tint : 'transparent',
                 marginBottom: req.description ? 6 : 0,
@@ -320,8 +325,12 @@ export function PickerHost() {
                   backgroundColor: p.tint, opacity: 0.5 }} />
               ) : null}
               {draggable ? (
-                <View accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-                  <SymbolView name={{ ios: 'line.3.horizontal', android: 'drag_handle' }} size={18} tintColor={p.textSecondary} />
+                <View accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+                  style={nested ? {
+                    position: 'absolute', left: (nestedRowIndent - dragGripSize) / 2, top: 0, bottom: 0,
+                    justifyContent: 'center',
+                  } : undefined}>
+                  <SymbolView name={{ ios: 'line.3.horizontal', android: 'drag_handle' }} size={dragGripSize} tintColor={p.textSecondary} />
                 </View>
               ) : null}
               {optionContent(option)}
