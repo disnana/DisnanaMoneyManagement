@@ -116,7 +116,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
-      - name: Verify cold start on Android 10 with no Metro connection
+      - name: Exercise offline Android 10 with both search engines
         shell: bash
         run: |
           set -euo pipefail
@@ -129,13 +129,16 @@ jobs:
           trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
           timeout 180 bash -c 'adb wait-for-device; until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 2; done'
           adb shell input keyevent 82
-          adb install "$RUNNER_TEMP/mane-apks/Mane-Rust-x86_64-test.apk"
           adb logcat -c
-          package=com.disnana.mane_chan.rustdev
-          adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$package"
-          adb shell uiautomator dump /sdcard/mane-launch.xml
-          adb shell cat /sdcard/mane-launch.xml | grep -Fq "package=\"$package\""
-          adb shell pidof "$package"
+          serial="$(adb devices | awk '/^emulator-/ && $2 == "device" {print $1}')"
+          test -n "$serial"
+          if ! python3 ../../tools/expo-rust-performance/android-smoke.py \
+            --serial "$serial" --apk "$RUNNER_TEMP/mane-apks/Mane-Rust-x86_64-test.apk" \
+            > "$RUNNER_TEMP/mane-search-results.json"; then
+            adb logcat -d -s AndroidRuntime ReactNativeJS > "$RUNNER_TEMP/mane-launch.log" || true
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/mane-search-results.json"
           adb logcat -d -s AndroidRuntime ReactNativeJS > "$RUNNER_TEMP/mane-launch.log"
           if grep -E 'FATAL EXCEPTION|Unable to load script|com.facebook.react.common.JavascriptException' "$RUNNER_TEMP/mane-launch.log"; then exit 1; fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -147,3 +150,9 @@ jobs:
             ${{ runner.temp }}/mane-launch.log
           if-no-files-found: ignore
           retention-days: 3
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Mane-Rust-Android-search-results
+          path: ${{ runner.temp }}/mane-search-results.json
+          if-no-files-found: error
+          retention-days: 7
