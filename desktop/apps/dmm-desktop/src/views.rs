@@ -43,14 +43,14 @@ fn slice_path(from: f64, frac: f64) -> String {
 }
 
 fn shares(list: &[metrics::CategoryShare], limit: usize) -> Vec<Share> {
-    let mut out: Vec<Share> = list.iter().take(limit).map(|c| Share { name: c.name.as_str().into(), color: color(&c.color), amount: format_jpy(c.amount).into(), pct: pct(c.share).into(), ratio: c.share as f32, path: "".into() }).collect();
+    let mut out: Vec<Share> = list.iter().take(limit).map(|c| Share { name: c.name.as_str().into(), color: color(&c.color), amount: format_jpy(c.amount).into(), pct: pct(c.share).into(), ratio: c.share as f32, from: 0.0, path: "".into() }).collect();
     if list.len() > limit {
         let rest: f64 = list[limit..].iter().map(|c| c.amount).sum();
         let share: f64 = list[limit..].iter().map(|c| c.share).sum();
-        out.push(Share { name: "その他".into(), color: color("#94A3B8"), amount: format_jpy(rest).into(), pct: pct(share).into(), ratio: share as f32, path: "".into() });
+        out.push(Share { name: "その他".into(), color: color("#94A3B8"), amount: format_jpy(rest).into(), pct: pct(share).into(), ratio: share as f32, from: 0.0, path: "".into() });
     }
     let mut from = 0.0;
-    for s in out.iter_mut() { s.path = slice_path(from, s.ratio as f64).into(); from += s.ratio as f64; }
+    for s in out.iter_mut() { s.from = from as f32; s.path = slice_path(from, s.ratio as f64).into(); from += s.ratio as f64; }
     out
 }
 

@@ -233,15 +233,15 @@ export component AnalyticsScreen inherits ScrollView {
             Card {
                 height: 330px;
                 VerticalLayout { padding: 14px; spacing: 8px;
-                    Heading { text: "支出の内訳"; }
-                    ShareList { shares: Data.expense-shares; alignment: start; }
+                    Heading { text: "支出の内訳（クリックで取引を表示）"; }
+                    ShareChart { shares: Data.expense-shares; total-label: "支出合計"; total-value: Data.an-expense; picked(name) => { Data.dash-action("cat:" + name); } }
                 }
             }
             Card {
                 height: 330px;
                 VerticalLayout { padding: 14px; spacing: 8px;
-                    Heading { text: "収入の内訳"; }
-                    ShareList { shares: Data.income-shares; alignment: start; }
+                    Heading { text: "収入の内訳（クリックで取引を表示）"; }
+                    ShareChart { shares: Data.income-shares; total-label: "収入合計"; total-value: Data.an-income; picked(name) => { Data.dash-action("cat:" + name); } }
                 }
             }
         }

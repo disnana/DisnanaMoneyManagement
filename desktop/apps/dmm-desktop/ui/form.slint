@@ -1,4 +1,5 @@
-import { Button, LineEdit, ComboBox, CheckBox, ScrollView } from "std-widgets.slint";
+import { Button, LineEdit, CheckBox, ScrollView } from "std-widgets.slint";
+import { Select } from "widgets.slint";
 import { Pal } from "theme.slint";
 import { Data } from "data.slint";
 
@@ -31,10 +32,10 @@ export component FormDialog inherits Rectangle {
                             placeholder-text: f.hint;
                             edited(t) => { Data.form-edit(i, t); }
                         }
-                        if f.kind == 1: ComboBox {
+                        if f.kind == 1: Select {
                             model: f.options;
                             current-index: f.index;
-                            selected(v) => { Data.form-combo(i, self.current-index); }
+                            selected(v) => { Data.form-combo(i, v); }
                         }
                         if f.kind == 2: CheckBox {
                             text: f.label;
