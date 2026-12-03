@@ -319,12 +319,12 @@ export function PickerHost() {
                 <View style={{ position: 'absolute', left: 0, top: 10, bottom: 10, width: 3, borderRadius: 2,
                   backgroundColor: p.tint, opacity: 0.5 }} />
               ) : null}
-              {optionContent(option)}
               {draggable ? (
                 <View accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
                   <SymbolView name={{ ios: 'line.3.horizontal', android: 'drag_handle' }} size={18} tintColor={p.textSecondary} />
                 </View>
               ) : null}
+              {optionContent(option)}
               {open !== undefined && !option.alwaysExpanded ? (
                 <SymbolView name={open ? { ios: 'chevron.down', android: 'expand_more' } :
                   { ios: 'chevron.right', android: 'chevron_right' }} size={16} tintColor={p.textSecondary} />
