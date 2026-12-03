@@ -33,6 +33,7 @@ jobs:
         with:
           bun-version-file: .bun-version
       - run: bun install --frozen-lockfile
+        working-directory: apps/mobile
       - run: bunx tsc --noEmit
         working-directory: apps/mobile
       - name: Build the Rust library for the simulator
