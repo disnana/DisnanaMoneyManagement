@@ -50,7 +50,7 @@ jobs:
         run: |
           set -euo pipefail
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
-            'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'emulator' 'system-images;android-29;default;x86_64'
+            'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
           rustup toolchain install 1.85.1 --profile minimal
           export RUSTUP_TOOLCHAIN=1.85.1
           rustup target add aarch64-linux-android x86_64-linux-android
@@ -121,28 +121,54 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Mane-Rust-Android-emulator
+          path: ${{ runner.temp }}/mane-apks/Mane-Rust-x86_64-test.apk
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  smoke:
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: Mane-Rust-Android-emulator
+          path: ${{ runner.temp }}/mane-apks
       - name: Exercise offline Android 10 with both search engines
         shell: bash
         run: |
           set -euo pipefail
           sudo chmod a+rw /dev/kvm
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          "$sdk/sdkmanager" --install 'platform-tools' 'build-tools;36.0.0' 'emulator' 'system-images;android-29;default;x86_64'
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb start-server
+          adb devices -l
           export ANDROID_AVD_HOME="$RUNNER_TEMP/mane-avd"
           mkdir -p "$ANDROID_AVD_HOME"
           printf 'no\n' | "$sdk/avdmanager" create avd --force --name mane_api29 \
             --path "$ANDROID_AVD_HOME/mane_api29.avd" \
             --package 'system-images;android-29;default;x86_64'
           "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx mane_api29
-          "$ANDROID_HOME/emulator/emulator" -avd mane_api29 -no-window -noaudio -no-boot-anim \
+          "$ANDROID_HOME/emulator/emulator" -avd mane_api29 -port 5554 -no-window -noaudio -no-boot-anim \
             -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/mane-emulator.log" 2>&1 &
           emulator_pid=$!
-          trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
+          serial=emulator-5554
+          trap 'adb -s emulator-5554 emu kill >/dev/null 2>&1 || true' EXIT
           for ((attempt=0; attempt<120; attempt++)); do
             if ! kill -0 "$emulator_pid" 2>/dev/null; then
-              cat "$RUNNER_TEMP/mane-emulator.log" >&2
+              adb devices -l >&2
+            cat "$RUNNER_TEMP/mane-emulator.log" >&2
               exit 1
             fi
-            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then
+            if [[ "$(adb -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then
               break
             fi
             sleep 2
@@ -151,18 +177,16 @@ jobs:
             cat "$RUNNER_TEMP/mane-emulator.log" >&2
             exit 1
           fi
-          adb shell input keyevent 82
-          adb logcat -c
-          serial="$(adb devices | awk '/^emulator-/ && $2 == "device" {print $1}')"
-          test -n "$serial"
-          if ! python3 ../../tools/expo-rust-performance/android-smoke.py \
+          adb -s "$serial" shell input keyevent 82
+          adb -s "$serial" logcat -c
+          if ! python3 tools/expo-rust-performance/android-smoke.py \
             --serial "$serial" --apk "$RUNNER_TEMP/mane-apks/Mane-Rust-x86_64-test.apk" \
             > "$RUNNER_TEMP/mane-search-results.json"; then
-            adb logcat -d -s AndroidRuntime ReactNativeJS > "$RUNNER_TEMP/mane-launch.log" || true
+            adb -s "$serial" logcat -d -s AndroidRuntime ReactNativeJS > "$RUNNER_TEMP/mane-launch.log" || true
             exit 1
           fi
           cat "$RUNNER_TEMP/mane-search-results.json"
-          adb logcat -d -s AndroidRuntime ReactNativeJS > "$RUNNER_TEMP/mane-launch.log"
+          adb -s "$serial" logcat -d -s AndroidRuntime ReactNativeJS > "$RUNNER_TEMP/mane-launch.log"
           if grep -E 'FATAL EXCEPTION|Unable to load script|com.facebook.react.common.JavascriptException' "$RUNNER_TEMP/mane-launch.log"; then exit 1; fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: failure()
