@@ -23,7 +23,7 @@ export function useRustTransactionSearch(
   const rustSearchEnabled = useRustSearchEnabled();
   const enabled = rustFinanceAvailable && rustSearchEnabled && Boolean(query) && rows.length >= minimumIndexedRows;
   const [built, setBuilt] = useState<IndexState>();
-  const [latest, setLatest] = useState<{ index: RustFinanceIndex; matches: readonly Transaction[] | null }>();
+  const [latest, setLatest] = useState<{ index: RustFinanceIndex; query: string; matches: readonly Transaction[] | null }>();
   const active = enabled && built && built.rows === rows && built.categories === categories && built.names === names
     ? built.index : undefined;
 
@@ -62,15 +62,17 @@ export function useRustTransactionSearch(
       if (canceled) return;
       const matches = positions?.map((i) => rows[i]) ?? null;
       if (matches) recordSearchTiming('rustSearch', rows.length, finishSearchTiming(timing));
-      setLatest({ index: active, matches });
+      setLatest({ index: active, query, matches });
     }).catch(() => {
-      if (!canceled) setLatest({ index: active, matches: null });
+      if (!canceled) setLatest({ index: active, query, matches: null });
     });
     return () => { canceled = true; };
   }, [active, query, rows]);
 
   const result = useMemo(() => {
-    if (active && latest?.index === active && latest.matches) return { rows: latest.matches };
+    if (active && latest?.index === active && latest.query === query && latest.matches) {
+      return { rows: latest.matches };
+    }
     const start = query ? startSearchTiming() : undefined;
     return { rows: fallback(rows, query), timing: finishSearchTiming(start), rowCount: rows.length };
   }, [active, latest, fallback, rows, query]);
