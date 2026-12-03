@@ -4,7 +4,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 import { inspectLocalImage } from './localImageFiles';
 
-export const transactionAttachmentsAvailable = Platform.OS === 'android';
+export const transactionAttachmentsAvailable = Platform.OS === 'android' || Platform.OS === 'ios';
 export const transactionAttachmentLimit = 4;
 export const transactionAttachmentMaxBytes = 8 * 1024 * 1024;
 
