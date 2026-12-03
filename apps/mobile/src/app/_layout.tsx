@@ -108,7 +108,7 @@ export default function RootLayout() {
           {(['category-editor', 'category-detail'] as const).map((name) => (
             <Stack.Screen key={name} name={name} options={{ ...detailOptions, ...settingsTransition }} />
           ))}
-          {(['planning/savings-editor', 'budget-editor', 'purchase-editor', 'purchase-compare', 'purchase-confirm', 'planning', 'search', 'transaction-attachments'] as const).map((name) => (
+          {(['planning/savings-editor', 'budget-editor', 'purchase-editor', 'purchase-compare', 'purchase-confirm', 'planning', 'search', 'transaction-detail', 'transaction-attachments'] as const).map((name) => (
             <Stack.Screen key={name} name={name} options={detailOptions} />
           ))}
           <Stack.Screen name="receipt-review" options={{ headerShown: false }} />

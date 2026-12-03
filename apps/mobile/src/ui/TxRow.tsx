@@ -12,7 +12,7 @@ import { transactionAttachmentsAvailable } from '@/lib/transactionAttachments';
 import { DeleteDialog } from '@/ui/DeleteDialog';
 import { Row } from '@/ui/kit';
 
-/** One transaction row. Tap = edit, long-press = action list (native action sheet on iOS). */
+/** One transaction row. Tap = details, long-press = action menu. */
 export function TxRow({ tx, showDate, showMemo }: { tx: Transaction; showDate?: boolean; showMemo?: boolean }) {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const p = usePalette();
@@ -51,7 +51,7 @@ export function TxRow({ tx, showDate, showMemo }: { tx: Transaction; showDate?: 
         detail={[pointDetail, memo].filter(Boolean).join('\n') || undefined}
         right={tx.amount === 0 ? formatJPY(0) : formatSignedJPY(tx.amount, tx.type)}
         rightColor={tx.amount === 0 || tx.type === 'income' ? p.income : tx.type === 'expense' ? p.danger : p.text}
-        onPress={() => router.push({ pathname: '/add', params: { id: tx.id } })}
+        onPress={() => router.push({ pathname: '/transaction-detail', params: { id: tx.id } })}
         onLongPress={onLongPress}
       />
       {deleteOpen ? (
