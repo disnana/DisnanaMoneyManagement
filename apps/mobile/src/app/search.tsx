@@ -7,6 +7,7 @@ import type { Transaction, TransactionType } from '@dmm/core/types/finance';
 import { formatFullDate, formatMonthLabel, getTodayString, shiftMonth } from '@dmm/core/utils/format';
 import { pickOne } from '@/lib/pick';
 import { useFinance } from '@/lib/store';
+import { useRustTransactionSearch } from '@/lib/useRustTransactionSearch';
 import { usePalette } from '@/lib/theme';
 import { Group, Row, Segmented } from '@/ui/kit';
 import { LedgerPicker } from '@/ui/LedgerPicker';
@@ -59,8 +60,11 @@ export default function SearchTransactions() {
       (!from || tx.date >= from) && (!through || tx.date <= through)
     );
   }, [visibleState.transactions, type, monthFilter, from, through, validRange]);
-  const results = validRange && (searchTerm || type !== 'all' || period !== 'all')
-    ? search(candidates, searchTerm) : noResults;
+  const showResults = validRange && Boolean(searchTerm || type !== 'all' || period !== 'all');
+  const results = useRustTransactionSearch(
+    showResults ? candidates : noResults, visibleState.customCategories,
+    accountNameMap, showResults ? searchTerm : '', search,
+  );
 
   return (
     <>

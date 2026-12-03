@@ -1,0 +1,19 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.manefinance'
+version = '0.1.0'
+
+android {
+  namespace 'expo.modules.manefinance'
+}
+
+tasks.named('preBuild').configure {
+  doFirst {
+    if (fileTree('src/main/jniLibs').matching { include '**/libmane_finance.so' }.isEmpty()) {
+      throw new GradleException('Build the Rust libraries with modules/mane-finance/build-native.sh android before building the development app.')
+    }
+  }
+}

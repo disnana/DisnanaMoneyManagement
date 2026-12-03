@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["ManeFinanceModule"], "podspecPath": "ios/ManeFinance.podspec" },
+  "android": { "modules": ["expo.modules.manefinance.ManeFinanceModule"] }
+}

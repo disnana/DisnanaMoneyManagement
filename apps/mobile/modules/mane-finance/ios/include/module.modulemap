@@ -1,0 +1,4 @@
+module ManeFinanceCore {
+  header "ManeFinanceCore.h"
+  export *
+}
