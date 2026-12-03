@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react';
 import { Image } from 'expo-image';
 import { AppState, Pressable, StyleSheet, useWindowDimensions } from 'react-native';
 
-const durationMs = 1967;
-const loadDeadlineMs = 2500;
+const durationMs = 2283;
+const loadDeadlineMs = durationMs + 550;
+const artwork = { left: 119, top: 374, width: 241, height: 226 } as const;
 
 type LaunchMotionProps = {
   dark: boolean;
@@ -18,10 +19,10 @@ export function LaunchMotion({ dark, background, onDismiss }: LaunchMotionProps)
   const scale = Math.min(width / 480, height / 1040);
   const art = {
     position: 'absolute' as const,
-    left: (width - 480 * scale) / 2 + 112 * scale,
-    top: (height - 1040 * scale) / 2 + 376 * scale,
-    width: 240 * scale,
-    height: 226 * scale,
+    left: (width - 480 * scale) / 2 + artwork.left * scale,
+    top: (height - 1040 * scale) / 2 + artwork.top * scale,
+    width: artwork.width * scale,
+    height: artwork.height * scale,
   };
 
   useEffect(() => {
