@@ -2,8 +2,9 @@ import { useSyncExternalStore } from 'react';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 import { Platform } from 'react-native';
 
-export const developerSettingsAvailable = __DEV__ && Platform.OS !== 'web' &&
-  Constants.executionEnvironment !== ExecutionEnvironment.StoreClient;
+export const developerSettingsAvailable = Platform.OS !== 'web' &&
+  Constants.executionEnvironment !== ExecutionEnvironment.StoreClient &&
+  (__DEV__ || Constants.expoConfig?.extra?.maneRustDiagnostics === true);
 
 const logLimit = 30;
 const tabNames = { home: 'ホーム', transactions: '取引', analytics: '分析', accounts: '口座' };
