@@ -203,6 +203,9 @@ export function PickerHost() {
     </>
   );
   const dropEnabled = !!req.onDrop && !normalized;
+  const showDropHint = dropEnabled && !draft && req.options.some(
+    (option) => option.draggable || option.children?.some((child) => child.draggable),
+  );
   const dropActions = req.onDrop ? req.options.filter((option) => option.children).map((option) => ({
     name: option.id, label: option.alwaysExpanded ? 'フォルダから出す' : `${option.label}へ移動`,
   })) : [];
@@ -263,6 +266,11 @@ export function PickerHost() {
           style={{ minHeight: 44, paddingHorizontal: 14, marginHorizontal: 16, marginBottom: 8,
             borderRadius: 12, backgroundColor: p.fill, color: p.text, fontSize: 15 }} />
       ) : null}
+      {showDropHint ? (
+        <Text style={{ marginHorizontal: 20, marginBottom: 8, color: p.textSecondary, fontSize: 13 }}>
+          三本線を長押しして、フォルダへドラッグ
+        </Text>
+      ) : null}
       <Animated.ScrollView ref={dropEnabled ? drop.scrollRef : undefined} onScroll={dropEnabled ? drop.onScroll : undefined}
         onContentSizeChange={dropEnabled ? drop.onContentSizeChange : undefined} scrollEventThrottle={dropEnabled ? 16 : undefined}
         removeClippedSubviews={dropEnabled ? false : undefined}
@@ -282,11 +290,12 @@ export function PickerHost() {
               return updated.length === current.length ? updated : current;
             })} />
         ) : rows.length > 0 ? rows.map(({ option, nested, open }, index) => {
+          const draggable = dropEnabled && option.draggable;
           const content = <>
             {divided && index > 0 ? <View style={{ height: StyleSheet.hairlineWidth, marginHorizontal: 10, backgroundColor: divider }} /> : null}
             <Pressable accessibilityRole="button"
               accessibilityState={{ selected: option.selected, expanded: option.alwaysExpanded ? undefined : open }}
-              accessibilityHint={option.draggable && dropEnabled ? '長押ししてフォルダへドラッグ' : undefined}
+              accessibilityHint={draggable ? '長押ししてフォルダへドラッグ' : undefined}
               accessibilityActions={option.draggable ? dropActions : undefined}
               onAccessibilityAction={option.draggable ? ({ nativeEvent }) => dropOption(option.id, nativeEvent.actionName) : undefined}
               aria-pressed={divided ? Boolean(option.selected) : undefined}
@@ -311,6 +320,11 @@ export function PickerHost() {
                   backgroundColor: p.tint, opacity: 0.5 }} />
               ) : null}
               {optionContent(option)}
+              {draggable ? (
+                <View accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+                  <SymbolView name={{ ios: 'line.3.horizontal', android: 'drag_handle' }} size={18} tintColor={p.textSecondary} />
+                </View>
+              ) : null}
               {open !== undefined && !option.alwaysExpanded ? (
                 <SymbolView name={open ? { ios: 'chevron.down', android: 'expand_more' } :
                   { ios: 'chevron.right', android: 'chevron_right' }} size={16} tintColor={p.textSecondary} />
@@ -318,7 +332,7 @@ export function PickerHost() {
             </Pressable>
           </>;
           if (dropEnabled && option.children) return <PickerDropTarget key={option.id} id={option.id} drop={drop}>{content}</PickerDropTarget>;
-          if (dropEnabled && option.draggable) return <PickerDraggableRow key={option.id} id={option.id} drop={drop}>{content}</PickerDraggableRow>;
+          if (draggable) return <PickerDraggableRow key={option.id} id={option.id} drop={drop}>{content}</PickerDraggableRow>;
           return <View key={option.id}>{content}</View>;
         }) : (
           <Text style={{ padding: 16, color: p.textSecondary }}>一致する候補がありません</Text>
