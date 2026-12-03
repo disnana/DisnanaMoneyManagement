@@ -13,6 +13,8 @@ import { categoryIcon } from '@/lib/categoryIcons';
 import { ledgerColor, ledgerIcon } from '@/lib/ledgerAppearance';
 import { useLedgerPicker } from '@/lib/ledgerPicker';
 import { useCategoryPicker } from '@/lib/categoryPicker';
+import { useTransactionAttachmentDraft } from '@/lib/useTransactionAttachmentDraft';
+import { transactionAttachmentLimit, transactionAttachmentsAvailable } from '@/lib/transactionAttachments';
 import { useAppReducedMotion } from '@/lib/motionPref';
 import { useFinance } from '@/lib/store';
 import { closeEditor, useFinanceSubmit } from '@/lib/useFinanceSubmit';
@@ -23,7 +25,7 @@ import type { ReceiptATMDirection } from '@/lib/androidReceiptClient';
 import { clearReceiptImport, getReceiptImport, receiptATMAccounts, RECEIPT_ATM_DIRECTION_LABELS } from '@/lib/receiptImport';
 import { success, tick } from '@/lib/haptics';
 import { KEYBOARD_ACCESSORY_ID } from '@/ui/KeyboardDone';
-import { Group, IconBadge, Segmented } from '@/ui/kit';
+import { Group, IconBadge, Row, Segmented } from '@/ui/kit';
 import { DeleteDialog } from '@/ui/DeleteDialog';
 import { CardHeader, CardSurface } from '@/ui/CardSurface';
 import { FormScrollView } from '@/ui/FormScrollView';
@@ -65,8 +67,9 @@ export default function AddScreen() {
   }>();
   const { id } = params;
   const submit = useFinanceSubmit();
+  const attachments = useTransactionAttachmentDraft();
   const lastContinuedAmount = useRef('');
-  const { state, visibleState, ledgers, activeLedger, addTransaction, addTransactionsBatch, updateTransaction,
+  const { state, visibleState, ledgers, activeLedger, addTransactionWithId, addTransactionsBatch, updateTransaction,
     deleteTransaction, reorderAccounts, showSavedTransaction } = useFinance();
   const accountsById = useMemo(() => new Map(state.accounts.map((a) => [a.id, a])), [state.accounts]);
   const editing = useMemo(() => (id ? state.transactions.find((t) => t.id === id) : undefined), [id, state.transactions]);
@@ -83,6 +86,7 @@ export default function AddScreen() {
   const [receiptDraft] = useState(() => receiptImportId ? getReceiptImport(receiptImportId) : undefined);
   const atmDraft = receiptDraft?.mode === 'atm_transfer' ? receiptDraft : undefined;
   const receiptEntries = receiptDraft?.mode === 'items' ? receiptDraft.entries : undefined;
+  const showAttachmentDraft = transactionAttachmentsAvailable && !id && !receiptDraft;
   const [receiptCategories, setReceiptCategories] = useState<Record<number, string>>({});
 
   const [type, setType] = useState<TransactionType>(editing?.type ?? (paymentMonth || atmDraft ? 'transfer' : 'expense'));
@@ -269,7 +273,13 @@ export default function AddScreen() {
           : undefined,
     };
     const continuing = keepOpen && !editing && !receiptDraft;
+    let failedAttachments = 0;
     const saved = await submit(async () => {
+      if (showAttachmentDraft) {
+        const { id: transactionId, failed } = await attachments.save(() => addTransactionWithId(payload));
+        failedAttachments = failed;
+        return transactionId;
+      }
       const result = receiptEntries ? await addTransactionsBatch(receiptEntries.map((item, index) => {
         const itemCategoryId = receiptCategories[index] ?? categoryId;
         return {
@@ -277,13 +287,16 @@ export default function AddScreen() {
           accountingSubject: isBusiness
             ? subject || getCategoryById(itemCategoryId, customCategories).defaultAccountingSubject : undefined,
         };
-      })) : editing ? await updateTransaction(editing.id, payload) : await addTransaction(payload);
+      })) : editing ? await updateTransaction(editing.id, payload) : await addTransactionWithId(payload);
       if (result && receiptImportId) clearReceiptImport(receiptImportId);
       return result;
     }, continuing ? 'stay' : 'leave');
     if (!saved) return;
     showSavedTransaction(date, type, ledger.id);
     success();
+    if (failedAttachments > 0) {
+      Alert.alert('取引は登録されました', `${failedAttachments}枚の画像を保存できませんでした。取引履歴の「添付画像」から追加し直せます。`);
+    }
     if (continuing) {
       lastContinuedAmount.current = amount;
       setAmount((current) => current === amount ? '' : current);
@@ -664,6 +677,18 @@ export default function AddScreen() {
               <TransactionInput label="立て替えた相手" icon={{ ios: 'person', android: 'person' }} optional
                 value={advanceFor} onChangeText={setAdvanceFor} placeholder="例：田中さん" />
             ) : null}
+          </Group>
+        ) : null}
+
+        {showAttachmentDraft ? (
+          <Group>
+            <Row title={attachments.busy ? '画像を読み込み中' : '画像を添付'}
+              icon={{ ios: 'paperclip', android: 'attach_file' }}
+              right={`${attachments.images.length} / ${transactionAttachmentLimit}`}
+              onPress={!attachments.busy && attachments.images.length < transactionAttachmentLimit ? attachments.select : undefined} />
+            {attachments.images.map((image) => (
+              <Row key={image.uri} title={image.name} right="外す" onPress={() => attachments.remove(image.uri)} />
+            ))}
           </Group>
         ) : null}
 

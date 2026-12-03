@@ -13,13 +13,14 @@ export function isPaymentCard(account: Account) {
   return account.type === 'credit' || account.type === 'debit';
 }
 
-export function AccountSummaryRow({ account, balance, bill, linkedBank, sorting = false, onPress }: {
+export function AccountSummaryRow({ account, balance, bill, linkedBank, sorting = false, onPress, onLongPress }: {
   account: Account;
   balance: number;
   bill?: { label: string; remaining: number; warning?: string };
   linkedBank?: Account;
   sorting?: boolean;
   onPress?: () => void;
+  onLongPress?: () => void;
 }) {
   const p = usePalette();
   const { type, name, institution } = account;
@@ -56,7 +57,11 @@ export function AccountSummaryRow({ account, balance, bill, linkedBank, sorting 
 
   return sorting
     ? <View style={rowStyle}>{content}</View>
-    : <Pressable accessibilityRole="button" onPress={onPress}
+    : <Pressable accessibilityRole="button" onPress={onPress} onLongPress={onLongPress}
+        accessibilityActions={onLongPress ? [{ name: 'longpress', label: '操作メニュー' }] : undefined}
+        onAccessibilityAction={onLongPress ? ({ nativeEvent }) => {
+          if (nativeEvent.actionName === 'longpress') onLongPress();
+        } : undefined}
         style={({ pressed }) => [rowStyle, { backgroundColor: pressed ? p.fill : p.card }]}>{content}</Pressable>;
 }
 

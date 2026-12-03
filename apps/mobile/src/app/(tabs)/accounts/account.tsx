@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Alert, Switch, Text, View, type TextStyle } from 'react-native';
+import { Alert, Text, type TextStyle } from 'react-native';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { ACCOUNT_TYPE_LABELS } from '@dmm/core/data/categories';
+import { accountDeletionBlock } from '@dmm/core/store/finance';
 import type { Account, AccountType } from '@dmm/core/types/finance';
 import { ACCOUNT_ICONS } from '@/lib/accountIcons';
 import { ledgerColor, ledgerIcon } from '@/lib/ledgerAppearance';
@@ -12,6 +13,7 @@ import { closeEditor, useFinanceSubmit } from '@/lib/useFinanceSubmit';
 import { usePalette } from '@/lib/theme';
 import { DeleteDialog } from '@/ui/DeleteDialog';
 import { HeaderAction } from '@/ui/HeaderAction';
+import { SettingsSwitchRow } from '@/ui/SettingsSwitchRow';
 import { TransactionInput } from '@/ui/TransactionForm';
 import { Group, Row, Screen } from '@/ui/kit';
 
@@ -33,7 +35,7 @@ export default function AccountEditor() {
   const [negativeBalance, setNegativeBalance] = useState((editing?.initialBalance ?? 0) < 0);
   const [ledgerId, setLedgerId] = useState<string | undefined>(editing?.ledgerId ?? activeLedger?.id);
   const ledger = ledgers.find((l) => l.id === ledgerId);
-  const used = editing ? state.transactions.some((tx) => tx.accountId === editing.id || tx.toAccountId === editing.id) : false;
+  const deletionBlock = editing ? accountDeletionBlock(state, editing.id) : undefined;
   const inputSurface: TextStyle = {
     backgroundColor: p.fill, borderRadius: 10, marginTop: 4, minHeight: 44, paddingHorizontal: 10,
   };
@@ -86,11 +88,7 @@ export default function AccountEditor() {
                   if (/^\s*[-−]\s*[0-9]/.test(normalized)) setNegativeBalance(true);
                   setBalance(normalized.replace(/[^0-9]/g, '').slice(0, 13));
                 }} />
-              <View style={{ paddingHorizontal: 16, minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                <Text style={{ color: p.textSecondary, fontSize: 14 }}>開始残高をマイナスにする</Text>
-                <Switch accessibilityLabel="開始残高をマイナスにする"
-                  value={negativeBalance} onValueChange={setNegativeBalance} trackColor={{ true: p.tint }} />
-              </View>
+              <SettingsSwitchRow title="開始残高をマイナスにする" checked={negativeBalance} onChange={setNegativeBalance} />
               <Row title="家計グループ" right={ledger?.name ?? '選択'} chevron icon={ledger ? ledgerIcon(ledger) : undefined} iconColor={ledgerColor(ledger)}
                 onPress={async () => {
                   const choice = await pickLedger(ledgerId);
@@ -102,14 +100,14 @@ export default function AccountEditor() {
             </Text>
             {editing ? (
               <Group>
-                <Row title="この口座を削除" subtitle={used ? '取引が記録されている口座は削除できません' : undefined}
-                  rightColor={p.danger} onPress={used ? () => Alert.alert('削除できません', 'この口座には取引が記録されています。') : remove} />
+                <Row title="この口座を削除" subtitle={deletionBlock}
+                  rightColor={p.danger} onPress={deletionBlock ? () => Alert.alert('削除できません', deletionBlock) : remove} />
               </Group>
             ) : null}
           </>
         )}
       </Screen>
-      <DeleteDialog visible={deleteOpen && Boolean(editing) && !used} heading="口座を削除しますか？" title={editing?.name}
+      <DeleteDialog visible={deleteOpen && Boolean(editing) && !deletionBlock} heading="口座を削除しますか？" title={editing?.name}
         onCancel={() => setDeleteOpen(false)} onDelete={async () => {
           if (!editing || !await submit(() => deleteAccount(editing.id))) return;
           setDeleteOpen(false);

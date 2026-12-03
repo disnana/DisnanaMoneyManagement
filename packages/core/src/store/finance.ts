@@ -91,6 +91,19 @@ const writeFailed = '家計データを保存できませんでした。空き�
 
 class FinanceInputError extends Error {}
 
+export function accountDeletionBlock(state: FinanceState, id: string): string | undefined {
+  if (state.transactions.some((row) => row.accountId === id || row.toAccountId === id || row.monemySource?.accountId === id)) {
+    return 'この口座・カードには取引が記録されています。';
+  }
+  if (state.accounts.some((account) => account.linkedBankAccountId === id)) {
+    return 'この口座はカードの引落口座に設定されています。';
+  }
+  if (state.recurringItems.some((item) => item.accountId === id) ||
+    state.purchaseCandidates?.some((item) => item.accountId === id)) {
+    return 'この口座・カードは定期取引または購入予定で使われています。';
+  }
+}
+
 /** All mutations, including compound transactions, are published to React only after their write commits. */
 export function createFinanceStoreHook(react: ReactHooks, storage: FinanceStorage, emptyState = createEmptyFinanceState) {
   const { useState, useMemo, useCallback, useRef } = react;
@@ -151,13 +164,16 @@ export function createFinanceStoreHook(react: ReactHooks, storage: FinanceStorag
     return map;
   }, [state.accounts]);
 
-  const addTransaction = useCallback((tx: Omit<Transaction, 'id'>) => {
+  const addTransactionWithId = useCallback(async (tx: Omit<Transaction, 'id'>) => {
     const id = `tx_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    return setState((prev) => ({
+    const saved = await setState((prev) => ({
       ...prev,
       transactions: [{ ...tx, id }, ...prev.transactions],
     }), id);
-  }, []);
+    return saved ? id : null;
+  }, [setState]);
+  const addTransaction = useCallback(async (tx: Omit<Transaction, 'id'>) =>
+    (await addTransactionWithId(tx)) !== null, [addTransactionWithId]);
 
   const addTransactionsBatch = useCallback((items: Omit<Transaction, 'id'>[]) => {
     const now = Date.now();
@@ -223,10 +239,11 @@ export function createFinanceStoreHook(react: ReactHooks, storage: FinanceStorag
   );
 
   const deleteAccount = useCallback((id: string) => {
-    return setState((prev) => ({
-      ...prev,
-      accounts: prev.accounts.filter((acc) => acc.id !== id),
-    }));
+    return setState((prev) => {
+      const blocked = accountDeletionBlock(prev, id);
+      if (blocked) throw new FinanceInputError(blocked);
+      return { ...prev, accounts: prev.accounts.filter((acc) => acc.id !== id) };
+    });
   }, []);
 
   const setConfirmedCardBilling = useCallback((id: string, month: string, amount?: number) => {
@@ -482,6 +499,7 @@ export function createFinanceStoreHook(react: ReactHooks, storage: FinanceStorag
     totalAssets,
     accountNameMap,
     addTransaction,
+    addTransactionWithId,
     addTransactionsBatch,
     updateTransaction,
     deleteTransaction,

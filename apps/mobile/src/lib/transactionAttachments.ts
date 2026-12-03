@@ -33,12 +33,12 @@ export function listTransactionAttachments(id: string): TransactionAttachment[] 
     .sort((left, right) => right.name.localeCompare(left.name));
 }
 
-export async function attachTransactionImage(id: string, uri: string, canAttach: () => boolean): Promise<void> {
+export async function attachTransactionImage(id: string, uri: string, canAttach: () => boolean): Promise<boolean> {
   const active = () => committedTransactions?.some((row) => row.id === id) && canAttach();
-  if (!transactionAttachmentsAvailable || !active()) return;
+  if (!transactionAttachmentsAvailable || !active()) return false;
   const directory = directoryFor(id);
   const key = directory.name;
-  if (pendingWrites.has(key)) return;
+  if (pendingWrites.has(key)) return false;
   pendingWrites.add(key);
   let incomplete: File | undefined;
   try {
@@ -49,7 +49,7 @@ export async function attachTransactionImage(id: string, uri: string, canAttach:
     if (source.size > transactionAttachmentMaxBytes) throw new Error('8 MB以下の画像を選んでください。');
     const { type, bytes } = await inspectLocalImage(uri);
     if (bytes > transactionAttachmentMaxBytes) throw new Error('8 MB以下の画像を選んでください。');
-    if (!active()) return;
+    if (!active()) return false;
 
     directory.create({ intermediates: true, idempotent: true });
     const nonce = Math.random().toString(36).slice(2, 12).padEnd(10, '0');
@@ -59,11 +59,12 @@ export async function attachTransactionImage(id: string, uri: string, canAttach:
     if (destination.exists || marker.exists) throw new Error('画像を保存できませんでした。');
     incomplete = destination;
     await source.copy(incomplete);
-    if (!active()) return;
+    if (!active()) return false;
     if (!incomplete.exists || incomplete.size !== bytes) throw new Error('画像を保存できませんでした。');
     // The marker publishes the image only after the copy finishes, including on Android releases without atomic rename.
     marker.create();
     incomplete = undefined;
+    return true;
   } finally {
     try {
       if (incomplete?.exists) incomplete.delete();
