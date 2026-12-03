@@ -4,13 +4,18 @@ on:
   workflow_dispatch:
   push:
     branches: [research/expo-rust-performance]
-    paths: ['.github/workflows/expo-rust-android-apk.yml']
+    paths:
+      - '.github/workflows/expo-rust-android-apk.yml'
+      - 'apps/mobile/src/app/search.tsx'
+      - 'apps/mobile/src/lib/useRustTransactionSearch.ts'
+      - 'apps/mobile/modules/mane-finance/**'
+      - 'tools/expo-rust-performance/android-smoke.py'
 
 permissions:
   contents: read
 
 concurrency:
-  group: expo-rust-android-apk
+  group: expo-rust-android-apk-${{ github.sha }}
   cancel-in-progress: true
 
 jobs:
