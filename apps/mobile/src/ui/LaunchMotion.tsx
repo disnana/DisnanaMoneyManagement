@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react';
 import { Image } from 'expo-image';
 import { AppState, Pressable, StyleSheet, useWindowDimensions } from 'react-native';
 
-const durationMs = 2667;
+const durationMs = 2000;
 const loadDeadlineMs = durationMs + 550;
-const artwork = { left: 119, top: 377, width: 241, height: 217 } as const;
+const artwork = { left: 119, top: 378, width: 241, height: 216 } as const;
 
 type LaunchMotionProps = {
   dark: boolean;
