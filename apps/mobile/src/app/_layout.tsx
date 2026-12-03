@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider, useRootNavigationState, useSegments, type NativeStackNavigationOptions } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import * as SystemUI from 'expo-system-ui';
@@ -9,6 +9,8 @@ import { AndroidKeyboardProvider } from '@/ui/AndroidKeyboardProvider';
 import { PickerHost } from '@/lib/pick';
 import { KeyboardDone } from '@/ui/KeyboardDone';
 import { LockGate } from '@/ui/LockGate';
+import { useLockEnabled } from '@/lib/appLock';
+import { LaunchMotion } from '@/ui/LaunchMotion';
 import { androidSettingsTransition, useAppReducedMotion } from '@/lib/motionPref';
 import { usePalette } from '@/lib/theme';
 import { accountAvailable, refreshAndroidAccount, restoreAndroidAccount, useAndroidAccount } from '@/lib/androidAccount';
@@ -51,6 +53,10 @@ export default function RootLayout() {
   const scheme = useThemeColorScheme();
   const p = usePalette();
   const reduceMotion = useAppReducedMotion();
+  const lockEnabled = useLockEnabled();
+  const [launchVisible, setLaunchVisible] = useState(() => Platform.OS !== 'web' && !reduceMotion && !lockEnabled);
+  const dismissLaunch = useCallback(() => setLaunchVisible(false), []);
+  const showLaunchMotion = launchVisible && !reduceMotion && !lockEnabled;
   const root = useRootNavigationState();
   const segments: readonly string[] = useSegments();
   const [section, screen] = segments;
@@ -134,6 +140,7 @@ export default function RootLayout() {
     </ThemeProvider>
     </LockGate>
     </AndroidKeyboardProvider>
+    {showLaunchMotion ? <LaunchMotion dark={scheme === 'dark'} background={p.bg} onDismiss={dismissLaunch} /> : null}
     </GestureHandlerRootView>
   );
 }
