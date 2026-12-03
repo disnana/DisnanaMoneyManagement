@@ -359,10 +359,11 @@ export function PickerHost() {
   const actions = compactActions ? (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaView style={{ flex: 1, justifyContent: 'center', alignItems: 'center',
-        paddingHorizontal: 20, backgroundColor: 'rgba(0,0,0,0.42)' }}>
+        paddingHorizontal: 20, backgroundColor: 'rgba(0,0,0,0.62)' }}>
         <Pressable accessibilityLabel="選択を閉じる" onPress={() => close(null)} style={StyleSheet.absoluteFill} />
         <View accessibilityViewIsModal style={{ width: '100%', maxWidth: 360, maxHeight: height * 0.76,
-          flexShrink: 1, backgroundColor: p.card, borderRadius: 24, overflow: 'hidden' }}>
+          flexShrink: 1, backgroundColor: p.card, borderRadius: 24,
+          borderWidth: 1, borderColor: p.outline, overflow: 'hidden' }}>
           {content}
         </View>
       </SafeAreaView>
