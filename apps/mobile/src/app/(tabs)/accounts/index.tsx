@@ -37,9 +37,9 @@ export default function Accounts() {
   const accountActions = async (account: Account) => {
     const card = isPaymentCard(account);
     const action = await pickOne(account.name, [
-      { id: 'edit', label: '編集' },
-      { id: 'delete', label: '削除', destructive: true },
-    ]);
+      { id: 'edit', label: '編集', icon: { ios: 'pencil', android: 'edit' } },
+      { id: 'delete', label: '削除', icon: { ios: 'trash', android: 'delete' }, destructive: true },
+    ], { layout: 'actions' });
     if (action === 'edit') {
       router.push({ pathname: card ? '/accounts/card' : '/accounts/account', params: { id: account.id } });
     } else if (action === 'delete') {

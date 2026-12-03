@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert } from 'react-native';
-import * as DocumentPicker from 'expo-document-picker';
-import { inspectLocalImage, removeCachedImage } from './localImageFiles';
-import { attachTransactionImage, transactionAttachmentLimit, transactionAttachmentMaxBytes } from './transactionAttachments';
+import { pickTransactionImage } from './pickTransactionImage';
+import { removeCachedImage } from './localImageFiles';
+import { attachTransactionImage, transactionAttachmentLimit } from './transactionAttachments';
 
 type DraftImage = { name: string; uri: string };
 
@@ -28,21 +28,14 @@ export function useTransactionAttachmentDraft() {
     setBusy(true);
     let temporaryURI: string | undefined;
     try {
-      const result = await DocumentPicker.getDocumentAsync({
-        type: ['image/jpeg', 'image/png'], copyToCacheDirectory: true,
-      });
-      if (result.canceled) return;
-      const asset = result.assets[0];
-      temporaryURI = asset?.uri;
-      if (!asset || !live.current) return;
-      const { bytes } = await inspectLocalImage(asset.uri);
-      if (bytes > transactionAttachmentMaxBytes) throw new Error('画像の容量超過');
-      if (!live.current) return;
-      current.current = [...current.current, { name: asset.name, uri: asset.uri }];
+      const image = await pickTransactionImage();
+      temporaryURI = image?.uri;
+      if (!image || !live.current) return;
+      current.current = [...current.current, image];
       temporaryURI = undefined;
       setImages(current.current);
-    } catch {
-      if (live.current) Alert.alert('画像を追加できませんでした', '8 MB以下のJPEG・PNG画像を選んでください。');
+    } catch (error) {
+      if (live.current) Alert.alert('画像を追加できませんでした', error instanceof Error ? error.message : undefined);
     } finally {
       if (temporaryURI) removeCachedImage(temporaryURI);
       picking.current = false;

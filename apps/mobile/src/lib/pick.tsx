@@ -28,7 +28,7 @@ export interface PickOption {
 
 interface PickerPresentation {
   description?: string;
-  layout?: 'divided';
+  layout?: 'divided' | 'actions';
   searchLabel?: string;
   reorderTitle?: string;
   onReorder?: (ids: string[]) => Promise<boolean>;
@@ -119,6 +119,7 @@ export function PickerHost() {
     request.resolve(id);
   }, [show]);
   const sheetDrag = usePanGesture({
+    enabled: req?.layout !== 'actions',
     maxPointers: 1,
     activeOffsetY: 5,
     failOffsetX: [-18, 18],
@@ -170,6 +171,7 @@ export function PickerHost() {
   const movable = req.options.filter((option) => option.reorderable !== false);
   const searchable = movable.reduce((count, option) => count + (option.children?.length ?? 1), 0) >= 8;
   const divided = req.layout === 'divided';
+  const compactActions = req.layout === 'actions';
   const divider = p.outline;
   const searchLabel = req.searchLabel ?? '候補を検索';
   const saveOrder = async () => {
@@ -190,7 +192,7 @@ export function PickerHost() {
   };
   const optionContent = (option: PickOption) => (
     <>
-      {option.icon ? <IconBadge name={option.icon} color={option.color || p.tint} size={36} filledInDark={divided} /> : null}
+      {option.icon ? <IconBadge name={option.icon} color={option.color ?? (option.destructive ? p.danger : p.tint)} size={36} filledInDark={divided} /> : null}
       <View style={{ flex: 1, gap: 2 }}>
         <Text numberOfLines={divided ? 2 : undefined} style={{ color: option.destructive ? p.danger : p.text, fontSize: 16, fontWeight: option.selected ? '700' : '500' }}>
           {option.label}
@@ -213,9 +215,11 @@ export function PickerHost() {
     <>
       <GestureDetector gesture={sheetDrag} touchAction="none">
         <View collapsable={false}>
-          <View style={{ alignItems: 'center', justifyContent: 'center', height: 26 }}>
-            <View style={{ width: 34, height: 4, borderRadius: 2, backgroundColor: p.textSecondary, opacity: 0.6 }} />
-          </View>
+          {!compactActions ? (
+            <View style={{ alignItems: 'center', justifyContent: 'center', height: 26 }}>
+              <View style={{ width: 34, height: 4, borderRadius: 2, backgroundColor: p.textSecondary, opacity: 0.6 }} />
+            </View>
+          ) : null}
           <View style={{ flexDirection: 'row', alignItems: 'center', paddingLeft: 20, paddingRight: 8, minHeight: 57 }}>
             <Text accessibilityRole="header" style={{ flex: 1, color: p.text, fontSize: 19, fontWeight: '700' }}>
               {draft ? req.reorderTitle ?? '口座の並べ替え' : req.title ?? '選択'}
@@ -352,11 +356,24 @@ export function PickerHost() {
     </GestureHandlerRootView>
   );
 
+  const actions = compactActions ? (
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaView style={{ flex: 1, justifyContent: 'center', alignItems: 'center',
+        paddingHorizontal: 20, backgroundColor: 'rgba(0,0,0,0.42)' }}>
+        <Pressable accessibilityLabel="選択を閉じる" onPress={() => close(null)} style={StyleSheet.absoluteFill} />
+        <View accessibilityViewIsModal style={{ width: '100%', maxWidth: 360, maxHeight: height * 0.76,
+          flexShrink: 1, backgroundColor: p.card, borderRadius: 24, overflow: 'hidden' }}>
+          {content}
+        </View>
+      </SafeAreaView>
+    </GestureHandlerRootView>
+  ) : null;
+
   return (
     <Modal transparent animationType="none" visible={!dismissing} onDismiss={didDismiss} onRequestClose={() => close(null)}
       statusBarTranslucent={android} navigationBarTranslucent={android}>
       {/* Android hosts the modal in its own window, so read the insets there. */}
-      {android ? <SafeAreaProvider>{sheet}</SafeAreaProvider> : sheet}
+      {android ? <SafeAreaProvider>{actions ?? sheet}</SafeAreaProvider> : actions ?? sheet}
     </Modal>
   );
 }

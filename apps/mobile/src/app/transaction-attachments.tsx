@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, Text, View } from 'react-native';
-import * as DocumentPicker from 'expo-document-picker';
+import { pickTransactionImage } from '@/lib/pickTransactionImage';
 import { Image } from 'expo-image';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -60,16 +60,13 @@ function TransactionImages({ id, title, date }: { id: string; title: string; dat
     setError('');
     let uri: string | undefined;
     try {
-      const result = await DocumentPicker.getDocumentAsync({
-        type: ['image/jpeg', 'image/png'], multiple: false, copyToCacheDirectory: true, base64: false,
-      });
-      if (result.canceled) return;
-      uri = result.assets[0]?.uri;
+      uri = (await pickTransactionImage())?.uri;
       if (!uri || !visible.current) return;
-      await attachTransactionImage(id, uri, () => visible.current);
-      if (visible.current) setImages(listTransactionAttachments(id));
-    } catch {
-      if (visible.current) setError('画像を保存できませんでした。JPEGまたはPNGの8 MB以下の画像を選んでください。');
+      if (await attachTransactionImage(id, uri, () => visible.current) && visible.current) {
+        setImages(listTransactionAttachments(id));
+      }
+    } catch (error) {
+      if (visible.current) setError(error instanceof Error ? error.message : '画像を保存できませんでした。');
     } finally {
       if (uri) removeCachedImage(uri);
       picking.current = false;

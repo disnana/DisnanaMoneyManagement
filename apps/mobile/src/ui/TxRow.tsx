@@ -23,10 +23,10 @@ export function TxRow({ tx, showDate, showMemo }: { tx: Transaction; showDate?: 
 
   const onLongPress = async () => {
     const choice = await pickOne(tx.title, [
-      { id: 'edit', label: '編集' },
+      { id: 'edit', label: '編集', icon: { ios: 'pencil', android: 'edit' } },
       ...(transactionAttachmentsAvailable ? [{ id: 'attachments', label: '添付画像', icon: { ios: 'paperclip' as const, android: 'attach_file' as const } }] : []),
-      { id: 'delete', label: '削除', destructive: true },
-    ]);
+      { id: 'delete', label: '削除', icon: { ios: 'trash', android: 'delete' }, destructive: true },
+    ], { layout: 'actions' });
     if (choice === 'edit') router.push({ pathname: '/add', params: { id: tx.id } });
     if (choice === 'attachments') router.push({ pathname: '/transaction-attachments', params: { id: tx.id } });
     if (choice === 'delete') setDeleteOpen(true);
