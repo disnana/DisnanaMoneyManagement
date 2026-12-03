@@ -19,7 +19,12 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+/// 表示の大きさの選択肢。None は画面の広さに合わせて自動。
+pub const SCALES: [(&str, Option<f32>); 9] = [("自動（画面に合わせる）", None), ("80%", Some(0.8)), ("90%", Some(0.9)), ("100%", Some(1.0)), ("110%", Some(1.1)), ("125%", Some(1.25)), ("150%", Some(1.5)), ("175%", Some(1.75)), ("200%", Some(2.0))];
+
 pub struct Ctl {
+    pub base_scale: Option<f32>,
+    pub applied_scale: f32,
     pub ui: Weak<App>,
     pub state: FinanceState,
     pub store: Option<Store>,
@@ -64,7 +69,31 @@ impl Ctl {
         let month = current_month_key();
         let ledger = settings.ledger.clone().filter(|id| state.ledgers.iter().flatten().any(|l| &l.id == id));
         let tax_year = month[..4].parse().unwrap_or(2026);
-        Ctl { ui, state, store, dir, platform, settings, undo: vec![], redo: vec![], view: 0, month, ledger, search: String::new(), sel_tx: None, sel_account: None, tax_year, notice: String::new(), form: None, pending_rows: vec![], pending_plan: None, pending_restore: None }
+        Ctl { base_scale: None, applied_scale: 0.0, ui, state, store, dir, platform, settings, undo: vec![], redo: vec![], view: 0, month, ledger, search: String::new(), sel_tx: None, sel_account: None, tax_year, notice: String::new(), form: None, pending_rows: vec![], pending_plan: None, pending_restore: None }
+    }
+
+    // ---------- 表示の大きさ ----------
+    /// OS の拡大率 × 選択した倍率（自動のときはウィンドウの広さから決める）を適用する。
+    pub fn apply_scale(&mut self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let win = ui.window();
+        let base = *self.base_scale.get_or_insert_with(|| win.scale_factor().max(0.5));
+        let width_at_base = win.size().width as f32 / base;
+        let factor = match SCALES.get(self.settings.ui_scale).and_then(|s| s.1) {
+            Some(f) => f,
+            None => ((width_at_base / 1500.0).clamp(1.0, 1.5) * 20.0).round() / 20.0,
+        };
+        let target = base * factor;
+        if (target - self.applied_scale).abs() > 0.001 {
+            self.applied_scale = target;
+            win.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: target });
+        }
+    }
+    pub fn scale_info(&self) -> String {
+        match self.base_scale {
+            Some(b) => format!("現在の倍率: {:.0}%（OS の設定 {:.0}% × {:.2}）", self.applied_scale * 100.0, b * 100.0, if b > 0.0 { self.applied_scale / b } else { 1.0 }),
+            None => String::new(),
+        }
     }
 
     // ---------- 保存と履歴 ----------
@@ -915,6 +944,16 @@ pub fn wire(ctl: &Rc<RefCell<Ctl>>, ui: &App) {
     hook!(on_redo, |c| { c.do_redo() });
     hook!(on_theme_changed, |c, dark| { c.set_dark(dark) });
     hook!(on_dismiss_notice, |c| { c.notice.clear() });
+    {
+        let ctl = ctl.clone();
+        d.on_scale_changed(move |i| {
+            let mut c = ctl.borrow_mut();
+            c.settings.ui_scale = i.max(0) as usize;
+            c.settings.save(&c.dir);
+            c.apply_scale();
+            c.refresh();
+        });
+    }
     hook!(on_dash_action, |c, id| { c.dash_action(&id) });
     hook!(on_search_changed, |c, t| { c.search = t.to_string(); c.sel_tx = None });
     hook!(on_select_tx, |c, id| { c.sel_tx = if id.is_empty() { None } else { Some(id.to_string()) } });

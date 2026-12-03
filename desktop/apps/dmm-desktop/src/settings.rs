@@ -28,6 +28,8 @@ impl Default for TaxParams {
 pub struct Settings {
     pub dark: Option<bool>,
     pub ledger: Option<String>,
+    /// 表示の大きさ（SCALES の番号。0 = 自動）
+    pub ui_scale: usize,
     pub tax: BTreeMap<String, TaxParams>,
 }
 

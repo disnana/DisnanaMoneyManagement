@@ -113,6 +113,10 @@ export global Data {
     in property <[Row]> ledgers;
     in property <[Row]> categories;
     in property <string> settings-info;
+    in property <[string]> scale-names;
+    in-out property <int> scale-index: 0;
+    in property <string> scale-info;
+    callback scale-changed(int);
     callback export-backup();
     callback import-backup();
     callback import-monemy();

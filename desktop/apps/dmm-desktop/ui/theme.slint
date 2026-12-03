@@ -43,3 +43,11 @@ export global Tip {
         if (text == t) { text = ""; }
     }
 }
+
+/// ウィンドウ幅に応じた表示モード（Windows の NavigationView の考え方: 1008px 未満でナビをアイコンのみに）。
+export global Env {
+    in-out property <bool> compact: false;
+    in-out property <bool> narrow: false;
+    in-out property <bool> medium: false;
+    out property <length> margin: narrow ? 12px : 24px;
+}

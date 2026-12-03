@@ -14,7 +14,8 @@ impl Platform for Headless {
 }
 
 fn shot(window: &MinimalSoftwareWindow, path: &std::path::Path) {
-    let (w, h) = (1360u32, 840u32);
+    let size = window.size();
+    let (w, h) = (size.width, size.height);
     let mut buf = vec![Rgb8Pixel::default(); (w * h) as usize];
     window.request_redraw();
     window.draw_if_needed(|r: &SoftwareRenderer| {
@@ -52,6 +53,23 @@ fn main() {
             shot(&window, &out.join(format!("{n}{}.png", if dark { "-dark" } else { "" })));
         }
     }
+    ui.invoke_apply_theme(false);
+    // 画面サイズごとの表示（WQHD は自動倍率、狭い幅は NavigationView 風にアイコンのみ）
+    for (w, h, name) in [(2560u32, 1440u32, "wqhd"), (900, 620, "compact"), (700, 520, "narrow")] {
+        window.set_size(PhysicalSize::new(w, h));
+        for (i, n) in [(0, "dashboard"), (1, "transactions"), (3, "analytics")] {
+            {
+                let mut c = ctl.borrow_mut();
+                c.view = i;
+                c.apply_scale();
+                c.refresh();
+            }
+            ui.window().dispatch_event(slint::platform::WindowEvent::Resized { size: slint::LogicalSize::new(w as f32 / ctl.borrow().applied_scale, h as f32 / ctl.borrow().applied_scale) });
+            shot(&window, &out.join(format!("{name}-{n}.png")));
+        }
+    }
+    window.set_size(PhysicalSize::new(1360, 840));
+    ctl.borrow_mut().apply_scale();
     ctl.borrow_mut().view = 1;
     ctl.borrow_mut().new_tx();
     ctl.borrow().refresh();

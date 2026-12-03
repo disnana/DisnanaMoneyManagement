@@ -431,6 +431,9 @@ impl Ctl {
     }
 
     fn refresh_settings(&self, d: &Data) {
+        d.set_scale_names(model(crate::controller::SCALES.iter().map(|s| SharedString::from(s.0)).collect()));
+        d.set_scale_index(self.settings.ui_scale as i32);
+        d.set_scale_info(self.scale_info().into());
         let ledgers = ordered_ledgers(&self.state);
         d.set_ledgers(model(ledgers.iter().map(|l| {
             let f = filter_ledger(&self.state, Some(&l.id));

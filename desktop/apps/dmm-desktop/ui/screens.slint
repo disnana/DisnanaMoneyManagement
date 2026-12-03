@@ -1,82 +1,104 @@
 import { Button, LineEdit, ScrollView, ListView } from "std-widgets.slint";
-import { Pal, TxRow } from "theme.slint";
+import { Pal, TxRow, Env } from "theme.slint";
+import { Select } from "widgets.slint";
 import { Data } from "data.slint";
 import { Card, Heading, Kpi, Pill, DataRows, ShareList, ShareChart, BarChart } from "widgets.slint";
 
 // ---------------- ダッシュボード ----------------
+component TrendCard inherits Card {
+    height: 270px;
+    VerticalLayout { padding: 14px; spacing: 8px;
+        Heading { text: "月別の収入と支出（直近12か月）"; }
+        BarChart { bars: Data.trend; vertical-stretch: 1; }
+    }
+}
+
+component ExpenseCard inherits Card {
+    height: 270px;
+    VerticalLayout { padding: 14px; spacing: 8px;
+        Heading { text: "カテゴリ別の支出（クリックで取引を表示）"; }
+        ShareChart { shares: Data.expense-shares; total-label: "支出合計"; total-value: Data.kpi-expense; picked(name) => { Data.dash-action("cat:" + name); } }
+    }
+}
+
+component BudgetCard inherits Card {
+    height: 230px;
+    VerticalLayout { padding: 14px; spacing: 6px;
+        Heading { text: "予算の消化"; }
+        DataRows { row-tip: "クリックで予算の画面を開きます"; clicked(id) => { Data.dash-action("budget:" + id); } selectable: true; rows: Data.budget-rows; heads: ["", "カテゴリ", "", "", "使用額 / 予算"]; weights: [0.01, 3, 0.01, 0.01, 3]; empty-text: "予算が未設定です（計画 → 予算）"; vertical-stretch: 1; }
+    }
+}
+
+component CardsCard inherits Card {
+    height: 230px;
+    VerticalLayout { padding: 14px; spacing: 6px;
+        Heading { text: "クレジットカード"; }
+        DataRows { row-tip: "クリックでカードの請求を表示します"; clicked(id) => { Data.dash-action("acct:" + id); } selectable: true; rows: Data.card-rows; heads: ["", "カード", "", "引落", "今月の請求"]; weights: [0.01, 3, 0.01, 2, 2]; empty-text: "クレジットカードがありません"; vertical-stretch: 1; }
+    }
+}
+
+component TodoCard inherits Card {
+    height: 230px;
+    VerticalLayout { padding: 14px; spacing: 6px;
+        Heading { text: "確認が必要なこと"; }
+        DataRows { row-tip: "クリックで対応する画面を開きます"; clicked(id) => { Data.dash-action(id); } selectable: true; rows: Data.todo-rows; heads: ["", "内容", "", "", ""]; weights: [0.01, 5, 0.01, 0.01, 0.01]; empty-text: "いまは何もありません"; vertical-stretch: 1; }
+    }
+}
+
 export component DashboardScreen inherits ScrollView {
     VerticalLayout {
-        padding: 16px;
+        width: root.visible-width;
+        padding: Env.margin;
         spacing: 12px;
         HorizontalLayout {
             spacing: 8px;
             height: 36px;
-            Text { text: "クイック操作"; color: Pal.muted; font-size: 14px; vertical-alignment: center; }
+            if !Env.narrow: Text { text: "クイック操作"; color: Pal.muted; font-size: 14px; vertical-alignment: center; }
             Button { text: "＋ 支出を入力"; primary: true; clicked => { Data.dash-action("new:expense"); } }
             Button { text: "＋ 収入を入力"; clicked => { Data.dash-action("new:income"); } }
-            Button { text: "今月の定期をまとめて記録"; clicked => { Data.dash-action("rec:all"); } }
-            Button { text: "今月の取引を見る"; clicked => { Data.dash-action("nav:1"); } }
-            Button { text: "税務を開く"; clicked => { Data.dash-action("nav:5:0"); } }
+            if !Env.narrow: Button { text: "今月の定期をまとめて記録"; clicked => { Data.dash-action("rec:all"); } }
+            if !Env.compact: Button { text: "今月の取引を見る"; clicked => { Data.dash-action("nav:1"); } }
+            if !Env.compact: Button { text: "税務を開く"; clicked => { Data.dash-action("nav:5:0"); } }
             Rectangle { horizontal-stretch: 1; }
         }
-        HorizontalLayout {
+        if !Env.narrow: HorizontalLayout {
             spacing: 12px;
             Kpi { label: "収入"; value: Data.kpi-income; sub: Data.kpi-income-sub; tone: 1; }
             Kpi { label: "支出"; value: Data.kpi-expense; sub: Data.kpi-expense-sub; }
             Kpi { label: "収支"; value: Data.kpi-net; sub: Data.kpi-net-sub; tone: Data.kpi-net-tone; }
             Kpi { label: "総資産"; value: Data.kpi-assets; sub: Data.kpi-assets-sub; }
         }
-        HorizontalLayout {
+        if Env.narrow: VerticalLayout {
             spacing: 12px;
-            Card {
-                horizontal-stretch: 3;
-                height: 270px;
-                VerticalLayout { padding: 14px; spacing: 8px;
-                    Heading { text: "月別の収入と支出（直近12か月）"; }
-                    BarChart { bars: Data.trend; vertical-stretch: 1; }
-                }
+            HorizontalLayout { spacing: 12px;
+                Kpi { label: "収入"; value: Data.kpi-income; sub: Data.kpi-income-sub; tone: 1; }
+                Kpi { label: "支出"; value: Data.kpi-expense; sub: Data.kpi-expense-sub; }
             }
-            Card {
-                horizontal-stretch: 2;
-                height: 270px;
-                VerticalLayout { padding: 14px; spacing: 8px;
-                    Heading { text: "カテゴリ別の支出（クリックで取引を表示）"; }
-                    ShareChart { shares: Data.expense-shares; total-label: "支出合計"; total-value: Data.kpi-expense; picked(name) => { Data.dash-action("cat:" + name); } }
-                }
+            HorizontalLayout { spacing: 12px;
+                Kpi { label: "収支"; value: Data.kpi-net; sub: Data.kpi-net-sub; tone: Data.kpi-net-tone; }
+                Kpi { label: "総資産"; value: Data.kpi-assets; sub: Data.kpi-assets-sub; }
             }
         }
-        HorizontalLayout {
+        if !Env.medium: HorizontalLayout {
             spacing: 12px;
-            Card {
-                height: 230px;
-                VerticalLayout { padding: 14px; spacing: 6px;
-                    Heading { text: "予算の消化"; }
-                    DataRows { row-tip: "クリックで予算の画面を開きます"; clicked(id) => { Data.dash-action("budget:" + id); } selectable: true; rows: Data.budget-rows; heads: ["", "カテゴリ", "", "", "使用額 / 予算"]; weights: [0.01, 3, 0.01, 0.01, 3]; empty-text: "予算が未設定です（計画 → 予算）"; vertical-stretch: 1; }
-                }
-            }
-            Card {
-                height: 230px;
-                VerticalLayout { padding: 14px; spacing: 6px;
-                    Heading { text: "クレジットカード"; }
-                    DataRows { row-tip: "クリックでカードの請求を表示します"; clicked(id) => { Data.dash-action("acct:" + id); } selectable: true; rows: Data.card-rows; heads: ["", "カード", "", "引落", "今月の請求"]; weights: [0.01, 3, 0.01, 2, 2]; empty-text: "クレジットカードがありません"; vertical-stretch: 1; }
-                }
-            }
-            Card {
-                height: 230px;
-                horizontal-stretch: 1.8;
-                VerticalLayout { padding: 14px; spacing: 6px;
-                    Heading { text: "確認が必要なこと"; }
-                    DataRows { row-tip: "クリックで対応する画面を開きます"; clicked(id) => { Data.dash-action(id); } selectable: true; rows: Data.todo-rows; heads: ["", "内容", "", "", ""]; weights: [0.01, 5, 0.01, 0.01, 0.01]; empty-text: "いまは何もありません"; vertical-stretch: 1; }
-                }
-            }
+            TrendCard { horizontal-stretch: 3; }
+            ExpenseCard { horizontal-stretch: 2; }
         }
+        if Env.medium: VerticalLayout { spacing: 12px; TrendCard { } ExpenseCard { } }
+        if !Env.medium: HorizontalLayout {
+            spacing: 12px;
+            BudgetCard { }
+            CardsCard { }
+            TodoCard { horizontal-stretch: 1.8; }
+        }
+        if Env.medium: VerticalLayout { spacing: 12px; TodoCard { } BudgetCard { } CardsCard { } }
     }
 }
 
 // ---------------- 取引 ----------------
 export component TransactionsScreen inherits Rectangle {
     HorizontalLayout {
-        padding: 16px;
+        padding: Env.margin;
         spacing: 12px;
         VerticalLayout {
             horizontal-stretch: 1;
@@ -142,7 +164,7 @@ export component TransactionsScreen inherits Rectangle {
                 }
             }
         }
-        Card {
+        if !Env.narrow: Card {
             width: 300px;
             VerticalLayout {
                 padding: 16px;
@@ -177,7 +199,7 @@ export component TransactionsScreen inherits Rectangle {
 // ---------------- 口座 ----------------
 export component AccountsScreen inherits Rectangle {
     HorizontalLayout {
-        padding: 16px;
+        padding: Env.margin;
         spacing: 12px;
         Card {
             horizontal-stretch: 3;
@@ -218,9 +240,26 @@ export component AccountsScreen inherits Rectangle {
 }
 
 // ---------------- 分析 ----------------
+component ExpenseBreakdown inherits Card {
+    height: 330px;
+    VerticalLayout { padding: 14px; spacing: 8px;
+        Heading { text: "支出の内訳（クリックで取引を表示）"; }
+        ShareChart { shares: Data.expense-shares; total-label: "支出合計"; total-value: Data.an-expense; picked(name) => { Data.dash-action("cat:" + name); } }
+    }
+}
+
+component IncomeBreakdown inherits Card {
+    height: 330px;
+    VerticalLayout { padding: 14px; spacing: 8px;
+        Heading { text: "収入の内訳（クリックで取引を表示）"; }
+        ShareChart { shares: Data.income-shares; total-label: "収入合計"; total-value: Data.an-income; picked(name) => { Data.dash-action("cat:" + name); } }
+    }
+}
+
 export component AnalyticsScreen inherits ScrollView {
     VerticalLayout {
-        padding: 16px;
+        width: root.visible-width;
+        padding: Env.margin;
         spacing: 12px;
         HorizontalLayout {
             spacing: 12px;
@@ -228,23 +267,8 @@ export component AnalyticsScreen inherits ScrollView {
             Kpi { label: "支出"; value: Data.an-expense; sub: Data.month-label; }
             Kpi { label: "収支"; value: Data.an-net; sub: Data.month-label; tone: Data.kpi-net-tone; }
         }
-        HorizontalLayout {
-            spacing: 12px;
-            Card {
-                height: 330px;
-                VerticalLayout { padding: 14px; spacing: 8px;
-                    Heading { text: "支出の内訳（クリックで取引を表示）"; }
-                    ShareChart { shares: Data.expense-shares; total-label: "支出合計"; total-value: Data.an-expense; picked(name) => { Data.dash-action("cat:" + name); } }
-                }
-            }
-            Card {
-                height: 330px;
-                VerticalLayout { padding: 14px; spacing: 8px;
-                    Heading { text: "収入の内訳（クリックで取引を表示）"; }
-                    ShareChart { shares: Data.income-shares; total-label: "収入合計"; total-value: Data.an-income; picked(name) => { Data.dash-action("cat:" + name); } }
-                }
-            }
-        }
+        if !Env.medium: HorizontalLayout { spacing: 12px; ExpenseBreakdown { } IncomeBreakdown { } }
+        if Env.medium: VerticalLayout { spacing: 12px; ExpenseBreakdown { } IncomeBreakdown { } }
         Card {
             height: 270px;
             VerticalLayout { padding: 14px; spacing: 8px;
@@ -258,7 +282,7 @@ export component AnalyticsScreen inherits ScrollView {
 // ---------------- 計画 ----------------
 export component PlanningScreen inherits Rectangle {
     VerticalLayout {
-        padding: 16px;
+        padding: Env.margin;
         spacing: 12px;
         HorizontalLayout {
             spacing: 8px;
@@ -309,7 +333,7 @@ export component PlanningScreen inherits Rectangle {
 // ---------------- 税務 ----------------
 export component TaxScreen inherits Rectangle {
     VerticalLayout {
-        padding: 16px;
+        padding: Env.margin;
         spacing: 12px;
         HorizontalLayout {
             spacing: 8px;
@@ -414,8 +438,19 @@ export component TaxScreen inherits Rectangle {
 // ---------------- 設定・データ ----------------
 export component SettingsScreen inherits ScrollView {
     VerticalLayout {
-        padding: 16px;
+        width: root.visible-width;
+        padding: Env.margin;
         spacing: 12px;
+        Card {
+            VerticalLayout { padding: 16px; spacing: 10px;
+                Heading { text: "表示の大きさ"; }
+                HorizontalLayout { spacing: 12px;
+                    Select { model: Data.scale-names; current-index: Data.scale-index; width: 220px; selected(i) => { Data.scale-changed(i); } }
+                    Text { text: Data.scale-info; color: Pal.muted; font-size: 14px; vertical-alignment: center; wrap: word-wrap; horizontal-stretch: 1; }
+                }
+                Text { text: "「自動」は画面の広さに合わせて大きさを調整します。文字が小さいと感じるときは 125% や 150% を選んでください。"; color: Pal.muted; font-size: 13px; wrap: word-wrap; }
+            }
+        }
         Card {
             VerticalLayout { padding: 16px; spacing: 10px;
                 Heading { text: "データ"; }

@@ -1,5 +1,5 @@
 import { Button, Palette } from "std-widgets.slint";
-import { Pal, Tip } from "theme.slint";
+import { Pal, Tip, Env } from "theme.slint";
 import { Data } from "data.slint";
 import { NavItem, TipArea } from "widgets.slint";
 import { DashboardScreen, TransactionsScreen, AccountsScreen, AnalyticsScreen, PlanningScreen, TaxScreen, SettingsScreen } from "screens.slint";
@@ -29,14 +29,19 @@ export component App inherits Window {
     title: "Disnana Money Management";
     preferred-width: 1360px;
     preferred-height: 840px;
-    min-width: 1040px;
-    min-height: 640px;
+    min-width: 640px;
+    min-height: 480px;
     default-font-family: Pal.font;
     default-font-size: 15px;
     default-font-weight: 500;
     background: Pal.bg;
 
+    changed width => { Env.compact = self.width < 1008px; Env.narrow = self.width < 960px; Env.medium = self.width < 1200px; }
+
     init => {
+        Env.compact = self.width < 1008px;
+        Env.narrow = self.width < 960px;
+        Env.medium = self.width < 1200px;
         Pal.dark = Palette.color-scheme == ColorScheme.dark;
         fs.focus();
     }
@@ -70,16 +75,16 @@ export component App inherits Window {
                 height: 60px;
                 background: Pal.chrome;
                 HorizontalLayout {
-                    padding-left: 16px;
-                    padding-right: 16px;
-                    spacing: 10px;
+                    padding-left: Env.narrow ? 10px : 16px;
+                    padding-right: Env.narrow ? 10px : 16px;
+                    spacing: Env.narrow ? 6px : 10px;
                     Rectangle { width: 22px; height: 22px; y: 15px; border-radius: 6px; background: Pal.accent;
                         Text { text: "¥"; color: Pal.on-accent; font-size: 15px; font-weight: 700; } }
-                    VerticalLayout {
+                    if !Env.narrow: VerticalLayout {
                         alignment: center;
                         spacing: 1px;
                         Text { text: ["ダッシュボード", "取引", "口座・カード", "分析", "計画", "税務", "設定・データ"][Data.view]; color: Pal.fg; font-size: 18px; font-weight: 700; }
-                        Text { text: [
+                        if !Env.compact: Text { text: [
                             "今月のお金の流れ。下の「確認が必要なこと」から次にやることがわかります",
                             "行をクリックで詳細、ダブルクリックで編集。右上の「＋ 取引を追加」で入力",
                             "口座をクリックで残高とカード請求、ダブルクリックで編集",
@@ -95,17 +100,18 @@ export component App inherits Window {
                     Rectangle { horizontal-stretch: 1; }
                     BarButton { tip: "直前の操作を取り消します（Ctrl+Z）"; text: "元に戻す"; enabled: Data.can-undo; clicked => { Data.undo(); } }
                     BarButton { tip: "取り消した操作をやり直します（Ctrl+Y）"; text: "やり直す"; enabled: Data.can-redo; clicked => { Data.redo(); } }
-                    BarButton { tip: "表示テーマを切り替えます"; text: Pal.dark ? "ライト" : "ダーク"; clicked => { root.set-dark(!Pal.dark); } }
-                    BarButton { tip: "収入・支出・振替を入力します（Ctrl+N）"; text: "＋ 取引を追加   Ctrl+N"; primary: true; clicked => { Data.new-tx(); } }
+                    if !Env.narrow: BarButton { tip: "表示テーマを切り替えます"; text: Pal.dark ? "ライト" : "ダーク"; clicked => { root.set-dark(!Pal.dark); } }
+                    BarButton { tip: "収入・支出・振替を入力します（Ctrl+N）"; text: Env.narrow ? "＋ 追加" : "＋ 取引を追加   Ctrl+N"; primary: true; clicked => { Data.new-tx(); } }
                 }
             }
             Rectangle { height: 1px; background: Pal.line; }
             HorizontalLayout {
                 Rectangle {
-                    width: 208px;
+                    width: Env.compact ? 56px : 208px;
+                    animate width { duration: 120ms; easing: ease-out; }
                     background: Pal.chrome;
                     VerticalLayout {
-                        padding: 10px;
+                        padding: Env.compact ? 8px : 10px;
                         spacing: 2px;
                         alignment: start;
                         NavItem { label: "ダッシュボード"; tip: "今月の収支・予算・カード請求と、次にやることを表示します"; icon: 0; active: Data.view == 0; clicked => { Data.navigate(0); } }
@@ -115,7 +121,8 @@ export component App inherits Window {
                         NavItem { label: "計画"; tip: "予算・貯蓄目標・購入計画・定期の取引・立替"; icon: 4; active: Data.view == 4; clicked => { Data.navigate(4); } }
                         NavItem { label: "税務"; tip: "確定申告に向けた集計・所得税と消費税の概算・仕訳帳"; icon: 5; active: Data.view == 5; clicked => { Data.navigate(5); } }
                         Rectangle { height: 16px; }
-                        Text { text: "元帳"; color: Pal.muted; font-size: 13px; x: 6px; }
+                        if !Env.compact: Text { text: "元帳"; color: Pal.muted; font-size: 13px; x: 6px; }
+                        if Env.compact: Rectangle { height: 1px; background: Pal.line; }
                         for n[i] in Data.ledger-names: NavItem {
                             label: n;
                             icon: i == Data.ledger-index ? 7 : 8;
