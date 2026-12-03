@@ -1,7 +1,7 @@
 """Exercise the isolated Expo Rust APK with synthetic data on a disposable Android emulator."""
 
 import argparse
-from datetime import date
+from datetime import date, timedelta
 import json
 import os
 from pathlib import Path
@@ -73,13 +73,15 @@ def prepare_fixture(path, day, count):
     }
 
     def entries():
+        month_start = date.fromisoformat(day).replace(day=1)
         for i in range(count):
+            entry_date = day if i < 2 else (month_start - timedelta(days=32 + i // 5)).isoformat()
             transaction = {
                 "id": f"rust-qa-{i}", "title": [FIRST, SECOND][i] if i < 2 else f"合成取引 {i}",
-                "date": day, "type": "expense", "amount": i % 3000 + 1,
+                "date": entry_date, "type": "expense", "amount": i % 3000 + 1,
                 "categoryId": "food", "accountId": account["id"], "ledgerId": "personal",
             }
-            yield transaction["id"], day, "personal", account["id"], None, i, data(transaction)
+            yield transaction["id"], entry_date, "personal", account["id"], None, i, data(transaction)
 
     with sqlite3.connect(path) as connection:
         connection.executescript(SCHEMA)
@@ -151,8 +153,12 @@ class Guest:
 
     def tree(self):
         self.shell("rm", "-f", self.dump_path)
-        self.shell("uiautomator", "dump", self.dump_path, timeout=12)
-        root = ET.fromstring(self.adb("exec-out", "cat", self.dump_path))
+        result = self.shell("uiautomator", "dump", "--compressed", self.dump_path, timeout=12)
+        try:
+            xml = self.shell("cat", self.dump_path)
+        except RuntimeError as error:
+            raise RuntimeError(f"Could not read UI hierarchy: {result}") from error
+        root = ET.fromstring(xml)
         return [node for node in root.iter("node") if node.get("package") == PACKAGE]
 
     def node_values(self, node):
@@ -210,18 +216,27 @@ class Guest:
             self.shell("input", "tap", *point)
         self.find(("現在の総資産",))
 
+    def tap_tab(self, label):
+        def bottom_tab(nodes):
+            for node in nodes:
+                point = self.position(node)
+                if point and point[1] > self.height * 0.8 and label in self.node_values(node):
+                    return point
+            return None
+        self.shell("input", "tap", *self.wait(bottom_tab, f"{label} bottom tab"))
+
     def check_tab_content(self):
         # Check body content as well as the tab buttons on both visits.
         for _ in range(2):
-            self.tap(("口座",))
+            self.tap_tab("口座")
             self.find(("口座残高の合計",))
             self.find(("カードを追加",), scroll=True)
-            self.tap(("分析",))
+            self.tap_tab("分析")
             self.find(("カテゴリ別", "予算・計画"), scroll=True)
-            self.tap(("取引",))
+            self.tap_tab("取引")
             self.find(("取引を検索",))
             self.find((FIRST, SECOND), prefix=True, scroll=True)
-            self.tap(("ホーム",))
+            self.tap_tab("ホーム")
             self.find(("現在の総資産",))
             self.find(("最近の取引",), scroll=True)
 
@@ -257,7 +272,7 @@ class Guest:
             self.back()
 
     def query_sequence(self):
-        self.tap(("取引",))
+        self.tap_tab("取引")
         self.tap(("取引を検索",))
         self.find(("検索キーワード",))
         for suffix, required, absent in (
@@ -279,7 +294,7 @@ class Guest:
             self.wait(shows_expected, f"results {required}, excluding {absent}")
         self.back()  # Search -> Transactions
         self.find(("取引を検索",))
-        self.tap(("ホーム",))
+        self.tap_tab("ホーム")
         self.find(("現在の総資産",))
 
     def timing_samples(self, row_count, require_rust):
