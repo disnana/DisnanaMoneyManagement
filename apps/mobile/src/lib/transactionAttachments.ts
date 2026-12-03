@@ -99,13 +99,18 @@ function pruneTransactionAttachments(transactions: readonly { id: string }[], re
   try {
     const directory = root();
     if (!directory.exists) return;
-    const entries = directory.list();
+    const entries = directory.list().filter(
+      (entry): entry is Directory => entry instanceof Directory && transactionDirectoryName.test(entry.name),
+    );
     if (!entries.length) return;
-    const retained = new Set(transactions.map(({ id }) => directoryName(id)));
+    const missing = new Set(entries.map((entry) => entry.name));
+    for (const { id } of transactions) {
+      missing.delete(directoryName(id));
+      if (!missing.size) break;
+    }
     for (const entry of entries) {
-      if (!(entry instanceof Directory) || !transactionDirectoryName.test(entry.name)) continue;
       try {
-        if (!retained.has(entry.name)) {
+        if (missing.has(entry.name)) {
           entry.delete();
         } else if (removePartialCopies && !pendingWrites.has(entry.name)) {
           const files = entry.list().filter((file): file is File => file instanceof File);

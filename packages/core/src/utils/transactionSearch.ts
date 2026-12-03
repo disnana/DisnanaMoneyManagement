@@ -13,6 +13,7 @@ export function createTransactionSearch(
 ) {
   const categories = new Map<string, string>();
   const accounts = new Map<string, string>();
+  const fieldCache = new WeakMap<Transaction, readonly string[]>();
   const priorResults = new WeakMap<readonly Transaction[], { query: string; rows: readonly Transaction[] }>();
 
   const normalizedAccount = (id?: string) => {
@@ -26,10 +27,18 @@ export function createTransactionSearch(
   };
 
   function matches(row: Transaction, query: string) {
-    if (normalize(row.title).includes(query)
-      || (row.memo && normalize(row.memo).includes(query))
-      || (row.counterparty && normalize(row.counterparty).includes(query))
-      || (row.accountingSubject && normalize(row.accountingSubject).includes(query))) return true;
+    let fields = fieldCache.get(row);
+    if (!fields) {
+      const normalizedFields = [normalize(row.title)];
+      if (row.memo) normalizedFields.push(normalize(row.memo));
+      if (row.counterparty) normalizedFields.push(normalize(row.counterparty));
+      if (row.accountingSubject) normalizedFields.push(normalize(row.accountingSubject));
+      fields = normalizedFields;
+      fieldCache.set(row, fields);
+    }
+    for (const field of fields) {
+      if (field.includes(query)) return true;
+    }
 
     let category = categories.get(row.categoryId);
     if (category === undefined) {
