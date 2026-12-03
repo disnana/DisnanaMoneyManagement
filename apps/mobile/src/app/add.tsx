@@ -680,6 +680,12 @@ export default function AddScreen() {
           </Group>
         ) : null}
 
+        {editing && transactionAttachmentsAvailable ? (
+          <Group>
+            <Row title="添付画像" icon={{ ios: 'paperclip', android: 'attach_file' }} chevron
+              onPress={() => router.push({ pathname: '/transaction-attachments', params: { id: editing.id } })} />
+          </Group>
+        ) : null}
         {showAttachmentDraft ? (
           <Group>
             <Row title={attachments.busy ? '画像を読み込み中' : '画像を添付'}
