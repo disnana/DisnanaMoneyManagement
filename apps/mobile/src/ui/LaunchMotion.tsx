@@ -4,7 +4,8 @@ import { AppState, Pressable, StyleSheet, useWindowDimensions } from 'react-nati
 
 const durationMs = 2000;
 const loadDeadlineMs = durationMs + 550;
-const artwork = { left: 117, top: 357, width: 236, height: 238 } as const;
+const canvas = { width: 720, height: 1560 } as const;
+const artwork = { left: 166, top: 522, width: 376, height: 374 } as const;
 
 type LaunchMotionProps = {
   dark: boolean;
@@ -15,12 +16,12 @@ type LaunchMotionProps = {
 export function LaunchMotion({ dark, background, onDismiss }: LaunchMotionProps) {
   const [displayed, setDisplayed] = useState(false);
   const { width, height } = useWindowDimensions();
-  // Fit the original 480 × 1040 canvas, but decode only the artwork rectangle.
-  const scale = Math.min(width / 480, height / 1040);
+  // Fit the original video canvas, but decode only the artwork rectangle.
+  const scale = Math.min(width / canvas.width, height / canvas.height);
   const art = {
     position: 'absolute' as const,
-    left: (width - 480 * scale) / 2 + artwork.left * scale,
-    top: (height - 1040 * scale) / 2 + artwork.top * scale,
+    left: (width - canvas.width * scale) / 2 + artwork.left * scale,
+    top: (height - canvas.height * scale) / 2 + artwork.top * scale,
     width: artwork.width * scale,
     height: artwork.height * scale,
   };
@@ -47,7 +48,7 @@ export function LaunchMotion({ dark, background, onDismiss }: LaunchMotionProps)
       accessibilityViewIsModal
       style={[StyleSheet.absoluteFill, { backgroundColor: background, zIndex: 20 }]}>
       <Image source={dark ? require('../../assets/launch/launch-dark.webp') : require('../../assets/launch/launch-light.webp')}
-        style={art} contentFit="contain" cachePolicy="none" autoplay useAppleWebpCodec={false}
+        style={art} contentFit="contain" cachePolicy="none" allowDownscaling={false} autoplay useAppleWebpCodec={false}
         onDisplay={() => setDisplayed(true)} onError={onDismiss} />
     </Pressable>
   );
