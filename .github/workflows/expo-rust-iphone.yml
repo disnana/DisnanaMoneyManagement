@@ -86,3 +86,4 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
+# Rebuild the unsigned iPhone test package (2026-12-18).
