@@ -1,0 +1,70 @@
+name: DMM Expo Go release iPhone IPA
+on:
+  push:
+    branches: [build/expo-go-ios-294be0b]
+    paths: ['.github/workflows/expo-go-release-ios-unsigned.yml']
+permissions:
+  contents: read
+jobs:
+  device:
+    runs-on: macos-26
+    timeout-minutes: 40
+    env:
+      CI: 'true'
+      EXPO_NO_TELEMETRY: '1'
+      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 294be0b886e3083cfa23a1ff91f6bff44b4a0561
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: .bun-version
+      - name: Install the original locked dependencies
+        run: bun install --frozen-lockfile
+      - name: Generate standalone iOS project and install pods
+        run: |
+          bunx expo prebuild --platform ios --no-install
+          pod install --project-directory=ios
+      - name: Build and package unsigned DMM
+        shell: bash
+        run: |
+          set -euo pipefail
+          export NODE_BINARY="$(command -v node)"
+          workspaces=(ios/*.xcworkspace)
+          test "${#workspaces[@]}" -eq 1
+          test -d "${workspaces[0]}"
+          scheme="$(basename "${workspaces[0]}" .xcworkspace)"
+          xcodebuild -workspace "${workspaces[0]}" -scheme "$scheme" \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/dmm-device" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" -quiet build
+          apps=("$RUNNER_TEMP"/dmm-device/Build/Products/Release-iphoneos/*.app)
+          test "${#apps[@]}" -eq 1
+          app="${apps[0]}"
+          plist="$app/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$plist")" = com.disnana.moneymanagement
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$plist")" = 1.0.0
+          exe="$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$plist")"
+          test "$(lipo -archs "$app/$exe")" = arm64
+          test -s "$app/main.jsbundle"
+          test ! -f "$app/embedded.mobileprovision"
+          stage="$RUNNER_TEMP/dmm-stage"
+          mkdir -p "$stage/Payload"
+          ditto "$app" "$stage/Payload/$(basename "$app")"
+          cd "$stage"
+          zip -q -r "$RUNNER_TEMP/DMM-ExpoGo-294be0b-iPhone-unsigned.ipa" Payload
+          shasum -a 256 "$RUNNER_TEMP/DMM-ExpoGo-294be0b-iPhone-unsigned.ipa"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DMM-ExpoGo-294be0b-iPhone-unsigned
+          path: ${{ runner.temp }}/DMM-ExpoGo-294be0b-iPhone-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7
