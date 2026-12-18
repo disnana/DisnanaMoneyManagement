@@ -3,6 +3,9 @@ on:
   push:
     branches: [build/expo-go-ios-294be0b]
     paths: ['.github/workflows/expo-go-release-ios-unsigned.yml']
+concurrency:
+  group: dmm-expo-preview-unsigned
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -19,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 294be0b886e3083cfa23a1ff91f6bff44b4a0561
+          ref: 2bc2e2b6725fc87e73fe96bca3a842e49568d2a4
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -60,11 +63,11 @@ jobs:
           mkdir -p "$stage/Payload"
           ditto "$app" "$stage/Payload/$(basename "$app")"
           cd "$stage"
-          zip -q -r "$RUNNER_TEMP/DMM-ExpoGo-294be0b-iPhone-unsigned.ipa" Payload
-          shasum -a 256 "$RUNNER_TEMP/DMM-ExpoGo-294be0b-iPhone-unsigned.ipa"
+          zip -q -r "$RUNNER_TEMP/DMM-ExpoGo-v11-2bc2e2b-iPhone-unsigned.ipa" Payload
+          shasum -a 256 "$RUNNER_TEMP/DMM-ExpoGo-v11-2bc2e2b-iPhone-unsigned.ipa"
       - uses: actions/upload-artifact@v4
         with:
-          name: DMM-ExpoGo-294be0b-iPhone-unsigned
-          path: ${{ runner.temp }}/DMM-ExpoGo-294be0b-iPhone-unsigned.ipa
+          name: DMM-ExpoGo-v11-2bc2e2b-iPhone-unsigned
+          path: ${{ runner.temp }}/DMM-ExpoGo-v11-2bc2e2b-iPhone-unsigned.ipa
           if-no-files-found: error
           retention-days: 7
