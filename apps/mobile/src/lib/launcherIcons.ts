@@ -9,11 +9,11 @@ declare const require: NodeRequire & {
   };
 };
 
-const native = Platform.OS === 'android'
+const native = (Platform.OS === 'android' || Platform.OS === 'ios')
   ? requireOptionalNativeModule<{
     available(): string[];
     selected(): string | null;
-    select(id: string): void;
+    select(id: string): void | Promise<void>;
   }>('LauncherIcons')
   : null;
 
@@ -44,5 +44,5 @@ export function getLauncherIcon() {
 }
 
 export function selectLauncherIcon(id: string) {
-  native?.select(id);
+  return native?.select(id);
 }

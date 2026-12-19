@@ -1,6 +1,16 @@
 {
-  "platforms": ["android"],
+  "platforms": [
+    "android",
+    "apple"
+  ],
   "android": {
-    "modules": ["expo.modules.launchericons.LauncherIconsModule"]
+    "modules": [
+      "expo.modules.launchericons.LauncherIconsModule"
+    ]
+  },
+  "apple": {
+    "modules": [
+      "LauncherIconsModule"
+    ]
   }
 }

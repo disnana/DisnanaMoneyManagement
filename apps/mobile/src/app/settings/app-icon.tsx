@@ -16,16 +16,20 @@ export default function AppIconSettings() {
   const followsTheme = icons.some(({ id, nightPreview }) => id === selected && nightPreview !== undefined);
   const choices = icons.filter(({ nightPreview }) => (nightPreview !== undefined) === followsTheme);
 
-  function choose(id: string) {
-    if (id === selected) return;
+  const changing = useRef(false);
+  async function choose(id: string) {
+    if (id === selected || changing.current) return;
+    changing.current = true;
     try {
-      selectLauncherIcon(id);
+      await selectLauncherIcon(id);
       setSelected(id);
       if (id.endsWith('_mint')) lastFixedTone.current = 'mint';
       if (id.endsWith('_teal')) lastFixedTone.current = 'teal';
     } catch {
       setSelected(getLauncherIcon());
       Alert.alert('アイコンを変更できませんでした');
+    } finally {
+      changing.current = false;
     }
   }
 
@@ -50,7 +54,7 @@ export default function AppIconSettings() {
           </Group>
         ) : null}
         {icons.length === 0 ? (
-          <Text style={{ color: p.textSecondary }}>アプリアイコンの変更には対応するAndroid版が必要です。</Text>
+          <Text style={{ color: p.textSecondary }}>アプリアイコンの変更には対応するアプリのインストールが必要です。</Text>
         ) : (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
             {choices.map(({ id, label, preview, nightPreview }) => {

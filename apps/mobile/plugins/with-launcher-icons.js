@@ -2,6 +2,7 @@ const { AndroidConfig, withAndroidManifest, withDangerousMod, withStringsXml } =
 const fs = require('node:fs');
 const path = require('node:path');
 const catalog = require('../assets/launcher-icons/catalog.json');
+const withIosLauncherIcons = require('./with-ios-launcher-icons');
 
 const main = 'android.intent.action.MAIN';
 const launcher = 'android.intent.category.LAUNCHER';
@@ -108,5 +109,5 @@ module.exports = function withLauncherIcons(config) {
   const files = fixedIcons.flatMap(({ id }) => [id + '.png', id + '-foreground.png']);
   const missing = files.filter((file) => !fs.existsSync(path.join(artDir, file)));
   if (missing.length) throw new Error('Missing launcher artwork: ' + missing.join(', '));
-  return withIconResources(withLauncherAliases(config));
+  return withIosLauncherIcons(withIconResources(withLauncherAliases(config)));
 };
